@@ -98,7 +98,7 @@
 SET debug = '+d,skip_dd_table_access_check';
 
 # Total number of system views in MySQL server.
-let $expected_system_view_count = 45;
+let $expected_system_view_count = 47;
 
 --echo ########################################################################
 --echo # PART 1
