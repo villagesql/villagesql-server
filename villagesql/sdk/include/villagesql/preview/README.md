@@ -70,3 +70,9 @@ queries. Binary cells remain unchanged; lengths include embedded NUL bytes.
 Invalid text produces a result error. Buffered queries discard their rows on
 conversion failure; streaming queries stop delivering rows, but earlier
 callbacks cannot be undone.
+
+## String system variables
+
+Global system-variable ABI 3 and session-variable ABI 2 use valid UTF-8 for string defaults, stored values, SDK reads and change callbacks. SQL assignments are converted from their source charset; SQL binary strings must already contain valid UTF-8. Malformed text and embedded NUL are rejected. The SDK's `std::string` setter checks for embedded NUL before passing the value to the NUL-terminated ABI. SQL NULL and empty strings remain distinct.
+
+SQL expressions reading these variables use `utf8mb4_bin` with MySQL's existing SYSCONST derivation. Other MySQL variables and identifier rules are unchanged. Preview consumers must rebuild.
