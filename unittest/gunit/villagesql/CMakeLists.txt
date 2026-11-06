@@ -25,6 +25,7 @@ SET(VILLAGESQL_UNIT_TESTS
   bounded_message-t
   custom_indexes-t
   identifier_names-t
+  index_capability_bits-t
   pending_action-t
   semver-t
   sql_query_text-t
