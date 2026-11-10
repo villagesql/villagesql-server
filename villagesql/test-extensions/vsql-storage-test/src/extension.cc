@@ -33,7 +33,7 @@
 // Page data layout (absolute page offsets, within the DATA area):
 //   HEADER_SIZE + 0  [8 bytes] — encoded integer value (as written by
 //                                 from_string)
-//   HEADER_SIZE + 8  [8 bytes] — last-writer trx_ref
+//   HEADER_SIZE + 8  [8 bytes] — last-writer trx_ref (6 bytes used)
 //   HEADER_SIZE + 16 [6 bytes] — deleting trx_ref (0 = live)
 
 #include <villagesql/preview/storage_api.h>
@@ -228,7 +228,7 @@ bool stored_int_insert(Ctx *ctx, storage::MtrCtx::Ref mctx,
 
   data_page.write_string(kValueOff, col_data.data, col_data.length, mctx);
 
-  data_page.write_integer_8(kTrxOff, static_cast<uint64_t>(trx), mctx);
+  data_page.write_trx_id(kTrxOff, static_cast<uint64_t>(trx), mctx);
   data_page.clear_trx_id(kDelTrxOff, mctx);
 
   *col_ref = static_cast<storage::Column::Ref>(data_page.get_ref());
@@ -257,7 +257,7 @@ bool stored_int_select(Ctx *ctx, storage::MtrCtx::Ref mctx,
   col_data->data = base + kValueOff;
   col_data->length = 8;
   *trx_ref =
-      static_cast<storage::Segment::TrxRef>(page.read_integer_8(kTrxOff));
+      static_cast<storage::Segment::TrxRef>(page.read_trx_id(kTrxOff));
   *delete_trx_ref =
       static_cast<storage::Segment::TrxRef>(page.read_trx_id(kDelTrxOff));
   return false;
@@ -311,7 +311,7 @@ bool stored_int_mark_delete(Ctx *ctx, storage::MtrCtx::Ref mctx,
   } else {
     page.clear_trx_id(kDelTrxOff, mctx);
   }
-  page.write_integer_8(kTrxOff, static_cast<uint64_t>(trx), mctx);
+  page.write_trx_id(kTrxOff, static_cast<uint64_t>(trx), mctx);
   return false;
 }
 

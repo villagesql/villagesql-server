@@ -213,7 +213,7 @@ bool wide_blob_insert(StoreCtx *ctx, storage::MtrCtx::Ref mctx,
 
   data_page.write_string(kValueOff, col_data.data, col_data.length, mctx);
 
-  data_page.write_integer_8(kTrxOff, static_cast<uint64_t>(trx), mctx);
+  data_page.write_trx_id(kTrxOff, static_cast<uint64_t>(trx), mctx);
   data_page.clear_trx_id(kDelTrxOff, mctx);
 
   *col_ref = static_cast<storage::Column::Ref>(data_page.get_ref());
@@ -241,7 +241,7 @@ bool wide_blob_select(StoreCtx *ctx, storage::MtrCtx::Ref mctx,
   col_data->data = base + kValueOff;
   col_data->length = kColDataSize;
   *trx_ref =
-      static_cast<storage::Segment::TrxRef>(page.read_integer_8(kTrxOff));
+      static_cast<storage::Segment::TrxRef>(page.read_trx_id(kTrxOff));
   *delete_trx_ref =
       static_cast<storage::Segment::TrxRef>(page.read_trx_id(kDelTrxOff));
   return false;
@@ -264,7 +264,7 @@ bool wide_blob_mark_delete(StoreCtx *ctx, storage::MtrCtx::Ref mctx,
   } else {
     page.clear_trx_id(kDelTrxOff, mctx);
   }
-  page.write_integer_8(kTrxOff, static_cast<uint64_t>(trx), mctx);
+  page.write_trx_id(kTrxOff, static_cast<uint64_t>(trx), mctx);
   return false;
 }
 
