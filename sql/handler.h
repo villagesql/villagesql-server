@@ -593,6 +593,10 @@ enum class SelectExecutedIn : bool { kPrimaryEngine, kSecondaryEngine };
 #define HA_KEY_SCAN_NOT_ROR 128
 #define HA_DO_INDEX_COND_PUSHDOWN 256 /* Supports Index Condition Pushdown */
 #define HA_CLUSTERED_INDEX 512        /* Data is clustered on this key */
+// TODO(villagesql-rebase): Verify that this flag does not conflict with an
+// upstream MySQL flag; update the value if necessary when rebasing/updating
+// MySQL. On Percona, 512 is HA_CLUSTERED_INDEX, so this uses the next bit.
+#define HA_SUPPORT_KNN 1024 /* Supports KNN (K-nearest neighbor) search */
 
 /* operations for disable/enable indexes */
 #define HA_KEY_SWITCH_NONUNIQ 0
