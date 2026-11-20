@@ -156,7 +156,7 @@ ALWAYS_INLINE void row_sel_field_store_in_mysql_format_func(
   byte *ptr;
   /* VillageSQL: field_no is needed in release builds, not just debug (as
   upstream passes it), because a column with extension-managed storage is
-  resolved from it -- see the DATA_MYSQL_TRUE_VARCHAR case below. */
+  resolved from it -- see the stored_by_extn() check below. */
   const dict_field_t *field =
       templ->is_virtual ? nullptr : index->get_field(field_no);
   const dict_col_t *column = (field == nullptr) ? nullptr : field->col;
@@ -176,6 +176,19 @@ ALWAYS_INLINE void row_sel_field_store_in_mysql_format_func(
   UNIV_MEM_ASSERT_RW(data, len);
   UNIV_MEM_ASSERT_W(dest, mysql_col_len);
   UNIV_MEM_INVALID(dest, mysql_col_len);
+
+  /* VillageSQL: for a column with extension-managed storage the record holds
+  an opaque fixed-width storage reference, not the column data. This is
+  mutually exclusive with Percona's column compression: COLUMN_FORMAT
+  COMPRESSED is rejected on custom-typed columns in
+  mysql_prepare_create_table(). Out-of-line so that villagesql/custom_column.h
+  stays out of this header. */
+  if (column != nullptr && column->stored_by_extn()) {
+    ut_ad(templ->mysql_type == DATA_MYSQL_TRUE_VARCHAR);
+    row_sel_fetch_extended_storage(index, column, dest, mysql_col_len,
+                                   templ->mysql_length_bytes, data, len);
+    return;
+  }
 
   switch (templ->type) {
     const byte *field_end;
@@ -217,34 +230,15 @@ ALWAYS_INLINE void row_sel_field_store_in_mysql_format_func(
               reinterpret_cast<const byte *>(templ->zip_dict_data.str),
               templ->zip_dict_data.length, compress_heap);
 
-        /* VillageSQL: for a column with extension-managed storage the record
-        holds an opaque storage reference, not the column data -- `len` is the
-        reference length and `column->len` the column's logical length. This is
-        mutually exclusive with Percona's column compression above:
-        COLUMN_FORMAT COMPRESSED is rejected on custom-typed columns in
-        mysql_prepare_create_table(). */
-        const bool by_extn = column != nullptr && column->stored_by_extn();
-
         /* This is a >= 5.0.3 type true VARCHAR. Store the
         length of the data to the first byte or the first
         two bytes of dest. */
 
-        dest = row_mysql_store_true_var_len(dest, by_extn ? column->len : len,
-                                           templ->mysql_length_bytes);
+        dest =
+            row_mysql_store_true_var_len(dest, len, templ->mysql_length_bytes);
         /* Copy the actual data. Leave the rest of the
         buffer uninitialized. */
         memcpy(dest, data, len);
-
-        if (by_extn) {
-          /* We have copied the reference stored in the record. Now fetch and
-          append the actual column data from extended storage. Out-of-line so
-          that villagesql/custom_column.h stays out of this header. */
-          ut_a(mysql_col_len >= templ->mysql_length_bytes);
-          const ulint dest_len = mysql_col_len - templ->mysql_length_bytes;
-          ut_a(dest_len >= len);
-          row_sel_fetch_extended_storage(index, column, dest + len,
-                                         dest_len - len, data, len);
-        }
         break;
       }
 

@@ -421,8 +421,9 @@ enum row_sel_match_mode {
                        of a fixed length column) */
 };
 
-/** VillageSQL: append an extension-managed column's payload after the storage
-reference that was copied out of the record.
+/** VillageSQL: store an extension-managed column in MySQL true-VARCHAR format:
+length prefix, the storage reference read from the record, and the payload
+fetched from extended storage.
 
 Deliberately out-of-line, and declared here rather than defined in row0sel.ic,
 so that villagesql/custom_column.h is not pulled into every translation unit
@@ -433,15 +434,16 @@ and runs per column per row.
 
 @param[in]      index           InnoDB index
 @param[in]      column          column whose storage is managed by an extension
-@param[out]     dest            buffer positioned just past the copied
-                                reference
-@param[in]      dest_len        remaining space in dest
+@param[out]     dest            destination in MySQL true-VARCHAR format
+@param[in]      mysql_col_len   total capacity of dest
+                                (templ->mysql_col_len)
+@param[in]      length_bytes    true-VARCHAR length-prefix size
 @param[in]      ref             the storage reference read from the record
 @param[in]      ref_len         length of the storage reference */
 void row_sel_fetch_extended_storage(const dict_index_t *index,
                                     const dict_col_t *column, byte *dest,
-                                    ulint dest_len, const byte *ref,
-                                    ulint ref_len);
+                                    ulint mysql_col_len, ulint length_bytes,
+                                    const byte *ref, ulint ref_len);
 
 
 /** Search the record present in innodb_table_stats table using

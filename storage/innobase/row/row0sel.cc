@@ -2325,7 +2325,14 @@ void row_sel_convert_mysql_key_to_innobase(dtuple_t *tuple, byte *buf,
     }
 
     /* Calculate data length and data field total length */
-    if (DATA_LARGE_MTYPE(type) || DATA_GEOMETRY_MTYPE(type)) {
+    if (dfield_get_type(dfield)->extended_storage) {
+      using villagesql::innodb::Custom_column;
+
+      data_len = Custom_column::get_mysql_true_varchar_length(
+          field->col, field->prefix_len);
+      data_field_len = data_offset + data_len;
+
+    } else if (DATA_LARGE_MTYPE(type) || DATA_GEOMETRY_MTYPE(type)) {
       /* For R-tree index, data length should be the
       total size of the wkb data.*/
       if (dict_index_is_spatial(index)) {
@@ -2486,21 +2493,23 @@ static void row_sel_store_row_id_to_prebuilt(
   ut_memcpy(prebuilt->row_id, data, len);
 }
 
-/** VillageSQL: append an extension-managed column's payload after the storage
-reference copied out of the record. Declared in row0sel.h; kept out-of-line so
+/** VillageSQL: store an extension-managed column in MySQL true-VARCHAR format
+(length prefix, storage reference and payload fetched from extended storage).
+Declared in row0sel.h; kept out-of-line so
 that villagesql/custom_column.h does not reach every includer of that header.
 The ALWAYS_INLINE caller lives in row0sel.ic. */
 void row_sel_fetch_extended_storage(const dict_index_t *index,
                                     const dict_col_t *column, byte *dest,
-                                    ulint dest_len, const byte *ref,
-                                    ulint ref_len) {
+                                    ulint mysql_col_len, ulint length_bytes,
+                                    const byte *ref, ulint ref_len) {
   using villagesql::innodb::Custom_column;
 
-  const dberr_t err =
-      Custom_column::fetch(index->table, column, dest, dest_len, ref, ref_len);
+  const dberr_t err = Custom_column::store_mysql_true_varchar(
+      index->table, column, dest, mysql_col_len, length_bytes, ref, ref_len);
   if (err != DB_SUCCESS) {
     ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
         << "InnoDB: Custom column fetch failed";
+    // TODO(villagesql-indexing): surface this failure to the caller.
   }
 }
 
