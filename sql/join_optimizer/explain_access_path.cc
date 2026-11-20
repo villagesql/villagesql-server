@@ -1,4 +1,5 @@
 /* Copyright (c) 2020, 2026, Oracle and/or its affiliates.
+   Copyright (c) 2026 VillageSQL Contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -232,21 +233,23 @@ static bool AddTableInfoToObject(Json_object *obj, const TABLE *table) {
  * @param reverse Whether or not the scan is reverse.
  * @param pushed_idx_cond Pushed index condition.
  * @param obj The JSON object to add index info to.
+ * @param lookup_condition_text VillageSQL: lookup condition to report when
+ * there is no index_lookup (e.g. the KNN scan's "col <-> point"). Ignored if
+ * index_lookup is not nullptr.
  * @returns false if error, true otherwise.
  */
-static bool SetIndexInfoInObject(string *str, const AccessPath *path,
-                                 const char *json_index_access_type,
-                                 const char *prefix, const TABLE &table,
-                                 const KEY &key, const char *index_access_type,
-                                 const Index_lookup *index_lookup,
-                                 const string *ranges_text,
-                                 unique_ptr<Json_array> range_arr, bool reverse,
-                                 Item *pushed_idx_cond, Json_object *obj) {
+static bool SetIndexInfoInObject(
+    string *str, const AccessPath *path, const char *json_index_access_type,
+    const char *prefix, const TABLE &table, const KEY &key,
+    const char *index_access_type, const Index_lookup *index_lookup,
+    const string *ranges_text, unique_ptr<Json_array> range_arr, bool reverse,
+    Item *pushed_idx_cond, Json_object *obj,
+    const string &lookup_condition_text = string()) {
   const string idx_cond_str =
       pushed_idx_cond ? ItemToString(pushed_idx_cond) : "";
   const string lookup_condition{
       index_lookup == nullptr
-          ? ""
+          ? lookup_condition_text
           : RefToString(*index_lookup, key,
                         path->type == AccessPath::REF_OR_NULL)};
   string covering_index =
@@ -1253,6 +1256,26 @@ static unique_ptr<Json_object> SetObjectMembers(
                                     /*index_lookup*/ nullptr,
                                     /*range*/ nullptr, nullptr, false,
                                     /*push_condition*/ nullptr, obj);
+      error |= AddChildrenFromPushedCondition(table, children);
+      break;
+    }
+    case AccessPath::INDEX_KNN_SCAN: {
+      const TABLE &table = *path->index_knn_scan().table;
+
+      const KEY &key = table.key_info[path->index_knn_scan().idx];
+      const string lookup_condition =
+          string(key.key_part[0].field->field_name) + " <-> " +
+          ItemToString(path->index_knn_scan().query_point);
+      error |= SetIndexInfoInObject(
+          &description, path, "index_knn_scan", nullptr, table, key, "KNN scan",
+          /*index_lookup*/ nullptr, /*range*/ nullptr, nullptr, false,
+          table.file->pushed_idx_cond, obj, lookup_condition);
+      char buf[64];
+      snprintf(buf, sizeof(buf), ", limit %llu",
+               static_cast<ulonglong>(path->index_knn_scan().limit));
+      description += buf;
+      error |= AddMemberToObject<Json_int>(obj, "limit",
+                                           path->index_knn_scan().limit);
       error |= AddChildrenFromPushedCondition(table, children);
       break;
     }
