@@ -8711,7 +8711,7 @@ void Item_field::print(const THD *thd, String *str,
     if (field->is_null())
       str->append("NULL");
     else {
-      field->val_str(&tmp);
+      field->val_external_str(&tmp);
       str->append('\'');
       str->append(tmp);
       str->append('\'');
