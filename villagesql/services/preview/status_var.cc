@@ -22,6 +22,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "my_dbug.h"
 #include "mysql/components/my_service.h"
 #include "mysql/components/services/component_status_var_service.h"
 #include "mysql/status_var.h"
@@ -53,6 +54,36 @@ struct ExtensionStatusVars {
 std::mutex g_mutex;
 // Keyed by capability_config pointer so on_depopulate can look up by it.
 std::unordered_map<const void *, ExtensionStatusVars> g_extensions;
+
+// Unregisters entry's variables and drops the ones that were. Leaves in
+// entry.vars any that could not be unregistered, whose SHOW_VAR the server
+// still lists, so they must stay alive.
+void unregister_status_vars(ExtensionStatusVars &entry) {
+  DBUG_EXECUTE_IF("villagesql_cannot_unregister_vars", return;);
+  PluginRegistry registry;
+  // villagesql_depopulate_no_registry takes the branch for a registry that is
+  // not available.
+  if (!registry.is_valid() ||
+      DBUG_EVALUATE_IF("villagesql_depopulate_no_registry", true, false))
+    return;
+  my_service<SERVICE_TYPE(status_variable_registration)> reg_svc(
+      "status_variable_registration", registry);
+  if (!reg_svc.is_valid()) return;
+  std::erase_if(entry.vars,
+                [&](const std::unique_ptr<RegisteredStatusVar> &rsv) {
+                  return !reg_svc->unregister_variable(rsv->show_var);
+                });
+}
+
+// Keeps an extension's still-registered variables in g_extensions, where a
+// later depopulate, or INSTALL of the same extension, retries them.
+void keep_registered_status_vars(const void *capability_config,
+                                 ExtensionStatusVars entry) {
+  LogVSQL(WARNING_LEVEL, "Could not unregister %zu status variable(s) of '%s'",
+          entry.vars.size(), entry.extension_name.c_str());
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_extensions.emplace(capability_config, std::move(entry));
+}
 
 }  // namespace
 
@@ -118,9 +149,12 @@ bool on_populate_status_var(const PopulateContext &ctx,
                       rsv->full_name + "' for extension '" +
                       entry.extension_name + "'";
       LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
-      // Roll back any variables registered so far.
-      for (auto &already : entry.vars)
-        reg_svc->unregister_variable(already->show_var);
+      // Roll back the variables registered so far. Any left registered stay in
+      // g_extensions, where the depopulate that follows this failed populate
+      // retries them.
+      unregister_status_vars(entry);
+      if (!entry.vars.empty())
+        keep_registered_status_vars(ctx.capability_config, std::move(entry));
       return true;
     }
 
@@ -135,27 +169,21 @@ bool on_populate_status_var(const PopulateContext &ctx,
   return false;
 }
 
-void on_depopulate_status_var(const DepopulateContext &ctx) {
-  std::vector<std::unique_ptr<RegisteredStatusVar>> to_unregister;
-
+bool on_depopulate_status_var(const DepopulateContext &ctx) {
+  ExtensionStatusVars entry;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     auto it = g_extensions.find(ctx.capability_config);
-    if (it == g_extensions.end()) return;
-    // Move vars out so we can unregister without holding the lock.
-    for (auto &v : it->second.vars) to_unregister.push_back(std::move(v));
+    if (it == g_extensions.end()) return false;
+    // Move the entry out so we can unregister without holding the lock.
+    entry = std::move(it->second);
     g_extensions.erase(it);
   }
 
-  PluginRegistry registry;
-  if (registry.is_valid()) {
-    my_service<SERVICE_TYPE(status_variable_registration)> reg_svc(
-        "status_variable_registration", registry);
-    if (reg_svc.is_valid()) {
-      for (auto &rsv : to_unregister)
-        reg_svc->unregister_variable(rsv->show_var);
-    }
-  }
+  unregister_status_vars(entry);
+  if (entry.vars.empty()) return false;
+  keep_registered_status_vars(ctx.capability_config, std::move(entry));
+  return true;
 }
 
 }  // namespace villagesql::services

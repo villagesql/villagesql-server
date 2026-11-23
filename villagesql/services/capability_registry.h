@@ -71,8 +71,11 @@ struct CapabilityRegistration {
   // that need no server-side setup per extension.
   bool (*on_populate)(const PopulateContext &ctx,
                       std::string &error_message) = nullptr;
-  // Called before unloading an extension. Null if no cleanup is needed.
-  void (*on_depopulate)(const DepopulateContext &ctx) = nullptr;
+  // Called before unloading an extension. Returns true if something the server
+  // still references could not be released (e.g. a variable that could not be
+  // unregistered), in which case the extension's library must stay loaded.
+  // Null if no cleanup is needed.
+  bool (*on_depopulate)(const DepopulateContext &ctx) = nullptr;
 };
 
 // Register a capability by name.
@@ -102,7 +105,13 @@ bool populate_capabilities(const PopulateContext &ctx,
 // Called before vef_unregister() when an extension is being unloaded.
 // Invokes on_depopulate for each capability that registered one, allowing
 // capabilities to stop threads or clean up server-side resources.
-void depopulate_capabilities(const DepopulateContext &ctx,
+//
+// Returns true if any capability could not release something the server
+// still references. The caller must then leave the extension's library loaded
+// (skip close_vef_extension()): what the server still references may point
+// into it. The library is released at the next restart, when it is not
+// reloaded.
+bool depopulate_capabilities(const DepopulateContext &ctx,
                              const vef_registration_t *reg);
 
 }  // namespace villagesql::services

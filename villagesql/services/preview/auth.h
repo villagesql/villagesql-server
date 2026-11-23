@@ -50,7 +50,7 @@ vef_preview_auth_t *preview_auth_vtable();
 // on_depopulate removes it and drains any in-flight authenticate() call before
 // returning, so the extension .so is safe to dlclose.
 bool on_populate_auth(const PopulateContext &ctx, std::string &error_message);
-void on_depopulate_auth(const DepopulateContext &ctx);
+bool on_depopulate_auth(const DepopulateContext &ctx);
 
 // Look up a registered auth method by its bare name (case-insensitive, matching
 // the normalization used for cross-extension uniqueness). Returns the

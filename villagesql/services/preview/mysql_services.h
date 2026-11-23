@@ -31,7 +31,7 @@ namespace villagesql::services {
 
 bool on_populate_mysql_services(const PopulateContext &ctx,
                                 std::string &error_message);
-void on_depopulate_mysql_services(const DepopulateContext &ctx);
+bool on_depopulate_mysql_services(const DepopulateContext &ctx);
 
 }  // namespace villagesql::services
 

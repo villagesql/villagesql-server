@@ -50,8 +50,9 @@ bool register_one_sys_var(std::string_view extension_name,
                           const SysVarDesc &desc);
 
 // Unregister a single system variable previously registered with
-// register_one_sys_var.
-void unregister_one_sys_var(std::string_view extension_name,
+// register_one_sys_var. Returns true if the variable is still registered, in
+// which case whatever its value pointer refers to must stay alive.
+bool unregister_one_sys_var(std::string_view extension_name,
                             const char *var_name);
 
 // Read the global value of a system variable.

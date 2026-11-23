@@ -2179,9 +2179,17 @@ bool load_vef_extension(const villagesql::services::PopulateContext &ctx,
                            ? villagesql::services::UnloadReason::kShutdown
                            : villagesql::services::UnloadReason::kUninstall;
     depop_ctx.thd = ctx.thd;
-    villagesql::services::depopulate_capabilities(depop_ctx,
-                                                  registration.registration);
-    close_vef_extension(registration);
+    // If something the server still references could not be released, leave
+    // the library loaded; see depopulate_capabilities().
+    if (villagesql::services::depopulate_capabilities(
+            depop_ctx, registration.registration)) {
+      LogVSQL(WARNING_LEVEL,
+              "Keeping '%s' loaded until restart: some of its capabilities "
+              "could not be released",
+              registration.so_path.c_str());
+    } else {
+      close_vef_extension(registration);
+    }
     registration.so_path.clear();
     registration.dlhandle = nullptr;
     registration.registration = nullptr;
@@ -2212,8 +2220,16 @@ void unload_vef_extension(const villagesql::services::DepopulateContext &ctx,
     // Mirror of load: the unload hook runs while the capabilities it was
     // handed in on_init are still populated.
     run_extension_on_deinit(registration.registration);
-    villagesql::services::depopulate_capabilities(ctx,
-                                                  registration.registration);
+    // If something the server still references could not be released, leave
+    // the library loaded; see depopulate_capabilities().
+    if (villagesql::services::depopulate_capabilities(
+            ctx, registration.registration)) {
+      LogVSQL(WARNING_LEVEL,
+              "Keeping '%s' loaded until restart: some of its capabilities "
+              "could not be released",
+              registration.so_path.c_str());
+      return;
+    }
   }
 
   close_vef_extension(registration);

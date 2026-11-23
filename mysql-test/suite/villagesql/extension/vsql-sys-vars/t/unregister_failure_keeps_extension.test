@@ -1,0 +1,34 @@
+# When UNINSTALL EXTENSION cannot unregister an extension's variables, the
+# variables stay registered, so the server must keep everything they point at:
+# the extension's library and VillageSQL's own entries for them. The library is
+# released at the next restart, when it is not reloaded.
+#
+# The variables point into the library in several ways: a global variable's
+# value is the extension's own static storage, a string default is the
+# extension's own string, and a status variable's value is a counter in the
+# library. An enum variable's list of allowed values is owned by VillageSQL's
+# entry for it. Without the fix, every read below would touch unmapped or
+# freed memory.
+#
+# The test runs twice, once for each way the unregister can fail. In
+# production both only happen at early startup or late shutdown.
+# - villagesql_cannot_unregister_vars makes every unregister call fail.
+# - villagesql_depopulate_no_registry makes the plugin registry unavailable,
+#   so no unregister is attempted.
+
+--source include/have_debug.inc
+--source include/count_sessions.inc
+
+call mtr.add_suppression("Could not unregister .* variable");
+call mtr.add_suppression("loaded until restart: some of its capabilities");
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+
+--let $debug_point = villagesql_cannot_unregister_vars
+--source unregister_failure_keeps_extension.inc
+
+--let $debug_point = villagesql_depopulate_no_registry
+--source unregister_failure_keeps_extension.inc
+
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;

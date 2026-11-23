@@ -35,7 +35,8 @@ bool on_populate_session_var(const PopulateContext &ctx,
                              std::string &error_message);
 
 // on_depopulate callback: unregisters the extension's session variables.
-void on_depopulate_session_var(const DepopulateContext &ctx);
+// Returns true if any variable could not be unregistered.
+bool on_depopulate_session_var(const DepopulateContext &ctx);
 
 }  // namespace villagesql::services
 

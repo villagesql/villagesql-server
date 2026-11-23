@@ -84,9 +84,9 @@ struct CapabilityVersion {
   bool (*on_populate)(const PopulateContext &ctx, std::string &error_message);
   // Optional. Called before unloading an extension that required this
   // capability. Used to stop threads or clean up server-side resources
-  // before the extension is removed. NULL for capabilities that need no
-  // cleanup.
-  void (*on_depopulate)(const DepopulateContext &ctx);
+  // before the extension is removed. Returns true if something could not be
+  // released. NULL for capabilities that need no cleanup.
+  bool (*on_depopulate)(const DepopulateContext &ctx);
 };
 
 // Invariant: g_registry is mutated only from register_builtin_capabilities()
@@ -291,13 +291,15 @@ bool populate_capabilities(const PopulateContext &ctx,
   return false;
 }
 
-void depopulate_capabilities(const DepopulateContext &ctx,
+bool depopulate_capabilities(const DepopulateContext &ctx,
                              const vef_registration_t *reg) {
   if (reg == nullptr || reg->protocol < VEF_PROTOCOL_3 ||
       reg->required_capabilities == nullptr ||
       reg->required_capability_count == 0)
-    return;
+    return false;
 
+  // Keep going after a failure, so every capability releases what it can.
+  bool unreleased = false;
   for (uint32_t i = 0; i < reg->required_capability_count; ++i) {
     const vef_required_capability_t &req = reg->required_capabilities[i];
     if (req.name == nullptr || req.vtable_hash == nullptr) continue;
@@ -309,8 +311,9 @@ void depopulate_capabilities(const DepopulateContext &ctx,
     // per-cap.
     DepopulateContext cap_ctx = ctx;
     cap_ctx.capability_config = req.capability_config;
-    entry->on_depopulate(cap_ctx);
+    if (entry->on_depopulate(cap_ctx)) unreleased = true;
   }
+  return unreleased;
 }
 
 }  // namespace villagesql::services

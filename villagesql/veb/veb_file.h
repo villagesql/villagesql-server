@@ -178,7 +178,9 @@ bool load_vef_extension(const villagesql::services::PopulateContext &ctx,
                         std::string &error_message);
 
 // Unload a VEF extension .so file.
-// ctx is passed through to on_depopulate for each capability.
+// ctx is passed through to on_depopulate for each capability. If a capability
+// cannot release something the server still references, the .so is left
+// loaded until restart (see depopulate_capabilities()).
 // After this call, the ExtensionRegistration should not be used.
 void unload_vef_extension(const villagesql::services::DepopulateContext &ctx,
                           const ExtensionRegistration &registration);

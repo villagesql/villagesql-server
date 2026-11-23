@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "my_dbug.h"
 #include "my_sys.h"
 #include "my_thread.h"
 #include "mysql/components/my_service.h"
@@ -204,14 +205,36 @@ std::vector<RegisteredSysVar> extract_registered_vars(
   return extracted;
 }
 
-void unregister_vars(SERVICE_TYPE(registry) * registry,
-                     const std::vector<RegisteredSysVar> &vars) {
+// Unregisters the variables of vars, then destroys their entries. Returns the
+// entries whose variables could not be unregistered, which must stay alive; see
+// restore_registered_vars(). unregister_variable() also fails for a variable
+// that is not registered, but every entry belongs to a registered variable, so
+// treating any failure as still registered errs on the safe side.
+std::vector<RegisteredSysVar> unregister_vars(
+    SERVICE_TYPE(registry) * registry, std::vector<RegisteredSysVar> vars) {
+  DBUG_EXECUTE_IF("villagesql_cannot_unregister_vars", return vars;);
   my_service<SERVICE_TYPE(component_sys_variable_unregister)> unreg_svc(
       "component_sys_variable_unregister", registry);
-  if (!unreg_svc.is_valid()) return;
-  for (const RegisteredSysVar &rv : vars)
-    unreg_svc->unregister_variable(rv.extension_name.c_str(),
-                                   rv.var_name.c_str());
+  if (!unreg_svc.is_valid()) return vars;
+  std::vector<RegisteredSysVar> still_registered;
+  for (RegisteredSysVar &rv : vars) {
+    if (unreg_svc->unregister_variable(rv.extension_name.c_str(),
+                                       rv.var_name.c_str()))
+      still_registered.push_back(std::move(rv));
+  }
+  return still_registered;
+}
+
+// Puts back the entries of variables that are still registered, so what they
+// own (an enum variable's enum_typelib) stays valid. A later depopulate, or
+// INSTALL of the same extension, retries unregistering them.
+void restore_registered_vars(std::vector<RegisteredSysVar> vars) {
+  if (vars.empty()) return;
+  LogVSQL(WARNING_LEVEL, "Could not unregister %zu system variable(s) of '%s'",
+          vars.size(), vars.front().extension_name.c_str());
+  std::lock_guard<std::mutex> lock(g_sys_vars_mutex);
+  g_sys_vars.insert(g_sys_vars.end(), std::make_move_iterator(vars.begin()),
+                    std::make_move_iterator(vars.end()));
 }
 
 }  // namespace
@@ -599,14 +622,16 @@ bool on_populate_sys_var(const PopulateContext &ctx,
                       v->name + "' for extension '" + extension_name + "'";
       // Roll back the variables registered so far.
       // See extract_registered_vars().
-      const std::vector<RegisteredSysVar> retired =
+      std::vector<RegisteredSysVar> retired =
           extract_registered_vars(ctx.capability_config);
       // The variables are out of g_sys_vars but stay registered with MySQL
       // until unregister_vars(), so a concurrent SET can still reach them. The
       // sync point lets a test run that SET here; see
       // sys_var_rollback_set_race.test.
       DEBUG_SYNC_C("vef_sys_var_after_rollback_extract");
-      unregister_vars(registry, retired);
+      // Any left registered go back to g_sys_vars, where the depopulate that
+      // follows this failed populate retries them.
+      restore_registered_vars(unregister_vars(registry, std::move(retired)));
       return true;
     }
 
@@ -618,10 +643,10 @@ bool on_populate_sys_var(const PopulateContext &ctx,
   return false;
 }
 
-void on_depopulate_sys_var(const DepopulateContext &ctx) {
-  // Destroyed at end of scope, after unregister_vars().
+bool on_depopulate_sys_var(const DepopulateContext &ctx) {
+  // Handed to unregister_vars(), which destroys the entries it unregistered.
   // See extract_registered_vars().
-  const std::vector<RegisteredSysVar> retired =
+  std::vector<RegisteredSysVar> retired =
       extract_registered_vars(ctx.capability_config);
 
   // The variables are out of g_sys_vars but stay registered with MySQL until
@@ -630,7 +655,7 @@ void on_depopulate_sys_var(const DepopulateContext &ctx) {
   // SET here; see sys_var_depopulate_set_race.test.
   DEBUG_SYNC_C("vef_sys_var_after_depopulate_erase");
 
-  if (retired.empty()) return;
+  if (retired.empty()) return false;
 
   // Remove persisted values from mysqld-auto.cnf. This is done before
   // unregister_variable so that the variable name is still resolvable in
@@ -684,8 +709,18 @@ void on_depopulate_sys_var(const DepopulateContext &ctx) {
   }
 
   PluginRegistry registry;
-  if (!registry.is_valid()) return;
-  unregister_vars(registry, retired);
+  // villagesql_depopulate_no_registry takes the branch for a registry that is
+  // not available.
+  if (!registry.is_valid() ||
+      DBUG_EVALUATE_IF("villagesql_depopulate_no_registry", true, false)) {
+    restore_registered_vars(std::move(retired));
+    return true;
+  }
+  std::vector<RegisteredSysVar> still_registered =
+      unregister_vars(registry, std::move(retired));
+  const bool unreleased = !still_registered.empty();
+  restore_registered_vars(std::move(still_registered));
+  return unreleased;
 }
 
 }  // namespace villagesql::services
