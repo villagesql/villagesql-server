@@ -16,6 +16,8 @@
 
 #include "villagesql/schema/schema_manager.h"
 
+#include <optional>
+
 #include "lex_string.h"
 #include "my_byteorder.h"
 #include "my_inttypes.h"
@@ -84,7 +86,7 @@ class SchemaManagerStatus {
    * @return the version of VillageSQL installed.
    */
   static Semver get_version() {
-    assert(version);
+    assert(version.has_value());
     return *version;
   }
 
@@ -94,7 +96,7 @@ class SchemaManagerStatus {
    * path that can also run after a failed one.
    */
   static bool get_upgrade_needed() {
-    assert(upgrade_needed);
+    assert(upgrade_needed.has_value());
     return *upgrade_needed;
   }
 
@@ -111,7 +113,9 @@ class SchemaManagerStatus {
    * The mtr test villagesql/percona_merge.dd_init_failure_graceful_exit covers
    * the second case and carries the full history in its header comment.
    */
-  static bool upgrade_needed_determined() { return upgrade_needed != nullptr; }
+  static bool upgrade_needed_determined() {
+    return upgrade_needed.has_value();
+  }
 
   /**
    * Record the version of the VillageSQL Schema installed in memory.  This
@@ -146,13 +150,11 @@ class SchemaManagerStatus {
   static bool write_villagesql_version(THD *thd, const Semver &version);
 
   /**
-   * Free resources allocated by SchemaManagerStatus. Called during shutdown.
+   * Reset the state recorded by SchemaManagerStatus. Called during shutdown.
    */
   static void deinit() {
-    delete version;
-    version = nullptr;
-    delete upgrade_needed;
-    upgrade_needed = nullptr;
+    version.reset();
+    upgrade_needed.reset();
   }
 
   // Track initialization state to prevent double-init and to know
@@ -162,20 +164,19 @@ class SchemaManagerStatus {
   // This is true during the initialzation process itself
   static std::atomic<bool> is_initializing;
   // This is the version of the schema currently applied to the database.
-  // The pointer is never null after pre_init(), and is not changed after
-  // init(). Memory is managed via set_version() which handles
-  // allocation/deallocation.
-  static Semver *version;
+  // Always set after pre_init(), and not changed after init(). Only
+  // set_version() sets it.
+  static std::optional<Semver> version;
   // Set by set_version() during a successful preinit(), and never changed
-  // after that. Stays null if preinit() fails before reading the installed
+  // after that. Stays empty if preinit() fails before reading the installed
   // version, so it is not enough to know that preinit() has been called.
-  static bool *upgrade_needed;
+  static std::optional<bool> upgrade_needed;
 };
 
 std::atomic<bool> SchemaManagerStatus::is_initialized = false;
 std::atomic<bool> SchemaManagerStatus::is_initializing = false;
-Semver *SchemaManagerStatus::version = nullptr;
-bool *SchemaManagerStatus::upgrade_needed = nullptr;
+std::optional<Semver> SchemaManagerStatus::version;
+std::optional<bool> SchemaManagerStatus::upgrade_needed;
 
 // Keep these table definitions in sync with
 // villagesql/schema/villagesql_schema.sql Any changes to the schema must be
@@ -496,20 +497,20 @@ static bool do_mark_tables_as_hidden(THD *thd) {
 static bool mark_tables_as_hidden(THD *thd) {
   const Disable_autocommit_guard autocommit_guard(thd);
   const dd::cache::Dictionary_client::Auto_releaser releaser(thd->dd_client());
+  // Release the locks after the commit or rollback, on either path.
+  auto release_locks = create_scope_guard([thd] {
+    thd->mdl_context.release_transactional_locks();
+    thd->mdl_context.release_statement_locks();
+  });
 
   if (do_mark_tables_as_hidden(thd)) {
     trans_rollback_stmt(thd);
     // Full rollback in case we have THD::transaction_rollback_request.
     trans_rollback(thd);
-    thd->mdl_context.release_transactional_locks();
-    thd->mdl_context.release_statement_locks();
     return true;
   }
 
-  const bool ret = trans_commit_stmt(thd) || trans_commit(thd);
-  thd->mdl_context.release_transactional_locks();
-  thd->mdl_context.release_statement_locks();
-  return ret;
+  return trans_commit_stmt(thd) || trans_commit(thd);
 }
 
 void clear_table_caches(THD *thd) {
@@ -877,22 +878,21 @@ void SchemaManagerStatus::set_version(const Semver &ver) {
           ver.to_string().c_str());
 
   // Safe because we only update during single-threaded initialization/upgrade
-  delete version;
-  version = new Semver(ver);
+  version = ver;
 
   // First call wins. set_version() also runs later, after an upgrade has been
   // applied, and the verdict reached at startup must not be rewritten by those
-  // callers. Being the only writer is also what makes a non-null
+  // callers. Being the only writer is also what makes a set
   // upgrade_needed mean exactly "a preinit path got this far".
-  if (!upgrade_needed) {
+  if (!upgrade_needed.has_value()) {
     // Treat as an upgrade when the stored version is invalid, when its code
     // base differs from the build (including legacy stored versions that
     // predate code bases and were assigned the legacy code base), or when it
     // is numerically older than the build.
     const Semver build_version = GetBuildVersion();
-    upgrade_needed = new bool(!ver.is_valid() ||
-                              ver.code_base() != build_version.code_base() ||
-                              ver < build_version);
+    upgrade_needed = !ver.is_valid() ||
+                     ver.code_base() != build_version.code_base() ||
+                     ver < build_version;
   }
 }
 
