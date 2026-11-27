@@ -112,6 +112,10 @@ class Custom_column {
   static bool alter_add_drop_with_extended_storage(
       const Alter_inplace_info *ha_alter_info, const TABLE *table);
 
+  // Returns true if ha_alter_info moves an existing column to or from extended
+  // storage, or changes the custom type of a column with extended storage.
+  static bool alter_extended_storage(const Alter_inplace_info *ha_alter_info);
+
   // Compare two values using the registered compare implementation.
   int compare(const unsigned char *data1, size_t len1,
               const unsigned char *data2, size_t len2) const;
@@ -186,15 +190,24 @@ class Custom_column {
                         const dtuple_t *index_entry, ulint *offsets,
                         mem_heap_t **heap);
 
-  // Inserts extended column data into the column store before bulk-load record
-  // conversion. Updates each extended field in the tuple with the REF in-place.
-  // Writes column-store pages with MTR_LOG_NO_REDO; durability comes from the
-  // bulk-load flush observer (force-flushed before commit) plus redo-logged
-  // page allocation, mirroring Page_load::init in btr0load.cc.
-  // @param observer Bulk-load flush observer; must be non-null.
+  // Moves the extended column values of a row read from the old table during a
+  // table rebuild into the new table's column store. Each value is fetched
+  // from the old column store, inserted into the new one, and the field is
+  // pointed to a new REF allocated from the heap. The row tuple is modified in
+  // place; the record that it was built from is not.
+  // @param old_table Table being rebuilt.
+  // @param new_table Table being built.
+  // @param col_map   Mapping from old column numbers to new ones.
+  // @param trx_id    Transaction id of the DDL.
+  // @param row       Row in new_table column order, as built by Row::build.
+  // @param heap      Memory heap for the new REFs; must outlive the row.
+  // @param observer  DDL flush observer; must be non-null.
   // @return DB_SUCCESS or an error code.
-  static dberr_t insert_direct(dict_table_t *table, trx_id_t trx_id,
-                               dtuple_t *tuple, Flush_observer *observer);
+  static dberr_t insert_for_rebuild(const dict_table_t *old_table,
+                                    const dict_table_t *new_table,
+                                    const ulint *col_map, trx_id_t trx_id,
+                                    dtuple_t *row, mem_heap_t *heap,
+                                    Flush_observer *observer);
 
   // Updates extended column data for an updated row.
   // Marks the old data as deleted and inserts the new data.
@@ -332,20 +345,6 @@ class Custom_column {
   static dberr_t allocate_fetch(const dict_table_t *table,
                                 const dict_col_t *col, const byte *&data,
                                 ulint &data_len, mem_heap_t *heap);
-
-  // Materialize extended storage columns during DDL bulk operations.
-  // @param new_index  Destination clustered index.
-  // @param old_index  Source clustered index; nullptr if not applicable.
-  // @param col_map    Mapping from old column numbers to new ones; nullptr if
-  //                   the old and new tables are identical.
-  // @param n_fields   Number of fields in the tuple.
-  // @param fields     Array of dfield_t representing the tuple.
-  // @param heap       Memory heap used to allocate fetched data.
-  // @return DB_SUCCESS on success; otherwise, an error code.
-  static dberr_t fetch_for_bulk_ddl(const dict_index_t *new_index,
-                                    const dict_index_t *old_index,
-                                    const ulint *col_map, size_t n_fields,
-                                    dfield_t *fields, mem_heap_t *heap);
 
  private:
   std::shared_ptr<const TypeContext> type_context_;
