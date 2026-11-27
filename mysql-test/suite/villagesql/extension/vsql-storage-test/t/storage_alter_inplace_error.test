@@ -1,0 +1,69 @@
+# Negative ALTER TABLE tests for columns with extended (column store) storage.
+#
+# A column held in the column store keeps only a REF in the clustered index, so
+# converting it to a plain string type needs its data rewritten. InnoDB must
+# refuse such a change for ALGORITHM=INPLACE and INSTANT. The target is a
+# VARBINARY wide enough to hold the value: it has the same (binary) charset and
+# a larger pack length, which the server reports as a metadata only change, so
+# only InnoDB can stop it. Each failed ALTER must leave the table definition and
+# the data unchanged.
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+
+--echo # Install extension
+INSTALL EXTENSION vsql_storage_test;
+
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT, i INT);
+INSERT INTO t1 VALUES (1, '42', 10), (2, '-7', 20), (3, NULL, 30);
+
+--echo #
+--echo # Extended storage column to a binary string
+--echo #
+--error ER_ALTER_OPERATION_NOT_SUPPORTED_REASON
+ALTER TABLE t1 MODIFY n VARBINARY(100), ALGORITHM=INPLACE;
+
+--error ER_ALTER_OPERATION_NOT_SUPPORTED_REASON
+ALTER TABLE t1 MODIFY n VARBINARY(100), ALGORITHM=INSTANT;
+
+--echo # Together with a rename
+--error ER_ALTER_OPERATION_NOT_SUPPORTED_REASON
+ALTER TABLE t1 CHANGE n n2 VARBINARY(100), ALGORITHM=INPLACE;
+
+--echo # Together with an unrelated change in the same statement
+--error ER_ALTER_OPERATION_NOT_SUPPORTED_REASON
+ALTER TABLE t1 MODIFY n VARBINARY(100), ADD COLUMN c INT, ALGORITHM=INPLACE;
+
+--echo # Definition and data are unchanged
+SHOW CREATE TABLE t1;
+SELECT id, n, i FROM t1 ORDER BY id;
+
+--echo #
+--echo # Only the changed column matters: two extended storage columns
+--echo #
+CREATE TABLE t2 (id INT PRIMARY KEY, a STORED_INT, b STORED_INT_2);
+INSERT INTO t2 VALUES (1, '1', '2'), (2, '3', '4');
+
+--error ER_ALTER_OPERATION_NOT_SUPPORTED_REASON
+ALTER TABLE t2 MODIFY b VARBINARY(100), ALGORITHM=INPLACE;
+
+SHOW CREATE TABLE t2;
+SELECT id, a, b FROM t2 ORDER BY id;
+
+--echo #
+--echo # Changes that leave the extended storage columns alone still work
+--echo #
+ALTER TABLE t1 ADD COLUMN c INT, ALGORITHM=INPLACE;
+ALTER TABLE t1 MODIFY i INT NOT NULL, ALGORITHM=INPLACE;
+ALTER TABLE t1 FORCE, ALGORITHM=INPLACE;
+ALTER TABLE t1 MODIFY n STORED_INT, ALGORITHM=INPLACE;
+SHOW CREATE TABLE t1;
+SELECT id, n, i, c FROM t1 ORDER BY id;
+
+--echo # Cleanup
+DROP TABLE t1, t2;
+
+--echo # Uninstall extension
+UNINSTALL EXTENSION vsql_storage_test;
+
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
