@@ -1041,6 +1041,13 @@ enum_alter_inplace_result ha_innobase::check_if_supported_inplace_alter(
     return HA_ALTER_INPLACE_NOT_SUPPORTED;
   }
 
+  using villagesql::innodb::Custom_column;
+  if (Custom_column::alter_extended_storage(ha_alter_info)) {
+    ha_alter_info->unsupported_reason =
+        "Changing the type of a column with extended storage";
+    return HA_ALTER_INPLACE_NOT_SUPPORTED;
+  }
+
   Instant_Type instant_type = innobase_support_instant(
       ha_alter_info, m_prebuilt->table, this->table, altered_table);
 
