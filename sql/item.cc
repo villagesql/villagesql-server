@@ -8716,6 +8716,7 @@ void Item_field::print(const THD *thd, String *str,
     if (field->is_null())
       str->append("NULL");
     else {
+      // VillageSQL: val_external_str handles both custom and regular types
       field->val_external_str(&tmp);
       str->append('\'');
       str->append(tmp);
