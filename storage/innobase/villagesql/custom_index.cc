@@ -1096,28 +1096,55 @@ dberr_t Custom_index::mark_delete(dict_index_t *index, trx_id_t trx_id,
   return DB_SUCCESS;
 }
 
+// Latches an index that is not committed before a search of its mapping B-tree,
+// as row_purge_remove_sec_if_poss_leaf() does: the online status of such an
+// index is protected by the index latch. Returns true if the index must not be
+// searched: its build failed while the table was open elsewhere, so it stays in
+// the table marked aborted, with its B-tree freed.
+// @param[in,out] latch_mode  gets BTR_ALREADY_S_LATCHED if the index is latched
+static bool latch_if_uncommitted(dict_index_t *index, mtr_t *mtr,
+                                 ulint *latch_mode) {
+  if (index->is_committed()) return false;
+  mtr_s_lock(dict_index_get_lock(index), mtr, UT_LOCATION_HERE);
+  if (dict_index_is_online_ddl(index)) return true;
+  *latch_mode |= BTR_ALREADY_S_LATCHED;
+  return false;
+}
+
 // Looks up the entry reference of an index entry in the mapping B-tree.
 // @param[out] found false if the mapping B-tree has no record for the entry
-static void lookup_key_ref(dict_index_t *index, const dtuple_t *entry,
+// @return false if the index must not be searched, see latch_if_uncommitted()
+static bool lookup_key_ref(dict_index_t *index, const dtuple_t *entry,
                            Custom_index::KeyRef *key_ref, bool *found) {
   Mtr_guard mtr_guard;
   mtr_t *mtr = mtr_guard.get();
 
+  *found = false;
+  ulint latch_mode = BTR_SEARCH_LEAF;
+  if (latch_if_uncommitted(index, mtr, &latch_mode)) return false;
+
   btr_pcur_t pcur;
-  *found = row_search_index_entry(index, entry, BTR_SEARCH_LEAF, &pcur, mtr) ==
-           ROW_FOUND;
+  *found =
+      row_search_index_entry(index, entry, latch_mode, &pcur, mtr) == ROW_FOUND;
   if (*found) {
     mem_heap_t *heap = nullptr;
     *key_ref = Custom_index::get_key_ref(index, pcur.get_rec(), &heap);
     if (heap != nullptr) mem_heap_free(heap);
   }
   pcur.close();
+  return true;
 }
 
 // Returns true if the mapping B-tree has a record for the column reference of
 // the first key column.
 static bool mapping_has_col_ref(dict_index_t *index, Custom_column::Ref ref) {
   ut_ad(index->has_mapping_btree());
+
+  Mtr_guard mtr_guard;
+  mtr_t *mtr = mtr_guard.get();
+
+  ulint latch_mode = BTR_SEARCH_LEAF;
+  if (latch_if_uncommitted(index, mtr, &latch_mode)) return false;
 
   mem_heap_t *heap = mem_heap_create(256, UT_LOCATION_HERE);
   dtuple_t *tuple = dtuple_create(heap, 1);
@@ -1129,11 +1156,8 @@ static bool mapping_has_col_ref(dict_index_t *index, Custom_column::Ref ref) {
   mach_write_to_8(ref_data, ref);
   dfield_set_data(dtuple_get_nth_field(tuple, 0), ref_data, sizeof(ref_data));
 
-  Mtr_guard mtr_guard;
-  mtr_t *mtr = mtr_guard.get();
-
   btr_pcur_t pcur;
-  pcur.open_no_init(index, tuple, PAGE_CUR_LE, BTR_SEARCH_LEAF, 0, mtr,
+  pcur.open_no_init(index, tuple, PAGE_CUR_LE, latch_mode, 0, mtr,
                     UT_LOCATION_HERE);
   const rec_t *rec = pcur.get_rec();
   const bool found = page_rec_is_user_rec(rec) && pcur.get_low_match() >= 1;
@@ -1200,7 +1224,10 @@ dberr_t Custom_index::purge(dict_index_t *index, purge_node_t *node,
     // the mapping B-tree is held after the lookup, as scans latch the extension
     // storage before the mapping B-tree.
     bool found = false;
-    lookup_key_ref(index, entry, &key_ref, &found);
+    if (!lookup_key_ref(index, entry, &key_ref, &found)) {
+      *skip_index = true;
+      return DB_SUCCESS;
+    }
     if (!found) return DB_SUCCESS;
   }
 
@@ -1282,7 +1309,10 @@ dberr_t Custom_index::rollback(dict_index_t *index, trx_id_t trx_id,
   KeyRef key_ref = EMPTY_KEY_REF;
   if (needs_mapping_key(index)) {
     bool found = false;
-    lookup_key_ref(index, entry, &key_ref, &found);
+    if (!lookup_key_ref(index, entry, &key_ref, &found)) {
+      *skip_index = true;
+      return DB_SUCCESS;
+    }
     // The custom index entry may have already been removed or never inserted.
     if (!found) {
       // Nothing to roll back when removing an inserted entry. A delete-marked
