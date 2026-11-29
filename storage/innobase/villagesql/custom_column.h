@@ -240,7 +240,8 @@ class Custom_column {
   // Used when rolling back an entire row insertion.
   // @param table The table.
   // @param row_entry The row being rolled back.
-  // @param pcur Cursor pointing to the record.
+  // @param pcur Cursor pointing to the record, or nullptr if the record is
+  //             already removed.
   // @return DB_SUCCESS or an error code.
   static dberr_t rollback_inserted(const dict_table_t *table,
                                    const dtuple_t *row_entry, btr_pcur_t *pcur);

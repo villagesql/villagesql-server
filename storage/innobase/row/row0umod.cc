@@ -180,18 +180,17 @@ introduced where a call to log_free_check() is bypassed. */
 [[nodiscard]] static dberr_t row_undo_mod_remove_clust_low(
     undo_node_t *node, /*!< in: row undo node */
     mtr_t *mtr,        /*!< in/out: mini-transaction */
-    ulint mode)        /*!< in: BTR_MODIFY_LEAF or BTR_MODIFY_TREE */
+    ulint mode,        /*!< in: BTR_MODIFY_LEAF or BTR_MODIFY_TREE */
+    bool *removed)     /*!< out: VillageSQL: true if the record was removed */
 {
   btr_cur_t *btr_cur;
   dberr_t err;
   ulint trx_id_offset;
-  bool checked_custom = false;
 
   ut_ad(node->rec_type == TRX_UNDO_UPD_DEL_REC);
 
   /* Find out if the record has been purged already
   or if we can remove it. */
-check_if_purged:
 
   if (!node->pcur.restore_position(mode, mtr, UT_LOCATION_HERE) ||
       row_vers_must_preserve_del_marked(node->new_trx_id, node->table->name,
@@ -235,32 +234,6 @@ check_if_purged:
   ut_ad(rec_get_deleted_flag(btr_cur_get_rec(btr_cur),
                              dict_table_is_comp(node->table)));
 
-  // We could have refactored the code to separate out the check for purge in
-  // a different function. That would have eliminated the need for reverse
-  // movement using goto. However, it would make it future merge with MySQL
-  // harder.
-  if (node->table->has_extended_storage && !checked_custom) {
-    node->pcur.commit_specify_mtr(mtr);
-    // Remove extended column data, if any.
-    using villagesql::innodb::Custom_column;
-    err = Custom_column::rollback_inserted(node->table, node->undo_row,
-                                           &node->pcur);
-    mtr_start(mtr);
-    // Restarting the mtr resets it to the default redo-logging mode, so the
-    // no-redo mode the caller established for temporary tables must be
-    // re-applied; otherwise modifying the system temporary tablespace below
-    // trips fsp_space_modify_check.
-    dict_disable_redo_if_temporary(node->table, mtr);
-    if (err != DB_SUCCESS) return err;
-
-    // Ensure one time execution.
-    checked_custom = true;
-
-    // We have committed and restarted the mtr and hence need to re-acquire the
-    // latches and check again if the record is purged.
-    goto check_if_purged;
-  }
-
   if (mode == BTR_MODIFY_LEAF) {
     err = btr_cur_optimistic_delete(btr_cur, 0, mtr) ? DB_SUCCESS : DB_FAIL;
   } else {
@@ -282,6 +255,7 @@ check_if_purged:
     and restart with more file space */
   }
 
+  *removed = (err == DB_SUCCESS);
   return (err);
 }
 
@@ -383,6 +357,9 @@ check_if_purged:
   DEBUG_SYNC_C("ib_undo_mod_before_remove_clust");
 
   if (err == DB_SUCCESS && node->rec_type == TRX_UNDO_UPD_DEL_REC) {
+    // VillageSQL: Set if the record is removed here, and not by purge.
+    bool removed = false;
+
     mtr_start(&mtr);
 
     dict_disable_redo_if_temporary(index->table, &mtr);
@@ -390,7 +367,7 @@ check_if_purged:
     /* It is not necessary to call row_log_table,
     because the record is delete-marked and would thus
     be omitted from the rebuilt copy of the table. */
-    err = row_undo_mod_remove_clust_low(node, &mtr, BTR_MODIFY_LEAF);
+    err = row_undo_mod_remove_clust_low(node, &mtr, BTR_MODIFY_LEAF, &removed);
     if (err != DB_SUCCESS) {
       pcur->commit_specify_mtr(&mtr);
 
@@ -402,12 +379,22 @@ check_if_purged:
       dict_disable_redo_if_temporary(index->table, &mtr);
 
       err = row_undo_mod_remove_clust_low(
-          node, &mtr, BTR_MODIFY_TREE | BTR_LATCH_FOR_DELETE);
+          node, &mtr, BTR_MODIFY_TREE | BTR_LATCH_FOR_DELETE, &removed);
 
       ut_ad(err == DB_SUCCESS || err == DB_OUT_OF_FILE_SPACE);
     }
 
     pcur->commit_specify_mtr(&mtr);
+
+    // VillageSQL: Free the extended column values of the removed record, from
+    // the copy of the row in the undo record. The record stayed latched from
+    // the check to its removal, so purge cannot have removed it and freed them.
+    if (removed && node->table->has_extended_storage) {
+      DEBUG_SYNC_C("villagesql_undo_remove_clust_before_free");
+      using villagesql::innodb::Custom_column;
+      err = Custom_column::rollback_inserted(node->table, node->undo_row,
+                                             nullptr);
+    }
   }
 
   node->state = UNDO_NODE_FETCH_NEXT;
