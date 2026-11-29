@@ -14,18 +14,18 @@ ALL8 = ["1", "4", "8", "2", "5", "3", "6", "7"]
 # Tests skipped because of an issue filed in ISSUES.md. Run them anyway with
 # KNN_REVIEW_ALL=1 in the environment.
 KNOWN_ISSUES = {
-    "ddl/check_table": "KNN-10 CHECK TABLE reports the KNN index corrupt and marks it so",
-    "ddl/create_index_populated": "NYI-4 Building a KNN index over existing rows is not implemented yet",
-    "ddl/recreate_index": "NYI-4 Building a KNN index over existing rows is not implemented yet",
-    "ddl/table_rebuild": "NYI-4 Building a KNN index over existing rows is not implemented yet",
-    "ddl/primary_key_change": "NYI-4 Building a KNN index over existing rows is not implemented yet",
+    "ddl/check_table": "KNN-10 CHECK TABLE reports a custom index corrupt and marks it so",
+    "ddl/create_index_populated": "NYI-4 Building a custom index over existing rows is not implemented yet",
+    "ddl/recreate_index": "NYI-4 Building a custom index over existing rows is not implemented yet",
+    "ddl/table_rebuild": "NYI-4 Building a custom index over existing rows is not implemented yet",
+    "ddl/primary_key_change": "NYI-4 Building a custom index over existing rows is not implemented yet",
     "select_correctness/null_vectors_knn_scan": "KNN-4 A KNN scan skips NULL vectors the plain query fails on",
     "select_correctness/order_function": "KNN-5 A KNN scan ranks by the first ORDER function of the profile",
     "select_correctness/window_under_knn_limit": "KNN-7 A window under a KNN ORDER BY LIMIT sees only LIMIT rows",
     "select_correctness/hnsw_window_under_knn_limit": "KNN-7 A window under a KNN ORDER BY LIMIT sees only LIMIT rows",
     "select_correctness/hnsw_distinct_under_knn_limit": "KNN-34 With HNSW, DISTINCT under a KNN ORDER BY LIMIT returns too few rows",
     "select_correctness/hnsw_bad_query_param": "KNN-30 A KNN scan crashes on a prepared statement parameter that is not a valid SVECTOR",
-    "select_correctness/svector_read_uncommitted_insert": "KNN-33 A READ UNCOMMITTED read of a row being inserted fetches its SVECTOR from an unset reference",
+    "select_correctness/svector_read_uncommitted_insert": "KNN-33 A READ UNCOMMITTED read of a row being inserted fetches its column store value from an unset reference",
     "select_plan/having": "KNN-8 A HAVING clause stops the KNN scan",
     "ddl/drop_table_entries": "KNN-20 DROP TABLE does not call the custom index drop callback",
     "ddl/truncate_entries": "KNN-20 DROP TABLE does not call the custom index drop callback",
@@ -39,7 +39,7 @@ KNOWN_ISSUES = {
     "delete/hnsw_purge_locking": "KNN-27 With HNSW, after purge a KNN query can return wrong rows or too few rows",
     "delete/hnsw_purge_then_restart": "KNN-27 With HNSW, after purge a KNN query can return wrong rows or too few rows",
     "delete/hnsw_purge_locking_stress": "KNN-27 With HNSW, after purge a KNN query can return wrong rows or too few rows",
-    "delete/hnsw_purge_again_after_restart": "KNN-31 Purge run again after a restart asserts on the HNSW entry of a row that reused the slot",
+    "delete/hnsw_purge_again_after_restart": "KNN-31 Purge run again after a restart asserts on the custom index entry of a row that reused the slot",
     "locking/hnsw_pk_update_lock_wait_rollback": "KNN-32 A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice",
     "locking/hnsw_pk_update_lock_wait_commit": "KNN-32 A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice",
 }

@@ -4,7 +4,7 @@
 # again. It must leave the new row's entry alone: the restarted server keeps
 # running, and KNN reads find the new row before and after purge.
 
---let $knn_issue = KNN-31 Purge run again after a restart asserts on the HNSW entry of a row that reused the slot
+--let $knn_issue = KNN-31 Purge run again after a restart asserts on the custom index entry of a row that reused the slot
 --source suite/knn_review/include/known_issue.inc
 
 --source include/have_debug.inc

@@ -1,7 +1,7 @@
 # CHECK TABLE on a table with a custom index reports it OK, and the index keeps
 # working afterwards.
 
---let $knn_issue = KNN-10 CHECK TABLE reports the KNN index corrupt and marks it so
+--let $knn_issue = KNN-10 CHECK TABLE reports a custom index corrupt and marks it so
 --source suite/knn_review/include/known_issue.inc
 
 INSTALL EXTENSION vsql_knn_index_test;

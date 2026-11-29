@@ -1,7 +1,7 @@
 # Changing the primary key of a table with a custom index is refused, and the
 # index keeps working.
 
---let $knn_issue = NYI-4 Building a KNN index over existing rows is not implemented yet
+--let $knn_issue = NYI-4 Building a custom index over existing rows is not implemented yet
 --source suite/knn_review/include/known_issue.inc
 
 INSTALL EXTENSION vsql_knn_index_test;
