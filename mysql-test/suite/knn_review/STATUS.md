@@ -37,6 +37,8 @@ Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
   - KNN-21 → #1392
   - KNN-23 → #1382
   - KNN-30 → fix in #1675
+  - KNN-35 → fix in #1696 (purge removes a new row that reused the
+    primary key; column store, also on main)
 - Open, not filed, by scope:
   - Custom index: KNN-10, 20, 31
   - Column store: KNN-32, 33

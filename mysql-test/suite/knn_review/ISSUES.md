@@ -57,6 +57,7 @@ not specific to them. Scope says where an issue is:
 | KNN-32 | A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice | Column store | 🔴 open | locking/hnsw_pk_update_lock_wait_rollback, hnsw_pk_update_lock_wait_commit |
 | KNN-33 | A READ UNCOMMITTED read of a row being inserted fetches its column store value from an unset reference | Column store | 🔴 open | select_correctness/svector_read_uncommitted_insert |
 | KNN-34 | With an HNSW index, DISTINCT under a KNN ORDER BY ... LIMIT returns too few rows | HNSW | 🔴 open | select_correctness/hnsw_distinct_under_knn_limit |
+| KNN-35 | Purge of a deleted row removes a new row that reused its primary key | Column store | 🔴 open, fix in #1696 | (villagesql/extension/vsql-storage-test storage_purge_reuse, in #1696) |
 
 ## Not implemented yet
 
@@ -969,3 +970,35 @@ still not implemented on /40.
   returns more entries when the limit is not exact, or the server does not
   choose the KNN scan under DISTINCT.
 - Wrong results (too few rows), silently.
+
+## KNN-35: Purge of a deleted row removes a new row that reused its primary key
+
+- Seen on: tomas/stress-knn-20261125 (main with the /43 stack), debug build,
+  test extension. Found by pstress (vsql_cidx workload, ci.k1): 2 crashes in
+  113 trials. Asserts `row0ins.cc:273 !cursor->index->is_committed()` on an
+  INSERT ... ON DUPLICATE KEY UPDATE or REPLACE of ci.k1, and also seen as
+  "Clustered record for sec rec not found" in index k_grp and as
+  `custom_column.cc:645` (restore_position in `Custom_column::insert`).
+- Repro: villagesql/extension/vsql-storage-test storage_purge_reuse, with a
+  new debug point `villagesql_purge_clust_after_extended` in
+  row_purge_remove_clust_if_poss_low. A table with a STORED_INT column and a
+  secondary index k_g. Delete row 2, let purge free its column store values
+  and stop, insert id 2 again, let purge finish. Row 2 is gone from the
+  clustered index, k_g still has it, and CHECK TABLE reports "Index 'k_g'
+  contains 3 entries, should be 2". 1 of 1 runs.
+- Cause: for a table with extended storage,
+  row_purge_remove_clust_if_poss_low (row0purge.cc) checks the roll_ptr of
+  the delete-marked record, then commits the mtr and frees the column store
+  values (`Custom_column::purge_at_pcur`) without a page latch. It then
+  restores the cursor and deletes the record, without checking the roll_ptr
+  again. An INSERT of the same primary key in between reuses the
+  delete-marked record for the new row (row_ins_clust_index_entry_by_modify),
+  and purge deletes it. Purge holds no record lock, so nothing stops the
+  INSERT. Upstream holds the page latch from the check to the delete. The
+  code came with #195 (957d5499262), so main has it too. The undo paths
+  release the latch the same way, but the transaction holds an X lock on the
+  record, so no other transaction can reuse it.
+- Expected: purge leaves the record when it holds a new row. Freeing the
+  values of the deleted row is still right, as the new row stores its own.
+- Corrupts data: the new row is lost and the secondary index keeps an entry
+  for it.
