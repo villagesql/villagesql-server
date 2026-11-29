@@ -893,9 +893,15 @@ still not implemented on /40.
   reference 0x30000000a, and the search compares only that field (n_cmp=1),
   so purge, run again for row 4 after the restart, finds row 9's entry. The
   first purge of row 4 had completed before the restart; its values were
-  freed and row 9 got the slot. The pstress ext_index case above (same
-  primary key in tuple and record) may still be KNN-35; rerun pstress with
-  #1696 to check.
+  freed and row 9 got the slot. Upstream InnoDB is safe when purge runs
+  again for the same undo record, as it searches its secondary indexes on
+  the full key; the mapping B-tree search does not include the primary key.
+- The pstress ext_index case above looks like the same thing, not KNN-35:
+  row 29's old value was freed, its new value got the same slot, and purge,
+  run again for the old update 13 s after the restart, found the new entry
+  (same reference and primary key, not delete-marked). KNN-35 needs no
+  restart. Not reproduced yet: update a row, let purge finish, update it so
+  the new value reuses the slot, restart before purge's progress is saved.
 - In the same pstress runs, another vsql-vector assertion appeared that may
   come from the same slot reuse (not shown yet): `slot_index < max_num_recs`
   (data_page.cc:279), in recovery and, on 2026-11-25, also in SELECTs that
