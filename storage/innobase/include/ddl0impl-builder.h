@@ -124,6 +124,12 @@ struct Builder {
            villagesql::innodb::Custom_index::is_custom(m_index);
   }
 
+  /** @return true if the index is a VillageSQL custom index without a mapping
+  B-tree: its entries are stored only by the extension. */
+  [[nodiscard]] bool is_extension_only_index() const noexcept {
+    return is_custom_index() && !m_index->has_mapping_btree();
+  }
+
   /** @return true if the index is a unique index. */
   [[nodiscard]] bool is_unique_index() const noexcept {
     ut_a(!is_fts_index());

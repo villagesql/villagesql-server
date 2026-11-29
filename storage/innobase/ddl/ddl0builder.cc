@@ -1097,8 +1097,9 @@ dberr_t Builder::copy_row(Copy_ctx &ctx, size_t &mv_rows_added) noexcept {
 #endif /* UNIV_DEBUG */
 
     /* VillageSQL: like DML, a row whose custom index key is NULL has no
-    entry in the extension's index or in the mapping B-tree. */
-    if (is_custom_index() &&
+    entry in the extension's index or in the mapping B-tree. Without a mapping
+    B-tree the extension decides, as in DML. */
+    if (is_custom_index() && m_index->has_mapping_btree() &&
         is_custom_key_null(key_buffer->m_dtuples[key_buffer->size()])) {
       key_buffer->pop_unfinished_tuple();
       ctx.m_n_rows_added = 0;
@@ -1150,6 +1151,11 @@ dberr_t Builder::copy_row(Copy_ctx &ctx, size_t &mv_rows_added) noexcept {
           custom_insert(key_buffer->back(), ctx.m_n_fields, key_buffer->heap());
       if (err != DB_SUCCESS) {
         return err;
+      }
+      /* VillageSQL: without a mapping B-tree there is nothing to sort and
+      load; the entry is in the extension now. */
+      if (is_extension_only_index()) {
+        key_buffer->clear();
       }
     } else if (has_extended) {
       using villagesql::innodb::Custom_column;
@@ -1539,6 +1545,10 @@ dberr_t Builder::bulk_add_row(Cursor &cursor, Row &row, size_t thread_id,
       ut_a(!key_buffer->empty());
     } else if (unlikely(thread_ctx->m_n_recs == 0 && key_buffer->empty())) {
       /* Table is empty. */
+      return DB_END_OF_INDEX;
+    } else if (is_extension_only_index()) {
+      /* VillageSQL: every entry went to the extension during the scan. */
+      ut_a(key_buffer->empty());
       return DB_END_OF_INDEX;
     }
 
@@ -2188,6 +2198,9 @@ void Builder::set_next_state() noexcept {
     case State::ADD:
       if (is_fts_index()) {
         set_state(State::FTS_SORT_AND_BUILD);
+      } else if (is_extension_only_index()) {
+        /* VillageSQL: no B-tree to sort and build. */
+        set_state(State::FINISH);
       } else if (!is_skip_file_sort()) {
         set_state(State::SETUP_SORT);
       } else {
