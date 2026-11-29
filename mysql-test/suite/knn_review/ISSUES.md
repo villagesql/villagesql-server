@@ -12,42 +12,51 @@ mark the issue fixed here.
 
 🟢 fixed, 🔴 open, 🟡 known behaviour or moved to NYI, ⚪ obsolete.
 
-| Id | Title | Status | Tests |
-|---|---|---|---|
-| KNN-1 | Locking KNN read at REPEATABLE READ fails with ER 3219 (range lock) | 🟢 fixed by #1649 | locking/insert_select, locking/lock_wait_rr, locking/repeatable_read, select_plan/locking_repeatable_read |
-| KNN-2 | UPDATE of the primary key crashes: old index entry built with a new column reference | 🟢 fixed by the DML PRs #1640 to #1647 | update/pk_update |
-| KNN-3 | A KNN scan that stops early never ends its extension cursor | 🟢 fixed by #1650 | select_correctness/cursor_leak |
-| KNN-4 | A KNN scan skips NULL vectors the plain query fails on (result depends on the plan) | 🔴 open | select_correctness/null_vectors_knn_scan |
-| KNN-5 | A profile can bind more than one ORDER function; a KNN scan then ranks by the first, not the query's | 🔴 open | select_correctness/order_function |
-| KNN-6 | A RANGE_SCAN custom index rejects an equality read with ER 3219 (end range) | 🟡 avoided by #1649: no range read is planned; range reads still unsupported | select_correctness/range_read |
-| KNN-7 | A window function under a KNN ORDER BY ... LIMIT sees only LIMIT rows (wrong result) | 🔴 open | select_correctness/window_under_knn_limit, hnsw_window_under_knn_limit |
-| KNN-8 | A HAVING clause stops the KNN scan (plan only, rows correct) | 🔴 open | select_plan/having |
-| KNN-9 | Unlocking a row rejected by WHERE in a READ COMMITTED locking KNN read crashes | 🟢 fixed by #1646 | locking/unlock_row |
-| KNN-10 | CHECK TABLE reports the KNN index corrupt (0 entries) and marks it corrupted | 🔴 open | ddl/check_table |
-| KNN-11 | Building a KNN index from existing rows crashes (custom_column.cc old_index != nullptr) | 🟡 moved to NYI-4, #1391 | ddl/create_index_populated, ddl/recreate_index, ddl/table_rebuild, ddl/primary_key_change |
-| KNN-12 | After RENAME TABLE a KNN query fails (index_init() called for a KNN scan) | 🟢 fixed by #1544 (main #1541) | ddl/rename_table, ddl/alter_rename_table, ddl/rename_drop_uninstall |
-| KNN-13 | Entries invisible to the reader use up the KNN LIMIT (too few rows) | 🟢 fixed by #1646 | rollback/other_session_insert, rollback/snapshot_insert |
-| KNN-14 | An MVCC_VISIBILITY index shows a row committed after the reader's snapshot (phantom) | ⚪ obsolete | (tests removed) |
-| KNN-15 | A READ COMMITTED locking KNN read drops rows whose entry is current | 🟢 fixed by #1645 and #1646 | locking/current_entry_pk, locking/current_entry_btree, locking/read_committed |
-| KNN-16 | VEF_INDEX_CAP_APPROXIMATE has the same bit as VEF_INDEX_CAP_KNN | 🟢 fixed by #1481 | unit test index_capability_bits-t |
-| KNN-17 | UPDATE of a column-store column in an intrinsic temporary table crashes (write_trx_id of trx 0) | 🟢 fixed | villagesql/extension/vsql-storage-test/storage_intrinsic_table (not skipped) |
-| KNN-18 | INSERT of a vsql-vector SVECTOR into an intrinsic temporary table crashes (write_trx_id of trx 0) | 🟢 fixed | villagesql/extension/vsql-storage-test/storage_intrinsic_table (not skipped) |
-| KNN-19 | A column store created in the temporary tablespace gets a root page with stale bytes (vsql-vector asserts) | 🟢 fixed | villagesql/extension/vsql-storage-test/storage_intrinsic_table, storage_temp_table (not skipped) |
-| KNN-20 | DROP TABLE and TRUNCATE TABLE do not call the custom index drop callback (file-per-table) | 🔴 open | ddl/drop_table_entries, ddl/truncate_entries |
-| KNN-21 | CREATE INDEX ... USING EXTENDED on a temporary table is refused with a misleading message | 🔴 open, #1392 | ddl/temporary_table (records the current message) |
-| KNN-22 | A REPEATABLE READ locking KNN read takes no gap locks, so another session can insert a phantom | 🔴 open | locking/phantom_for_update, locking/phantom_for_share |
-| KNN-23 | EXPLAIN of a KNN-ordered DELETE or UPDATE shows a plain index scan | 🔴 open, #1382 | select_plan/dml_explain |
-| KNN-24 | With an HNSW index, entries a READ COMMITTED locking KNN read rejects use up the LIMIT (too few rows) | 🔴 open, #1398 | locking/hnsw_current_entry_after_change, locking/hnsw_lock_wait_then_delete, locking/hnsw_lock_wait_then_vector_update |
-| KNN-25 | Restart after a crash asserts in redo recovery on a PK mapping B-tree record | 🟢 fixed by #1654 and #1655 | rollback/hnsw_crash_recovery |
-| KNN-26 | With an HNSW index and most rows deleted, a KNN query returns too few rows | 🟢 fixed by vsql-vector #101 | delete/hnsw_many_deleted |
-| KNN-27 | With an HNSW index, after purge a KNN query can return wrong rows or too few rows | 🟡 known purge behaviour, tuning planned | delete/hnsw_purge_scattered, hnsw_purge_locking, hnsw_purge_locking_stress, hnsw_purge_then_restart |
-| KNN-28 | Rollback at recovery of a prepared transaction that changed an HNSW index fails | 🟢 fixed by #1656 | rollback/hnsw_recovery_prepared_rollback, hnsw_recovery_prepared_rollback_insert, hnsw_recovery_prepared_rollback_delete |
-| KNN-29 | After a restart, purge of HNSW entries deleted before it makes other rows unreachable | 🟢 fixed on vsql-vector main | delete/hnsw_purge_restart |
-| KNN-30 | A KNN scan crashes on a prepared statement parameter that is not a valid SVECTOR | 🔴 open, fix in #1675 | select_correctness/hnsw_bad_query_param |
-| KNN-31 | Purge run again after a restart asserts on the HNSW entry of a row that reused the slot | 🔴 open | delete/hnsw_purge_again_after_restart |
-| KNN-32 | A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice | 🔴 open | locking/hnsw_pk_update_lock_wait_rollback, hnsw_pk_update_lock_wait_commit |
-| KNN-33 | A READ UNCOMMITTED read of a row being inserted fetches its SVECTOR from an unset reference | 🔴 open | select_correctness/svector_read_uncommitted_insert |
-| KNN-34 | With an HNSW index, DISTINCT under a KNN ORDER BY ... LIMIT returns too few rows | 🔴 open | select_correctness/hnsw_distinct_under_knn_limit |
+The ids say KNN because the suite tests with KNN indexes, but many issues are
+not specific to them. Scope says where an issue is:
+
+- Custom index: any custom index type (the server's custom index code).
+- Column store: custom columns stored in a column store, with or without an
+  index.
+- KNN scan: the KNN scan and its optimizer path.
+- HNSW: vsql-vector's HNSW index.
+
+| Id | Title | Scope | Status | Tests |
+|---|---|---|---|---|
+| KNN-1 | Locking KNN read at REPEATABLE READ fails with ER 3219 (range lock) | KNN scan | 🟢 fixed by #1649 | locking/insert_select, locking/lock_wait_rr, locking/repeatable_read, select_plan/locking_repeatable_read |
+| KNN-2 | UPDATE of the primary key crashes: old index entry built with a new column reference | Custom index | 🟢 fixed by the DML PRs #1640 to #1647 | update/pk_update |
+| KNN-3 | A KNN scan that stops early never ends its extension cursor | KNN scan | 🟢 fixed by #1650 | select_correctness/cursor_leak |
+| KNN-4 | A KNN scan skips NULL vectors the plain query fails on (result depends on the plan) | KNN scan | 🔴 open | select_correctness/null_vectors_knn_scan |
+| KNN-5 | A profile can bind more than one ORDER function; a KNN scan then ranks by the first, not the query's | KNN scan | 🔴 open | select_correctness/order_function |
+| KNN-6 | A RANGE_SCAN custom index rejects an equality read with ER 3219 (end range) | Custom index | 🟡 avoided by #1649: no range read is planned; range reads still unsupported | select_correctness/range_read |
+| KNN-7 | A window function under a KNN ORDER BY ... LIMIT sees only LIMIT rows (wrong result) | KNN scan | 🔴 open | select_correctness/window_under_knn_limit, hnsw_window_under_knn_limit |
+| KNN-8 | A HAVING clause stops the KNN scan (plan only, rows correct) | KNN scan | 🔴 open | select_plan/having |
+| KNN-9 | Unlocking a row rejected by WHERE in a READ COMMITTED locking KNN read crashes | KNN scan | 🟢 fixed by #1646 | locking/unlock_row |
+| KNN-10 | CHECK TABLE reports a custom index corrupt (0 entries) and marks it corrupted | Custom index | 🔴 open | ddl/check_table |
+| KNN-11 | Building a custom index from existing rows crashes (custom_column.cc old_index != nullptr) | Custom index | 🟡 moved to NYI-4, #1391 | ddl/create_index_populated, ddl/recreate_index, ddl/table_rebuild, ddl/primary_key_change |
+| KNN-12 | After RENAME TABLE a KNN query fails (index_init() called for a KNN scan) | KNN scan | 🟢 fixed by #1544 (main #1541) | ddl/rename_table, ddl/alter_rename_table, ddl/rename_drop_uninstall |
+| KNN-13 | Entries invisible to the reader use up the KNN LIMIT (too few rows) | KNN scan | 🟢 fixed by #1646 | rollback/other_session_insert, rollback/snapshot_insert |
+| KNN-14 | An MVCC_VISIBILITY index shows a row committed after the reader's snapshot (phantom) | Custom index | ⚪ obsolete | (tests removed) |
+| KNN-15 | A READ COMMITTED locking KNN read drops rows whose entry is current | KNN scan | 🟢 fixed by #1645 and #1646 | locking/current_entry_pk, locking/current_entry_btree, locking/read_committed |
+| KNN-16 | VEF_INDEX_CAP_APPROXIMATE has the same bit as VEF_INDEX_CAP_KNN | Custom index | 🟢 fixed by #1481 | unit test index_capability_bits-t |
+| KNN-17 | UPDATE of a column-store column in an intrinsic temporary table crashes (write_trx_id of trx 0) | Column store | 🟢 fixed | villagesql/extension/vsql-storage-test/storage_intrinsic_table (not skipped) |
+| KNN-18 | INSERT of a vsql-vector SVECTOR into an intrinsic temporary table crashes (write_trx_id of trx 0) | Column store | 🟢 fixed | villagesql/extension/vsql-storage-test/storage_intrinsic_table (not skipped) |
+| KNN-19 | A column store created in the temporary tablespace gets a root page with stale bytes (vsql-vector asserts) | Column store | 🟢 fixed | villagesql/extension/vsql-storage-test/storage_intrinsic_table, storage_temp_table (not skipped) |
+| KNN-20 | DROP TABLE and TRUNCATE TABLE do not call the custom index drop callback (file-per-table) | Custom index | 🔴 open | ddl/drop_table_entries, ddl/truncate_entries |
+| KNN-21 | CREATE INDEX ... USING EXTENDED on a temporary table is refused with a misleading message | Custom index | 🔴 open, #1392 | ddl/temporary_table (records the current message) |
+| KNN-22 | A REPEATABLE READ locking KNN read takes no gap locks, so another session can insert a phantom | KNN scan | 🔴 open | locking/phantom_for_update, locking/phantom_for_share |
+| KNN-23 | EXPLAIN of a KNN-ordered DELETE or UPDATE shows a plain index scan | KNN scan | 🔴 open, #1382 | select_plan/dml_explain |
+| KNN-24 | With an HNSW index, entries a READ COMMITTED locking KNN read rejects use up the LIMIT (too few rows) | HNSW | 🔴 open, #1398 | locking/hnsw_current_entry_after_change, locking/hnsw_lock_wait_then_delete, locking/hnsw_lock_wait_then_vector_update |
+| KNN-25 | Restart after a crash asserts in redo recovery on a PK mapping B-tree record | Custom index | 🟢 fixed by #1654 and #1655 | rollback/hnsw_crash_recovery |
+| KNN-26 | With an HNSW index and most rows deleted, a KNN query returns too few rows | HNSW | 🟢 fixed by vsql-vector #101 | delete/hnsw_many_deleted |
+| KNN-27 | With an HNSW index, after purge a KNN query can return wrong rows or too few rows | HNSW | 🟡 known purge behaviour, tuning planned | delete/hnsw_purge_scattered, hnsw_purge_locking, hnsw_purge_locking_stress, hnsw_purge_then_restart |
+| KNN-28 | Rollback at recovery of a prepared transaction that changed an HNSW index fails | Custom index | 🟢 fixed by #1656 | rollback/hnsw_recovery_prepared_rollback, hnsw_recovery_prepared_rollback_insert, hnsw_recovery_prepared_rollback_delete |
+| KNN-29 | After a restart, purge of HNSW entries deleted before it makes other rows unreachable | HNSW | 🟢 fixed on vsql-vector main | delete/hnsw_purge_restart |
+| KNN-30 | A KNN scan crashes on a prepared statement parameter that is not a valid SVECTOR | KNN scan | 🔴 open, fix in #1675 | select_correctness/hnsw_bad_query_param |
+| KNN-31 | Purge run again after a restart asserts on the custom index entry of a row that reused the slot | Custom index | 🔴 open | delete/hnsw_purge_again_after_restart |
+| KNN-32 | A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice | Column store | 🔴 open | locking/hnsw_pk_update_lock_wait_rollback, hnsw_pk_update_lock_wait_commit |
+| KNN-33 | A READ UNCOMMITTED read of a row being inserted fetches its column store value from an unset reference | Column store | 🔴 open | select_correctness/svector_read_uncommitted_insert |
+| KNN-34 | With an HNSW index, DISTINCT under a KNN ORDER BY ... LIMIT returns too few rows | HNSW | 🔴 open | select_correctness/hnsw_distinct_under_knn_limit |
 
 ## Not implemented yet
 
@@ -62,7 +71,7 @@ still not implemented on /40.
 | NYI-1 | DELETE, including the index-entry removal when an INSERT is rolled back | delete/* (5), rollback/rollback_insert, rollback_delete, other_session_delete, snapshot_delete |
 | NYI-2 | UPDATE of the indexed vector | update/vector_update, rollback/rollback_vector_update, other_session_vector_update |
 | NYI-3 | UPDATE of the primary key (see KNN-2 for the crash it gave) | update/pk_update, rollback/rollback_pk_update |
-| NYI-4 | Building a KNN index over existing rows (CREATE INDEX on a populated table, table rebuild). Still not implemented on /40: Deb's own knn_create_index_populated is disabled (4c3da82). See KNN-11 for the crash. Tracked by #1391 | ddl/create_index_populated, ddl/recreate_index, ddl/table_rebuild, ddl/primary_key_change |
+| NYI-4 | Building a custom index over existing rows (CREATE INDEX on a populated table, table rebuild). Still not implemented on /40: Deb's own knn_create_index_populated is disabled (4c3da82). See KNN-11 for the crash. Tracked by #1391 | ddl/create_index_populated, ddl/recreate_index, ddl/table_rebuild, ddl/primary_key_change |
 
 ## KNN-1: Locking KNN read at REPEATABLE READ fails with ER 3219 (range lock)
 
@@ -276,7 +285,7 @@ still not implemented on /40.
 - Expected: the rejected row's lock is released, the returned rows stay
   locked.
 
-## KNN-10: CHECK TABLE reports the KNN index corrupt (0 entries) and marks it corrupted
+## KNN-10: CHECK TABLE reports a custom index corrupt (0 entries) and marks it corrupted
 
 - Still seen on deb/custom-index/40 (25df4f5): a KNN query after CHECK
   TABLE fails with ER 1712 "Index idx_v is corrupted".
@@ -299,7 +308,7 @@ still not implemented on /40.
   its entries through the custom index or the extension) or skips it, and
   never marks a healthy index corrupted.
 
-## KNN-11: Building a KNN index from existing rows crashes (custom_column.cc old_index != nullptr)
+## KNN-11: Building a custom index from existing rows crashes (custom_column.cc old_index != nullptr)
 
 - Tracked by villagesql-server#1391 (InnoDB: Support DDL CREATE INDEX
   INPLACE).
@@ -835,7 +844,7 @@ still not implemented on /40.
   a general error if there is still none. Not on this stack yet, so
   select_correctness/hnsw_bad_query_param still skips.
 
-## KNN-31: Purge run again after a restart asserts on the HNSW entry of a row that reused the slot
+## KNN-31: Purge run again after a restart asserts on the custom index entry of a row that reused the slot
 
 - Still seen on main 589e7e43088 with vsql-vector main (eed4503): the same
   assertion in 5 of 6 runs of delete/hnsw_purge_again_after_restart.
@@ -858,6 +867,22 @@ still not implemented on /40.
   vector at the same reference.
 - The test extension's kvec_l2_btree index (REF_LOOKUP, column store) does
   not assert with the same steps.
+- Not only HNSW: pstress (vsql_cidx workload, kill -9 restarts) hit the same
+  assertion on `ci.e1`, `INDEX ia (a) USING EXTENDED(ext_index)` on an
+  `ext_index_wide_blob` column (vsql_ext_index_test), from row_purge_del_mark,
+  13 s after a restart. The next restart asserted again on the same entry.
+  ext_index is HAS_COLUMN_REF and REF_LOOKUP with no-op hooks, so the entry
+  (column store reference, primary key) is in the server's mapping B-tree
+  only.
+  Here the tuple and the record are the same (column store reference 0x23,
+  primary key 29), so purge finds the entry it means to remove, not another
+  row's, and it is not delete-marked. The workload updates `a` by primary key
+  and deletes rows of e1; ids come from AUTO_INCREMENT, so a later row did not
+  reuse the key. Likely the same slot reuse: a new value of row 29 got the
+  column store slot of the old one, so its entry is the old entry again.
+  Seen on tomas/stress-knn-20261125 rebased on main 589e7e43088 with the
+  knn_review stack, debug build: 2 of 92 trials, both in one server life
+  (run/cidx-20261128 in pstress; datadirs saved).
 - Expected: purge that runs again for a delete leaves the entry of another
   row alone, as InnoDB purge does for its own secondary indexes.
 - In the same pstress runs, another vsql-vector assertion appeared that may
@@ -902,7 +927,7 @@ still not implemented on /40.
   fails with ER_DUP_ENTRY and leaves the row as it was (session 1
   committed).
 
-## KNN-33: A READ UNCOMMITTED read of a row being inserted fetches its SVECTOR from an unset reference
+## KNN-33: A READ UNCOMMITTED read of a row being inserted fetches its column store value from an unset reference
 
 - Seen on: tomas/stress-knn-20261125 (main with the /43 stack) with
   vsql-vector deb/hnsw_index/38 (deddb66), debug build. Found by pstress

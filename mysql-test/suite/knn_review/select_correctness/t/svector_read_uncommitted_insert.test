@@ -5,7 +5,7 @@
 # must skip the row, as it does for an InnoDB BLOB not written yet, and the
 # server keeps running.
 
---let $knn_issue = KNN-33 A READ UNCOMMITTED read of a row being inserted fetches its SVECTOR from an unset reference
+--let $knn_issue = KNN-33 A READ UNCOMMITTED read of a row being inserted fetches its column store value from an unset reference
 --source suite/knn_review/include/known_issue.inc
 
 --source include/count_sessions.inc
