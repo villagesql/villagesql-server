@@ -28,5 +28,11 @@ UNINSTALL EXTENSION vsql_vector;
 SET GLOBAL innodb_monitor_disable = 'purge_del_mark_records';
 SET GLOBAL innodb_monitor_reset = 'purge_del_mark_records';
 SET GLOBAL innodb_monitor_enable = default;
+Warnings:
+Warning	1230	Default value is not defined for this set option. Please specify correct counter or module name.
 SET GLOBAL innodb_monitor_disable = default;
+Warnings:
+Warning	1230	Default value is not defined for this set option. Please specify correct counter or module name.
 SET GLOBAL innodb_monitor_reset = default;
+Warnings:
+Warning	1230	Default value is not defined for this set option. Please specify correct counter or module name.
