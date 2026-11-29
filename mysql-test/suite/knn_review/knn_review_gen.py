@@ -32,6 +32,7 @@ KNOWN_ISSUES = {
     "locking/phantom_for_update": "KNN-22 A locking KNN read takes no gap locks, so another session can insert a phantom",
     "locking/phantom_for_share": "KNN-22 A locking KNN read takes no gap locks, so another session can insert a phantom",
     "select_plan/dml_explain": "KNN-23 EXPLAIN of a KNN-ordered DELETE or UPDATE shows a plain index scan",
+    "locking/read_uncommitted": "KNN-36 A KNN scan at READ UNCOMMITTED does not see uncommitted changes",
     "locking/hnsw_current_entry_after_change": "KNN-24 With HNSW, entries a locking KNN read rejects use up the LIMIT",
     "locking/hnsw_lock_wait_then_delete": "KNN-24 With HNSW, entries a locking KNN read rejects use up the LIMIT",
     "locking/hnsw_lock_wait_then_vector_update": "KNN-24 With HNSW, entries a locking KNN read rejects use up the LIMIT",
@@ -41,6 +42,7 @@ KNOWN_ISSUES = {
     "delete/hnsw_purge_locking_stress": "KNN-27 With HNSW, after purge a KNN query can return wrong rows or too few rows",
     "delete/hnsw_purge_again_after_restart": "KNN-31 Purge run again after a restart asserts on the custom index entry of a row that reused the slot",
     "locking/hnsw_pk_update_lock_wait_rollback": "KNN-32 A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice",
+    "delete/purge_reuse_primary_key": "KNN-35 Purge of a deleted row removes a new row that reused its primary key",
     "locking/hnsw_pk_update_lock_wait_commit": "KNN-32 A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice",
 }
 LOCK_NOWAIT = ("ER_LOCK_NOWAIT", "ERROR HY000: Statement aborted because "
@@ -1156,6 +1158,39 @@ def with_vec(rows, i, v):
     g, pay, _ = rows[i]
     rows[i] = (g, pay, None if v is None else vec(v))
     return rows
+
+
+t = T("locking", "read_uncommitted", """
+A READ UNCOMMITTED KNN read sees another session's uncommitted changes, as the
+same query with the index ignored does: a delete, a primary key change, an
+insert and a vector update, each rolled back afterwards.""")
+t.raw(["--source include/count_sessions.inc", ""])
+t.install()
+t.raw(["--connect (con1, localhost, root,,)", "--connection default"])
+t.sql("SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED")
+moved_pk = dict(BASE)
+moved_pk[100] = moved_pk.pop(1)
+for change, rows in (
+        ("DELETE FROM t WHERE id = 4", model(r4=None)),
+        ("UPDATE t SET id = 100 WHERE id = 1", moved_pk),
+        ("INSERT INTO t VALUES (9, 1, 'i', '[1,0,0.1,0]')",
+         model(r9=(1, "i", (1, 0, 0.1, 0)))),
+        ("UPDATE t SET v = '[1,0,0,0.05]' WHERE id = 5",
+         with_vec(BASE, 5, "[1,0,0,0.05]"))):
+    t.raw(["--connection con1"])
+    t.sql("START TRANSACTION")
+    t.sql(change)
+    t.raw(["--connection default"])
+    knn(t, rows=near(rows))
+    knn(t, hint="IGNORE INDEX (idx_v)", rows=near(rows))
+    t.raw(["--connection con1"])
+    t.sql("ROLLBACK")
+    t.raw(["--connection default"])
+t.sql("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+t.raw(["--disconnect con1"])
+t.uninstall()
+t.raw(["--source include/wait_until_count_sessions.inc"])
+tests.append(t)
 
 
 def btree_table(t):
@@ -2932,9 +2967,10 @@ hknn(t, rows=near(reused))
 hnsw_uninstall(t)
 t.sql("SET GLOBAL innodb_monitor_disable = 'purge_del_mark_records'")
 t.sql("SET GLOBAL innodb_monitor_reset = 'purge_del_mark_records'")
-t.sql("SET GLOBAL innodb_monitor_enable = default")
-t.sql("SET GLOBAL innodb_monitor_disable = default")
-t.sql("SET GLOBAL innodb_monitor_reset = default")
+MONITOR_DEFAULT = ["Warning\t1230\tDefault value is not defined for this set "
+                   "option. Please specify correct counter or module name."]
+for var in ("enable", "disable", "reset"):
+    t.sql(f"SET GLOBAL innodb_monitor_{var} = default", warnings=MONITOR_DEFAULT)
 tests.append(t)
 
 t = T("delete", "hnsw_purge_then_restart", """
@@ -3085,6 +3121,164 @@ t.sql(f"SELECT id FROM t ORDER BY {HD}(v, '[0,0,0,0]') LIMIT 10", rows=NEAR10)
 t.sql("DROP TABLE t")
 t.sql("UNINSTALL EXTENSION vsql_vector")
 tests.append(t)
+
+# KNN-35: the test of the fix in #1696, as it is there. It stops purge with
+# the debug point villagesql_purge_clust_before_free, which only #1696 adds, so
+# without #1696 it waits for purge_clust_removed until the debug sync timeout.
+PURGE_REUSE_TEST = """
+--source include/have_debug.inc
+--source include/have_debug_sync.inc
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_storage_test;
+
+--let $rollback = 0
+while ($rollback < 2) {
+  --echo #
+  --echo # Insert committed: 0, rolled back: 1. Now $rollback
+  --echo #
+  CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
+    ENGINE=InnoDB;
+  INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
+
+  --echo # Delete a row while purge is stopped
+  SET GLOBAL innodb_purge_stop_now = ON;
+  DELETE FROM t1 WHERE id = 2;
+
+  --echo # Purge removes the record and waits before freeing its values
+  SET GLOBAL debug = '+d,villagesql_purge_clust_before_free';
+  SET GLOBAL innodb_purge_run_now = ON;
+  SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_removed';
+  SET GLOBAL debug = '-d,villagesql_purge_clust_before_free';
+
+  --echo # Insert the same primary key
+  START TRANSACTION;
+  INSERT INTO t1 VALUES (2, 21, '2222');
+  if ($rollback) {
+    ROLLBACK;
+  }
+  if (!$rollback) {
+    COMMIT;
+  }
+
+  --echo # Purge frees the values of the deleted row
+  SET DEBUG_SYNC = 'now SIGNAL purge_clust_continue';
+  --source include/wait_innodb_all_purged.inc
+  SET DEBUG_SYNC = 'RESET';
+
+  SELECT id, g, n FROM t1 ORDER BY id;
+  SELECT id, g FROM t1 FORCE INDEX (k_g) ORDER BY g;
+
+  --echo # Every row still has its value: an update frees each old one
+  UPDATE t1 SET n = '999';
+  SELECT id, n FROM t1 ORDER BY id;
+  CHECK TABLE t1;
+
+  DROP TABLE t1;
+  --inc $rollback
+}
+
+UNINSTALL EXTENSION vsql_storage_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
+"""
+PURGE_REUSE_RESULT = """
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_storage_test;
+#
+# Insert committed: 0, rolled back: 1. Now 0
+#
+CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
+ENGINE=InnoDB;
+INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
+# Delete a row while purge is stopped
+SET GLOBAL innodb_purge_stop_now = ON;
+DELETE FROM t1 WHERE id = 2;
+# Purge removes the record and waits before freeing its values
+SET GLOBAL debug = '+d,villagesql_purge_clust_before_free';
+SET GLOBAL innodb_purge_run_now = ON;
+SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_removed';
+SET GLOBAL debug = '-d,villagesql_purge_clust_before_free';
+# Insert the same primary key
+START TRANSACTION;
+INSERT INTO t1 VALUES (2, 21, '2222');
+COMMIT;
+# Purge frees the values of the deleted row
+SET DEBUG_SYNC = 'now SIGNAL purge_clust_continue';
+SET DEBUG_SYNC = 'RESET';
+SELECT id, g, n FROM t1 ORDER BY id;
+id\tg\tn
+1\t10\t111
+2\t21\t2222
+3\t30\t333
+SELECT id, g FROM t1 FORCE INDEX (k_g) ORDER BY g;
+id\tg
+1\t10
+2\t21
+3\t30
+# Every row still has its value: an update frees each old one
+UPDATE t1 SET n = '999';
+SELECT id, n FROM t1 ORDER BY id;
+id\tn
+1\t999
+2\t999
+3\t999
+CHECK TABLE t1;
+Table\tOp\tMsg_type\tMsg_text
+test.t1\tcheck\tstatus\tOK
+DROP TABLE t1;
+#
+# Insert committed: 0, rolled back: 1. Now 1
+#
+CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
+ENGINE=InnoDB;
+INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
+# Delete a row while purge is stopped
+SET GLOBAL innodb_purge_stop_now = ON;
+DELETE FROM t1 WHERE id = 2;
+# Purge removes the record and waits before freeing its values
+SET GLOBAL debug = '+d,villagesql_purge_clust_before_free';
+SET GLOBAL innodb_purge_run_now = ON;
+SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_removed';
+SET GLOBAL debug = '-d,villagesql_purge_clust_before_free';
+# Insert the same primary key
+START TRANSACTION;
+INSERT INTO t1 VALUES (2, 21, '2222');
+ROLLBACK;
+# Purge frees the values of the deleted row
+SET DEBUG_SYNC = 'now SIGNAL purge_clust_continue';
+SET DEBUG_SYNC = 'RESET';
+SELECT id, g, n FROM t1 ORDER BY id;
+id\tg\tn
+1\t10\t111
+3\t30\t333
+SELECT id, g FROM t1 FORCE INDEX (k_g) ORDER BY g;
+id\tg
+1\t10
+3\t30
+# Every row still has its value: an update frees each old one
+UPDATE t1 SET n = '999';
+SELECT id, n FROM t1 ORDER BY id;
+id\tn
+1\t999
+3\t999
+CHECK TABLE t1;
+Table\tOp\tMsg_type\tMsg_text
+test.t1\tcheck\tstatus\tOK
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_storage_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
+"""
+
+t = T("delete", "purge_reuse_primary_key", """
+Purge of a deleted row must not touch a new row with the same primary key,
+whether the insert commits or rolls back (column store, vsql_storage_test).
+The test of the fix in #1696: it needs the debug point that #1696 adds.""")
+t.raw(PURGE_REUSE_TEST.strip("\n").split("\n"),
+      PURGE_REUSE_RESULT.strip("\n").split("\n"))
+tests.append(t)
+
 
 for t in tests:
     t.write()

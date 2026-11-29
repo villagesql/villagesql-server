@@ -1,0 +1,55 @@
+# A READ UNCOMMITTED KNN read sees another session's uncommitted changes, as the
+# same query with the index ignored does: a delete, a primary key change, an
+# insert and a vector update, each rolled back afterwards.
+
+--let $knn_issue = KNN-36 A KNN scan at READ UNCOMMITTED does not see uncommitted changes
+--source suite/knn_review/include/known_issue.inc
+
+--source include/count_sessions.inc
+
+INSTALL EXTENSION vsql_knn_index_test;
+--source suite/knn_review/include/knn_table.inc
+--connect (con1, localhost, root,,)
+--connection default
+SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+--connection con1
+START TRANSACTION;
+DELETE FROM t WHERE id = 4;
+--connection default
+SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+--connection con1
+ROLLBACK;
+--connection default
+--connection con1
+START TRANSACTION;
+UPDATE t SET id = 100 WHERE id = 1;
+--connection default
+SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+--connection con1
+ROLLBACK;
+--connection default
+--connection con1
+START TRANSACTION;
+INSERT INTO t VALUES (9, 1, 'i', '[1,0,0.1,0]');
+--connection default
+SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+--connection con1
+ROLLBACK;
+--connection default
+--connection con1
+START TRANSACTION;
+UPDATE t SET v = '[1,0,0,0.05]' WHERE id = 5;
+--connection default
+SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+--connection con1
+ROLLBACK;
+--connection default
+SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+--disconnect con1
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
+--source include/wait_until_count_sessions.inc
