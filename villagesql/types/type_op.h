@@ -89,6 +89,7 @@ class CompareOp {
   vef_compare_func_t fn_{nullptr};
   const vef_func_desc_t *vdf_{nullptr};
   const TypeParameters &params_;
+  mutable bool error_logged{false};
 };
 
 class HashOp {
@@ -102,6 +103,7 @@ class HashOp {
   vef_hash_func_t fn_{nullptr};
   const vef_func_desc_t *vdf_{nullptr};
   const TypeParameters &params_;
+  mutable bool error_logged{false};
 };
 
 }  // namespace villagesql
