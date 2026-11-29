@@ -174,6 +174,17 @@ static bool row_purge_reposition_pcur(
     fil_space_release(space);
   }
 
+  // VillageSQL: Stop purge before it latches the record of a table with
+  // extended storage.
+  DBUG_EXECUTE_IF("villagesql_purge_clust_before_check", {
+    if (node->table->has_extended_storage) {
+      const char act[] =
+          "now SIGNAL purge_clust_check WAIT_FOR purge_clust_check_go";
+      assert(opt_debug_sync_timeout > 0);
+      assert(!debug_sync_set_action(current_thd, STRING_WITH_LEN(act)));
+    }
+  });
+
   log_free_check();
   mtr_start(&mtr);
 

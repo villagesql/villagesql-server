@@ -1020,8 +1020,8 @@ static dberr_t purge_impl(const dict_table_t *table, const upd_t *upd,
     mtr_t mtr;
     mtr_start(&mtr);
 
-    // Without a cursor the record is already removed (purge of a deleted
-    // row), and only the data is freed.
+    // Without a cursor the record is already removed, and only the data is
+    // freed.
     if (pcur != nullptr) {
       ut_a(pcur->restore_position(BTR_MODIFY_LEAF, &mtr, UT_LOCATION_HERE));
       ut_a(pcur->m_rel_pos == BTR_PCUR_ON);
