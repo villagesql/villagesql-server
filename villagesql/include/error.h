@@ -29,18 +29,19 @@
 
 // Macro to report VillageSQL errors using the generic error number.
 // Usage: villagesql_error("Custom type %s not found", MYF(0), type_name);
-#define villagesql_error(formatmsg, flags, ...)                                    \
-  if (nullptr != current_thd && !current_thd->is_error()) {                        \
-    my_printf_error(ER_VILLAGESQL_GENERIC_ERROR, formatmsg, flags, ##__VA_ARGS__); \
-  } else {                                                                         \
-    LogEvent()                                                                     \
-      .prio(ERROR_LEVEL)                                                           \
-      .errcode(ER_VILLAGESQL_GENERIC_MESSAGE)                                      \
-      .subsys(LOG_SUBSYSTEM_TAG)                                                   \
-      .source_line(__LINE__)                                                       \
-      .source_file(MY_BASENAME)                                                    \
-      .function(__FUNCTION__)                                                      \
-      .message_quoted("VillageSQL", formatmsg, ##__VA_ARGS__);                     \
+#define villagesql_error(formatmsg, flags, ...)                    \
+  if (nullptr != current_thd && !current_thd->is_error()) {        \
+    my_printf_error(ER_VILLAGESQL_GENERIC_ERROR, formatmsg, flags, \
+                    ##__VA_ARGS__);                                \
+  } else {                                                         \
+    LogEvent()                                                     \
+        .prio(ERROR_LEVEL)                                         \
+        .errcode(ER_VILLAGESQL_GENERIC_MESSAGE)                    \
+        .subsys(LOG_SUBSYSTEM_TAG)                                 \
+        .source_line(__LINE__)                                     \
+        .source_file(MY_BASENAME)                                  \
+        .function(__FUNCTION__)                                    \
+        .message_quoted("VillageSQL", formatmsg, ##__VA_ARGS__);   \
   }
 
 // A generic error that indicates the logs may have more information.
