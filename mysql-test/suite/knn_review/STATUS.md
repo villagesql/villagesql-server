@@ -1,4 +1,4 @@
-# knn_review: status (2026-11-28)
+# knn_review: status (2026-11-29)
 
 Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
 /11 to /26 are merged as #1471 to #1486). All of them are merged to main.
@@ -8,7 +8,10 @@ Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
   suite, temporary table support (#1431) and the bound profile's name
   (#1691).
 - Issues: `ISSUES.md` (KNN-n, NYI-n). It also explains how a test is skipped
-  for a known issue and how to run it anyway (`KNN_REVIEW_ALL=1`).
+  for a known issue and how to run it anyway (`KNN_REVIEW_ALL=1`). The ids
+  say KNN because the suite tests with KNN indexes; the Scope column says
+  where each issue is: custom index (any index type), column store, KNN scan
+  or HNSW.
 - Generator: `knn_review_gen.py`. It writes every .test and its .result, with
   the expected results computed from a model of the table. Edit the generator,
   not the generated files, and rerun it:
@@ -34,8 +37,13 @@ Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
   - KNN-21 → #1392
   - KNN-23 → #1382
   - KNN-30 → fix in #1675
-- Open, not filed:
-  - KNN-4, 5, 7, 8, 10, 20, 22, 31, 32, 33, 34
+- Open, not filed, by scope:
+  - Custom index: KNN-10, 20, 31
+  - Column store: KNN-32, 33
+  - KNN scan: KNN-4, 5, 7, 8, 22
+  - HNSW: KNN-34
+- KNN-31 (purge run again after a restart asserts) is not specific to HNSW:
+  pstress also hit it with vsql_ext_index_test's ext_index.
 - KNN-7 and KNN-34 (window and DISTINCT under a KNN LIMIT) and KNN-24 share
   a cause: with HNSW, the scan returns at most LIMIT entries even when the
   server marks the limit not exact (#1398).
