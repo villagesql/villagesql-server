@@ -33,7 +33,7 @@ Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
 
 - Open and tracked by an issue:
   - KNN-24 → #1398
-  - KNN-11 / NYI-4 → #1391
+  - KNN-11 / NYI-4 → #1391; CREATE INDEX over existing rows in #1695
   - KNN-21 → #1392
   - KNN-23 → #1382
   - KNN-30 → fix in #1675
@@ -42,7 +42,7 @@ Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
 - Open, not filed, by scope:
   - Custom index: KNN-10, 20, 31
   - Column store: KNN-32, 33
-  - KNN scan: KNN-4, 5, 7, 8, 22
+  - KNN scan: KNN-4, 5, 7, 8, 22, 36
   - HNSW: KNN-34
 - KNN-31 (purge run again after a restart asserts) is not specific to HNSW:
   pstress also hit it with vsql_ext_index_test's ext_index.
@@ -103,8 +103,6 @@ index corrupt (KNN-10), so the question is whether a bad index can be dropped:
   errors at startup.
 
 Locking and isolation:
-- READ UNCOMMITTED. A KNN read sees another session's uncommitted vector update
-  at its new place, not the old one.
 - A row changed more than once in one transaction, then rolled back. For
   example insert, vector update and delete, then ROLLBACK; or two vector
   updates and ROLLBACK TO a savepoint between them.

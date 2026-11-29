@@ -57,7 +57,8 @@ not specific to them. Scope says where an issue is:
 | KNN-32 | A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice | Column store | 🔴 open | locking/hnsw_pk_update_lock_wait_rollback, hnsw_pk_update_lock_wait_commit |
 | KNN-33 | A READ UNCOMMITTED read of a row being inserted fetches its column store value from an unset reference | Column store | 🔴 open | select_correctness/svector_read_uncommitted_insert |
 | KNN-34 | With an HNSW index, DISTINCT under a KNN ORDER BY ... LIMIT returns too few rows | HNSW | 🔴 open | select_correctness/hnsw_distinct_under_knn_limit |
-| KNN-35 | Purge of a deleted row removes a new row that reused its primary key | Column store | 🔴 open, fix in #1696 | (villagesql/extension/vsql-storage-test storage_purge_reuse, in #1696) |
+| KNN-35 | Purge of a deleted row removes a new row that reused its primary key | Column store | 🔴 open, fix in #1696 | delete/purge_reuse_primary_key (the test of #1696) |
+| KNN-36 | A KNN scan at READ UNCOMMITTED does not see uncommitted changes | KNN scan | 🔴 open | locking/read_uncommitted |
 
 ## Not implemented yet
 
@@ -886,6 +887,15 @@ still not implemented on /40.
   (run/cidx-20261128 in pstress; datadirs saved).
 - Expected: purge that runs again for a delete leaves the entry of another
   row alone, as InnoDB purge does for its own secondary indexes.
+- Not fixed by #1696 (KNN-35): with it applied, 1 of 2 runs of
+  delete/hnsw_purge_again_after_restart asserts the same way. The tuple
+  (deleted row 4) and the record (row 9) have the same column store
+  reference 0x30000000a, and the search compares only that field (n_cmp=1),
+  so purge, run again for row 4 after the restart, finds row 9's entry. The
+  first purge of row 4 had completed before the restart; its values were
+  freed and row 9 got the slot. The pstress ext_index case above (same
+  primary key in tuple and record) may still be KNN-35; rerun pstress with
+  #1696 to check.
 - In the same pstress runs, another vsql-vector assertion appeared that may
   come from the same slot reuse (not shown yet): `slot_index < max_num_recs`
   (data_page.cc:279), in recovery and, on 2026-11-25, also in SELECTs that
@@ -978,27 +988,60 @@ still not implemented on /40.
   113 trials. Asserts `row0ins.cc:273 !cursor->index->is_committed()` on an
   INSERT ... ON DUPLICATE KEY UPDATE or REPLACE of ci.k1, and also seen as
   "Clustered record for sec rec not found" in index k_grp and as
-  `custom_column.cc:645` (restore_position in `Custom_column::insert`).
-- Repro: villagesql/extension/vsql-storage-test storage_purge_reuse, with a
-  new debug point `villagesql_purge_clust_after_extended` in
-  row_purge_remove_clust_if_poss_low. A table with a STORED_INT column and a
-  secondary index k_g. Delete row 2, let purge free its column store values
-  and stop, insert id 2 again, let purge finish. Row 2 is gone from the
-  clustered index, k_g still has it, and CHECK TABLE reports "Index 'k_g'
-  contains 3 entries, should be 2". 1 of 1 runs.
+  `custom_column.cc:645` (restore_position in `Custom_column::insert`). The
+  vsql_reuse workload (pstress, keys reused on purpose) also hit "Delete:
+  Invalid custom column reference" followed by "Error ... in rollback" within
+  two minutes, with a first fix that only covered the last step below.
 - Cause: for a table with extended storage,
-  row_purge_remove_clust_if_poss_low (row0purge.cc) checks the roll_ptr of
-  the delete-marked record, then commits the mtr and frees the column store
-  values (`Custom_column::purge_at_pcur`) without a page latch. It then
-  restores the cursor and deletes the record, without checking the roll_ptr
-  again. An INSERT of the same primary key in between reuses the
-  delete-marked record for the new row (row_ins_clust_index_entry_by_modify),
-  and purge deletes it. Purge holds no record lock, so nothing stops the
-  INSERT. Upstream holds the page latch from the check to the delete. The
-  code came with #195 (957d5499262), so main has it too. The undo paths
-  release the latch the same way, but the transaction holds an X lock on the
-  record, so no other transaction can reuse it.
-- Expected: purge leaves the record when it holds a new row. Freeing the
-  values of the deleted row is still right, as the new row stores its own.
-- Corrupts data: the new row is lost and the secondary index keeps an entry
-  for it.
+  row_purge_remove_clust_if_poss_low (row0purge.cc) checked the roll_ptr of
+  the delete-marked record, then released the page latch to free the column
+  store values, and latched the record again three times:
+  `Custom_column::purge_at_pcur` read the row to find the values,
+  `purge_impl` freed each value and cleared its reference in the record, and
+  purge then removed the record. An INSERT of the same primary key at any of
+  these points reuses the delete-marked record for the new row
+  (row_ins_clust_index_entry_by_modify). Purge then freed the new row's
+  values, cleared its reference, or removed it. Purge holds no record lock,
+  so nothing stops the INSERT. Upstream holds the page latch from the check to
+  the removal. The code came with #195 (957d5499262), so main has it too.
+- Repro (before the fix, with temporary debug points that are not in
+  #1696): a debug point at each of the three points, a table
+  with a STORED_INT column and a secondary index k_g, delete row 2, stop
+  purge at the point, insert id 2 again, let purge finish. Row 2 is lost and
+  CHECK TABLE reports k_g corrupt, or row 2 reads a freed value and the next
+  UPDATE of it asserts.
+- Fix in #1696: purge copies the row while the record is latched, removes
+  the record as upstream does, and frees the values from the copy after
+  that. A crash between the removal and the free leaks the values (lost
+  space, not corruption); before, the free and the cleared reference were in
+  one mini-transaction.
+- Test: villagesql/extension/vsql-storage-test storage_purge_reuse, with a
+  debug point between the removal and the free; the insert is committed or
+  rolled back.
+  Copied here as delete/purge_reuse_primary_key, skipped as KNN-35. It stops
+  purge at the debug point villagesql_purge_clust_before_free, which only
+  #1696 adds; without #1696 it fails on the debug sync timeout, not on the
+  bug. It passes once #1696 is merged.
+- Corrupts data: the new row is lost or keeps a freed column store value.
+
+## KNN-36: A KNN scan at READ UNCOMMITTED does not see uncommitted changes
+
+- Seen on: tomas/knn-review-stack-main (main 589e7e43088), debug build, and
+  tomas/stress-knn-20261125, with the test extension's kvec_l2 index. Found
+  while checking a vsql_reuse pstress finding.
+- Repro: rows 1, 2 and 5 with vectors [1,0,0,0], [2,0,0,0] and [5,0,0,0].
+  Another session makes a change and keeps its transaction open; this session
+  reads at READ UNCOMMITTED with
+  `ORDER BY kvec_l2_distance(v, '[0,0,0,0]') LIMIT 100`:
+  - `DELETE` of row 1: the KNN scan returns 1, 2, 5; a table scan 2, 5.
+  - `UPDATE t SET id = 7 WHERE id = 1`: KNN 1, 2, 5; table scan 2, 5, 7.
+  - `INSERT` of row 9: KNN 1, 2, 5; table scan 1, 2, 5, 9.
+  - `UPDATE t SET v = '[0,0,0,0]' WHERE id = 5`: with LIMIT 1 the KNN scan
+    returns row 1, not row 5.
+- The KNN scan returns what a READ COMMITTED read would.
+- Expected: the rows the same query returns with the index ignored.
+- Test: locking/read_uncommitted, with the standard 8 rows: a delete, a
+  primary key change, an insert and a vector update in another session, each
+  read with and without the index.
+- Wrong results, silently. Not KNN-33, which is a crash on a row being
+  inserted.
