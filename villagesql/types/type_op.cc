@@ -16,6 +16,9 @@
 
 #include "villagesql/types/type_op.h"
 
+#include "sql/current_thd.h"
+#include "sql/sql_class.h"
+
 #include "villagesql/include/error.h"
 #include "villagesql/schema/descriptor/type_context.h"
 #include "villagesql/types/special_vdf_call.h"
@@ -43,10 +46,12 @@ int CompareOp::invoke(const unsigned char *data1, size_t len1,
   call.init(NoInitData{}, tp, tp);
   auto result = call.invoke(BinarySlice{data1, len1}, BinarySlice{data2, len2});
   if (!result) {
-    if (!error_logged) {
+    if (nullptr != current_thd && !current_thd->is_error()) {
       villagesql_error("compare VDF '%s' returned error: %s", MYF(0),
                        call.name(), call.error_msg());
-      error_logged = true;
+    } else {
+      LogVSQL(ERROR_LEVEL, "compare VDF '%s' returned error: %s", call.name(),
+            call.error_msg());
     }
     return 0;
   }
@@ -67,12 +72,13 @@ size_t HashOp::invoke(const unsigned char *data, size_t len) const {
                                params_.value_data()));
   auto result = call.invoke(BinarySlice{data, len});
   if (!result) {
-    if (!error_logged) {
+    if (nullptr != current_thd && !current_thd->is_error()) {
       villagesql_error("hash VDF '%s' returned error: %s", MYF(0), call.name(),
                        call.error_msg());
-      error_logged = true;
+    } else {
+      LogVSQL(ERROR_LEVEL, "hash VDF '%s' returned error: %s", call.name(),
+              call.error_msg());
     }
-
     return 0;
   }
   return static_cast<size_t>(*result);
