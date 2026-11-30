@@ -16,12 +16,17 @@
 
 #include "villagesql/veb/sql_extension_update_precheck.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "villagesql/schema/descriptor/type_context.h"
 #include "villagesql/schema/victionary_client.h"
+#include "villagesql/types/type_function.h"
+#include "villagesql/veb/validate.h"
 #include "villagesql/veb/veb_file.h"
 
 namespace villagesql {
@@ -141,6 +146,94 @@ UpdatePreCheckResult check_dropped_types_have_no_dependents(
   return ok();
 }
 
+// Reject if the target's resolve_params rejects the type parameters of an
+// existing column of a retained type, or resolves them to another storage
+// length for a fixed-length type. A parameterized fixed-length type takes each
+// column's length from resolve_params, so the target can change it without
+// changing any descriptor field that check_retained_types_storage_length()
+// compares. This runs the target's resolve_params, so it must run while the
+// target is loaded.
+UpdatePreCheckResult check_column_type_parameters(
+    const UpdatePreCheckInput &current,
+    const std::vector<TypeDescriptor> &target_types) {
+  for (const auto &col : current.dependent_columns) {
+    if (col.type_parameters.empty()) continue;
+    const auto it = std::ranges::find_if(target_types, [&](const auto &td) {
+      return td.type_name() == col.type_name;
+    });
+    if (it == target_types.end()) continue;  // dropped
+    char buf[1024];
+    if (!it->resolve_params_fn().has_value()) {
+      std::snprintf(buf, sizeof(buf),
+                    "Cannot update extension '%s': type '%s' no longer takes "
+                    "parameters, but column %s.%s.%s has '%s'",
+                    current.extension_name.c_str(), col.type_name.c_str(),
+                    col.db_name.c_str(), col.table_name.c_str(),
+                    col.column_name.c_str(), col.type_parameters.c_str());
+      return fail(buf);
+    }
+    ResolvedTypeParams resolved{};
+    char error_msg[VEF_MAX_ERROR_LEN] = {0};
+    if (it->resolve_params_fn()->invoke(col.type_parameters, &resolved,
+                                        error_msg)) {
+      std::snprintf(buf, sizeof(buf),
+                    "Cannot update extension '%s': type '%s' rejects the "
+                    "parameters of column %s.%s.%s: %s",
+                    current.extension_name.c_str(), col.type_name.c_str(),
+                    col.db_name.c_str(), col.table_name.c_str(),
+                    col.column_name.c_str(), error_msg);
+      return fail(buf);
+    }
+    if (col.resolved_persisted_length > 0 && !it->is_variable_length() &&
+        resolved.persisted_length != col.resolved_persisted_length) {
+      std::snprintf(buf, sizeof(buf),
+                    "Cannot update extension '%s': type '%s' resolves the "
+                    "parameters of column %s.%s.%s to %lld bytes instead of "
+                    "%lld. Existing stored data would be corrupted.",
+                    current.extension_name.c_str(), col.type_name.c_str(),
+                    col.db_name.c_str(), col.table_name.c_str(),
+                    col.column_name.c_str(),
+                    static_cast<long long>(resolved.persisted_length),
+                    static_cast<long long>(col.resolved_persisted_length));
+      return fail(buf);
+    }
+  }
+  return ok();
+}
+
+// Reject if an index type or index profile present in the current
+// registration is absent from the target registration AND a custom index
+// still uses it. The apply moves the index rows to the target version, which
+// would then not define them.
+UpdatePreCheckResult check_dropped_index_types_have_no_dependents(
+    const UpdatePreCheckInput &current,
+    const std::unordered_set<std::string> &target_index_type_names,
+    const std::unordered_set<std::string> &target_profile_names) {
+  for (const auto &idx : current.dependent_indexes) {
+    if (target_index_type_names.contains(idx.index_type_name)) continue;
+    char buf[512];
+    std::snprintf(buf, sizeof(buf),
+                  "Cannot update extension '%s': index type '%s' is being "
+                  "dropped but index %s.%s.%s depends on it",
+                  current.extension_name.c_str(), idx.index_type_name.c_str(),
+                  idx.db_name.c_str(), idx.table_name.c_str(),
+                  idx.index_name.c_str());
+    return fail(buf);
+  }
+  for (const auto &kp : current.dependent_index_profiles) {
+    if (target_profile_names.contains(kp.profile_name)) continue;
+    char buf[512];
+    std::snprintf(buf, sizeof(buf),
+                  "Cannot update extension '%s': index profile '%s' is being "
+                  "dropped but index %s.%s.%s depends on it",
+                  current.extension_name.c_str(), kp.profile_name.c_str(),
+                  kp.db_name.c_str(), kp.table_name.c_str(),
+                  kp.index_name.c_str());
+    return fail(buf);
+  }
+  return ok();
+}
+
 }  // namespace
 
 UpdatePreCheckResult RunUpdatePreCheck(const UpdatePreCheckInput &input) {
@@ -188,9 +281,41 @@ UpdatePreCheckResult RunUpdatePreCheck(const UpdatePreCheckInput &input) {
     }
   }
 
-  // Unload before running the checks. The check functions operate purely on
-  // the harvested data; the target .so has no business staying loaded past
-  // the harvest.
+  // Parse the target registration as loading it at restart would: its type
+  // descriptors (for resolve_params), index types and index profiles. A target
+  // that does not parse would fail at restart, so it fails here.
+  std::unordered_set<std::string> target_index_type_names;
+  std::unordered_set<std::string> target_profile_names;
+  UpdatePreCheckResult params_result = ok();
+  {
+    std::string parse_error;
+    std::optional<ValidatedRegistration> validated =
+        parse_extension_registration(target, input.extension_name,
+                                     input.target_version, parse_error);
+    std::optional<ValidatedPreviewCapabilities> preview;
+    if (validated) {
+      preview = parse_preview_capabilities(target, input.extension_name,
+                                           input.target_version, parse_error);
+    }
+    if (!validated || !preview) {
+      close_vef_extension(target);
+      return fail("Cannot update extension '" + input.extension_name +
+                  "': target version " + input.target_version +
+                  " is invalid: " + parse_error);
+    }
+    for (const auto &it : preview->index_types) {
+      target_index_type_names.insert(it.index_type_name());
+    }
+    for (const auto &ip : preview->index_profiles) {
+      target_profile_names.insert(ip.profile_name());
+    }
+    // Calls into the target, so it runs before the unload below.
+    params_result = check_column_type_parameters(input, validated->types);
+  }
+
+  // Unload before running the remaining checks. They operate purely on the
+  // harvested data; the target .so has no business staying loaded past the
+  // harvest.
   close_vef_extension(target);
 
   UpdatePreCheckResult r;
@@ -199,6 +324,12 @@ UpdatePreCheckResult RunUpdatePreCheck(const UpdatePreCheckInput &input) {
   if (!r.ok) return r;
 
   r = check_dropped_types_have_no_dependents(input, target_type_names);
+  if (!r.ok) return r;
+
+  if (!params_result.ok) return params_result;
+
+  r = check_dropped_index_types_have_no_dependents(
+      input, target_index_type_names, target_profile_names);
   if (!r.ok) return r;
 
   return ok();
@@ -229,10 +360,12 @@ void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
   input->target_so_path = std::move(target_so_path);
   input->server_protocol = static_cast<int>(vef_server_protocol_version);
 
+  std::unordered_map<std::string, const TypeDescriptor *> current_descriptors;
   for (const auto *td : victionary.type_descriptors().get_all_committed()) {
     if (td == nullptr || td->extension_name() != extension_name ||
         td->extension_version() != current_version)
       continue;
+    current_descriptors[td->type_name()] = td;
     CurrentTypeSnapshot s;
     s.type_name = td->type_name();
     s.persisted_length = td->persisted_length();
@@ -250,6 +383,22 @@ void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
     s.table_name = col->table_name();
     s.column_name = col->column_name();
     s.type_name = col->type_name;
+    const TypeParameters params =
+        TypeParameters::from_json(col->type_parameters);
+    if (!params.has_error()) s.type_parameters = params.str();
+    // The length the column was created with, for a type whose fixed length
+    // comes from its parameters.
+    const auto td = current_descriptors.find(col->type_name);
+    if (!s.type_parameters.empty() && td != current_descriptors.end() &&
+        !td->second->is_variable_length() &&
+        td->second->resolve_params_fn().has_value()) {
+      ResolvedTypeParams resolved{};
+      char error_msg[VEF_MAX_ERROR_LEN] = {0};
+      if (!td->second->resolve_params_fn()->invoke(s.type_parameters, &resolved,
+                                                   error_msg)) {
+        s.resolved_persisted_length = resolved.persisted_length;
+      }
+    }
     input->dependent_columns.push_back(std::move(s));
   }
 
@@ -263,6 +412,35 @@ void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
     s.param_name = sp->param_name();
     s.type_name = sp->type_name;
     input->dependent_sp_params.push_back(std::move(s));
+  }
+
+  std::unordered_map<uint64_t, const IndexEntry *> indexes_by_id;
+  for (const auto *idx : victionary.custom_indexes().get_all_committed()) {
+    if (idx == nullptr) continue;
+    indexes_by_id[idx->index_id] = idx;
+    if (idx->extension_name != extension_name ||
+        idx->extension_version != current_version)
+      continue;
+    DependentIndexSnapshot s;
+    s.db_name = idx->db_name();
+    s.table_name = idx->table_name();
+    s.index_name = idx->index_name();
+    s.index_type_name = idx->index_type_name;
+    input->dependent_indexes.push_back(std::move(s));
+  }
+
+  for (const auto *kp : victionary.custom_index_columns().get_all_committed()) {
+    if (kp == nullptr || kp->profile_extension_name != extension_name ||
+        kp->profile_extension_version != current_version)
+      continue;
+    const auto idx = indexes_by_id.find(kp->index_id());
+    if (idx == indexes_by_id.end()) continue;
+    DependentIndexProfileSnapshot s;
+    s.db_name = idx->second->db_name();
+    s.table_name = idx->second->table_name();
+    s.index_name = idx->second->index_name();
+    s.profile_name = kp->profile_name;
+    input->dependent_index_profiles.push_back(std::move(s));
   }
 }
 
