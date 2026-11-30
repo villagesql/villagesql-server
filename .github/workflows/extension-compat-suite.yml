@@ -163,7 +163,7 @@ jobs:
       ref: ${{ inputs.ref }}
       platform: ${{ matrix.platform }}
       release_build: false
-      build-type: release
+      build_type: release
       os: ${{ matrix.os }}
       runner: ${{ toJSON(matrix.runner) }}
       bundled_extensions: false

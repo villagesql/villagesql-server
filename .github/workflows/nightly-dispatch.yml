@@ -129,7 +129,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "workflow_branch=$WORKFLOW_BRANCH" >> "$GITHUB_OUTPUT"
 
-  # Consumed by long-running tests.
+  # Consumed by long-running test environment.
   start-build-release:
     if: always()
     name: Start server build (linux, release)
@@ -159,7 +159,7 @@ jobs:
             -f ref="$REF" \
             -f platform=linux-x86_64 \
             -f release_build="true" \
-            -f build-type=release \
+            -f build_type=release \
             -f os=linux \
             -f runner='["self-hosted","linux-server","x86_64","server_build_worker","ubuntu_24"]' \
             -f bundled_extensions=true \
@@ -199,7 +199,7 @@ jobs:
             -f ref="$REF" \
             -f platform=linux-x86_64 \
             -f release_build="false" \
-            -f build-type=debug \
+            -f build_type=debug \
             -f os=linux \
             -f runner='["self-hosted","linux-server","x86_64","server_build_worker","ubuntu_24"]' \
             -f bundled_extensions=true \
@@ -235,7 +235,7 @@ jobs:
           URL=$(gh workflow run full-test-suite.yml \
             --ref "$WORKFLOW_BRANCH" \
             -f ref="$REF" \
-            -f build-type=release \
+            -f build_type=release \
             -f platform=linux-x86_64 \
             -f artifact-prefix=nightly-full-release)
           echo "Started full-test-suite (release) on $REF: $URL" >> "$GITHUB_STEP_SUMMARY"
@@ -267,7 +267,7 @@ jobs:
           URL=$(gh workflow run full-test-suite.yml \
             --ref "$WORKFLOW_BRANCH" \
             -f ref="$REF" \
-            -f build-type=debug \
+            -f build_type=debug \
             -f platform=linux-x86_64 \
             -f slack_notify=true \
             -f artifact-prefix=nightly-full-debug)
@@ -301,7 +301,7 @@ jobs:
           URL=$(gh workflow run full-test-suite.yml \
             --ref "$WORKFLOW_BRANCH" \
             -f ref="$REF" \
-            -f build-type=debug \
+            -f build_type=debug \
             -f platform=macos-arm64 \
             -f artifact-prefix=nightly-full-macos-debug)
           echo "Started full-test-suite (macOS, debug) on $REF: $URL" >> "$GITHUB_STEP_SUMMARY"
@@ -334,7 +334,7 @@ jobs:
           URL=$(gh workflow run full-test-suite.yml \
             --ref "$WORKFLOW_BRANCH" \
             -f ref="$REF" \
-            -f build-type=debug \
+            -f build_type=debug \
             -f platform=linux-s390x \
             -f artifact-prefix=nightly-full-s390x-debug)
           echo "Started full-test-suite (s390x, debug) on $REF: $URL" >> "$GITHUB_STEP_SUMMARY"
