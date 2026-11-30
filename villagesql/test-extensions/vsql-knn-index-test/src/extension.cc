@@ -216,7 +216,6 @@ static bool kvec_col_load(ColCtx *ctx, storage::Column::StorageRef storage_ref,
 static bool kvec_col_insert(ColCtx *ctx, storage::MtrCtx::Ref mctx,
                             storage::Segment::TrxRef trx,
                             storage::Column::Data col_data,
-                            storage::Column::Data /*rowid_prefix*/,
                             storage::Column::Ref *col_ref, char *err,
                             uint32_t err_len) {
   if (col_data.length != kVecBytes) {
@@ -256,7 +255,6 @@ static bool kvec_col_insert(ColCtx *ctx, storage::MtrCtx::Ref mctx,
 static bool kvec_col_select(ColCtx *ctx, storage::MtrCtx::Ref mctx,
                             storage::Column::Ref col_ref,
                             storage::Column::Data *col_data,
-                            storage::Column::Data *rowid_prefix,
                             storage::Segment::TrxRef *trx_ref,
                             storage::Segment::TrxRef *delete_trx_ref, char *err,
                             uint32_t err_len) {
@@ -271,10 +269,6 @@ static bool kvec_col_select(ColCtx *ctx, storage::MtrCtx::Ref mctx,
   const unsigned char *base = page.get_data();
   col_data->data = base + kColOff;
   col_data->length = kVecBytes;
-  // The store holds only the vector; the index owns the row identity, so no
-  // rowid is returned here.
-  rowid_prefix->data = nullptr;
-  rowid_prefix->length = 0;
   *trx_ref =
       static_cast<storage::Segment::TrxRef>(page.read_integer_8(kTrxOff));
   *delete_trx_ref =
