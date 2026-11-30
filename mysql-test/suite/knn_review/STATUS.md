@@ -39,11 +39,16 @@ Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
   - KNN-30 → fix in #1675
   - KNN-35 → fix in #1696 (purge removes a new row that reused the
     primary key; column store, also on main)
+  - KNN-36 → #1697 (Adam, with the vsql-cube R-tree index)
 - Open, not filed, by scope:
-  - Custom index: KNN-10, 20, 31
+  - Custom index: KNN-10, 20, 31, 37
   - Column store: KNN-32, 33
-  - KNN scan: KNN-4, 5, 7, 8, 22, 36
+  - KNN scan: KNN-4, 5, 7, 8, 22
   - HNSW: KNN-34
+- KNN-37 (an insert that waits for a lock on the mapping B-tree adds the
+  entry twice) has its repro outside this suite:
+  villagesql/extension/vsql-knn-index-test knn_insert_lock_wait, on
+  tomas/stress-knn-20261125.
 - KNN-31 (purge run again after a restart asserts) is not specific to HNSW:
   pstress also hit it with vsql_ext_index_test's ext_index.
 - KNN-7 and KNN-34 (window and DISTINCT under a KNN LIMIT) and KNN-24 share
