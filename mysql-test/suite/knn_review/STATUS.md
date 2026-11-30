@@ -41,14 +41,16 @@ Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
     primary key; column store, also on main)
   - KNN-36 → #1697 (Adam, with the vsql-cube R-tree index)
 - Open, not filed, by scope:
-  - Custom index: KNN-10, 20, 31, 37
+  - Custom index: KNN-10, 20, 31, 37, 38
   - Column store: KNN-32, 33
   - KNN scan: KNN-4, 5, 7, 8, 22
   - HNSW: KNN-34
 - KNN-37 (an insert that waits for a lock on the mapping B-tree adds the
-  entry twice) has its repro outside this suite:
-  villagesql/extension/vsql-knn-index-test knn_insert_lock_wait, on
-  tomas/stress-knn-20261125.
+  entry twice) and KNN-38 (an UPDATE that waits for that lock delete-marks
+  the old entry twice) have their repros outside this suite:
+  villagesql/extension/vsql-knn-index-test knn_insert_lock_wait and
+  knn_update_lock_wait, on tomas/stress-knn-20261125. KNN-38 is the same
+  pattern as KNN-32: a step InnoDB repeats after a lock wait.
 - KNN-31 (purge run again after a restart asserts) is not specific to HNSW:
   pstress also hit it with vsql_ext_index_test's ext_index.
 - KNN-7 and KNN-34 (window and DISTINCT under a KNN LIMIT) and KNN-24 share

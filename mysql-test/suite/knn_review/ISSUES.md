@@ -60,6 +60,7 @@ not specific to them. Scope says where an issue is:
 | KNN-35 | Purge of a deleted row removes a new row that reused its primary key | Column store | 🔴 open, fix in #1696 | delete/purge_reuse_primary_key (the test of #1696) |
 | KNN-36 | A KNN scan at READ UNCOMMITTED does not see uncommitted changes | KNN scan | 🔴 open, #1697 | locking/read_uncommitted |
 | KNN-37 | An insert that waits for a lock on the mapping B-tree adds the entry to the custom index twice | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_insert_lock_wait, on tomas/stress-knn-20261125) |
+| KNN-38 | An UPDATE of the indexed column that waits for a lock delete-marks the old custom index entry twice | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_update_lock_wait, on tomas/stress-knn-20261125) |
 
 ## Not implemented yet
 
@@ -1105,8 +1106,51 @@ still not implemented on /40.
   insert intention lock on the supremum of iv, blocked by an X lock.
 - Expected: each row once. With vsql-vector the HNSW graph would get a
   second node for the row.
-- Fix idea: remember on the insert node that the custom index insert of the
-  current entry was done, and skip it when InnoDB runs the same entry again
-  after a lock wait; the entry tuple, with the key_ref the extension filled
-  in, is kept for the retry.
+- An UPDATE of the indexed column inserts its new entry through the same
+  function and has the same bug.
+- Temporary fix (tomas/stress-knn-20261125), to be discussed with Deb: when
+  the mapping B-tree insert returns DB_LOCK_WAIT,
+  row_ins_sec_index_entry removes the entry from the extension's index
+  again (new `Custom_index::remove_inserted`, the extension's purge call with
+  the entry reference that insert wrote to the entry). The retry adds it once.
+  `rollback_inserted` cannot be used: it looks the reference up in the
+  mapping B-tree, which has no record yet. Test:
+  vsql-knn-index-test/knn_insert_lock_wait (INSERT, and UPDATE). The
+  alternative is to skip the custom index insert on the retry, but then the
+  entry stays in the extension while the insert waits, and statement rollback
+  after a failed wait (timeout, deadlock, KILL) cannot find it through the
+  mapping B-tree.
 - Wrong results (rows returned more than once), silently.
+
+## KNN-38: An UPDATE of the indexed column that waits for a lock delete-marks the old custom index entry twice
+
+- Seen on: tomas/stress-knn-20261125 (main with the /43 stack), by code
+  reading while fixing KNN-37.
+- Cause: row_upd_sec_index_entry (row0upd.cc) delete-marks the old entry and
+  then inserts the new one with row_ins_sec_index_entry. When that insert
+  waits for a lock (DB_LOCK_WAIT, as in KNN-37), InnoDB runs
+  row_upd_sec_index_entry again after the wait. Upstream code expects this:
+  it finds the old mapping B-tree record already delete-marked and skips
+  `btr_cur_del_mark_set_sec_rec` ("it can already be delete marked if we
+  return after a lock wait in row_ins_sec_index_entry() below"). The custom
+  index calls do not skip: `Custom_index::mark_delete_pre` (an index without
+  REF_LOOKUP) or `Custom_index::mark_delete_post` (with REF_LOOKUP) run
+  again, and the extension gets the delete mark of the old entry twice.
+  Same pattern as KNN-32, which does this for the column store values of a
+  primary key UPDATE.
+- The test extension does not notice: `kvec_mark_delete` and
+  `kvec_ref_mark_delete` write the delete trx id again. An extension that
+  checks the mark (as vsql-vector's column store does in KNN-32) would fail
+  the UPDATE or assert.
+- Repro: vsql-knn-index-test/knn_update_lock_wait (tomas/stress-knn-20261125).
+  The KNN-37 setup, with `UPDATE t SET v = '[11,0,0,0]' WHERE id = 1` as
+  the waiting statement, for kvec_l2 and kvec_l2_ref. The test extension's
+  new `kvec_repeat_mark_count()` counts delete marks of an entry that the
+  same transaction had already marked; expected 0. Reproduced: 1 for both
+  index types, every run (result recorded with the bug).
+- Expected: the old entry is delete-marked once.
+- Fix idea: delete-mark the old custom index entry only in the call that
+  delete-marks the mapping B-tree record, as for KNN-32: skip both
+  `mark_delete_pre` and `mark_delete_post` when the record was already
+  delete-marked. `mark_delete_pre` runs before the search, so it would have
+  to move after it, or be skipped by another check.
