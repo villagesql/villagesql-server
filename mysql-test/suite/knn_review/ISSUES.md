@@ -61,6 +61,7 @@ not specific to them. Scope says where an issue is:
 | KNN-36 | A KNN scan at READ UNCOMMITTED does not see uncommitted changes | KNN scan | 🔴 open, #1697 | locking/read_uncommitted |
 | KNN-37 | An insert that waits for a lock on the mapping B-tree adds the entry to the custom index twice | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_insert_lock_wait, on tomas/stress-knn-20261125) |
 | KNN-38 | An UPDATE of the indexed column that waits for a lock delete-marks the old custom index entry twice | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_update_lock_wait, on tomas/stress-knn-20261125) |
+| KNN-39 | Rollback frees the vector of a deleted row whose delete purge has not processed | Custom index | 🔴 open | delete/hnsw_purge_after_rollback_reuse (needs a debug point from tomas/stress-knn-20261125) |
 
 ## Not implemented yet
 
@@ -1154,3 +1155,45 @@ still not implemented on /40.
   `mark_delete_pre` and `mark_delete_post` when the record was already
   delete-marked. `mark_delete_pre` runs before the search, so it would have
   to move after it, or be skipped by another check.
+
+## KNN-39: Rollback frees the vector of a deleted row whose delete purge has not processed
+
+- Seen on: tomas/stress-knn-20261125 (main with the /43 stack), debug build,
+  vsql-vector. Found by pstress (vsql_vector workload, 1 crash in 184 trials
+  on 2026-11-30): `tried to purge non-delete-marked record in index iv2 of
+  table vsql.vv2`, assertion row0purge.cc:567. The purge tuple and the record
+  found have the same column reference and different primary keys (152 and
+  825). A fetch of vv2.v failed 25 seconds before.
+- Cause: a row is deleted and the delete commits. Before purge processes it,
+  an insert of the same primary key reuses the delete-marked record and is
+  rolled back. When the purge view already includes the delete,
+  row_undo_mod_clust removes the record (row_undo_mod_remove_clust_low, as
+  upstream does, because purge could have removed it) and frees its column
+  store values from node->undo_row. The deleted row's delete-marked mapping
+  B-tree records still hold the column reference; purge removes them only
+  when it processes the delete. vsql-vector gives the freed slot to the next
+  insert, so a new row's mapping record gets the same reference. Purge
+  searches the mapping B-tree by the column reference only (n_cmp=1), lands
+  on the new row's record, which is not delete-marked, and asserts. Until
+  the slot is reused, an HNSW scan that reaches the deleted row's node reads
+  a freed reference (the failed fetch).
+- Same broken invariant as KNN-31 (a column reference held by one mapping
+  record at a time), reached by rollback instead of a restart. Not new with
+  #1696: the rollback freed these values before it too. The test extension
+  never reuses references, so the vsql-knn-index-test tests cannot hit it.
+- Repro: delete/hnsw_purge_after_rollback_reuse (needs the debug point
+  villagesql_purge_clust_before_check, only on tomas/stress-knn-20261125;
+  elsewhere it times out on the debug sync wait). Purge stops on
+  an earlier delete with the second
+  delete in its view; con1 inserts the second row's key and rolls back; two
+  new rows are inserted; purge goes on. Asserts every run (purge tuple pk 2,
+  record pk 10, same reference).
+- Expected: purge removes the deleted row's records and leaves the new rows
+  alone; rows 3, 10, 11 and CHECK TABLE OK.
+- Fix ideas: (1) compare reference and primary key in the mapping B-tree
+  purge searches (row_purge_remove_sec_if_poss and the lookup in
+  Custom_index::purge); purge then finds the right record after reuse, but
+  the HNSW node of the deleted row still points at the reused reference
+  until purge removes it. (2) do not free the values in rollback while the
+  delete is not purged, and leave the free to purge of the delete; rollback
+  then needs to know whether purge already processed it.
