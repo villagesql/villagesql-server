@@ -51,7 +51,7 @@ int CompareOp::invoke(const unsigned char *data1, size_t len1,
                        call.name(), call.error_msg());
     } else {
       LogVSQL(ERROR_LEVEL, "compare VDF '%s' returned error: %s", call.name(),
-            call.error_msg());
+              call.error_msg());
     }
     return 0;
   }
