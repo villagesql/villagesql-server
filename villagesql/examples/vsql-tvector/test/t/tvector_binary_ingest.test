@@ -1,5 +1,7 @@
-# A value in the binary charset is TVECTOR's binary form: packed little-endian
-# elements, encoded with TVECTOR::from_binary.
+# A hex or bit literal is TVECTOR's binary form:
+# packed little-endian elements, encoded with TVECTOR::from_binary. Any other
+# value in the binary charset is text, as clients send it, so the binary form
+# of such a value goes through TVECTOR::from_binary() explicitly.
 
 INSTALL EXTENSION vsql_tvector;
 
@@ -7,25 +9,30 @@ CREATE TABLE t (id INT PRIMARY KEY, v TVECTOR(3));
 
 ########################################################################
 #
-# 1. A binary string literal stores the same value as the text form.
+# 1. A hex literal stores the same value as the text form.
 #
 ########################################################################
 
 # [1,2,3] as float32: 0x3F800000, 0x40000000, 0x40400000
-INSERT INTO t VALUES (1, _binary 0x0000803F0000004000004040);
+INSERT INTO t VALUES (1, 0x0000803F0000004000004040);
 INSERT INTO t VALUES (2, '[1,2,3]');
 SELECT id, v FROM t ORDER BY id;
 SELECT a.v = b.v AS same FROM t a, t b WHERE a.id = 1 AND b.id = 2;
 
 ########################################################################
 #
-# 2. A prepared-statement parameter.
+# 2. A prepared-statement parameter in the binary charset is text, so its
+#    binary form needs TVECTOR::from_binary(?).
 #
 ########################################################################
 
 PREPARE s FROM 'INSERT INTO t VALUES (?, ?)';
 SET @id = 3;
 SET @v = 0x0000803F0000004000004040;
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+PREPARE s FROM 'INSERT INTO t VALUES (?, TVECTOR::from_binary(?))';
 EXECUTE s USING @id, @v;
 DEALLOCATE PREPARE s;
 SELECT id, v FROM t WHERE id = 3;
@@ -33,22 +40,24 @@ SELECT id, v FROM t WHERE id = 3;
 ########################################################################
 #
 # 3. UPDATE, comparison, a VDF argument, and INSERT ... SELECT from a
-#    VARBINARY column.
+#    VARBINARY column, whose value is text.
 #
 ########################################################################
 
 # [4,5,6] as float32: 0x40800000, 0x40A00000, 0x40C00000
-UPDATE t SET v = _binary 0x000080400000A0400000C040 WHERE id = 3;
+UPDATE t SET v = 0x000080400000A0400000C040 WHERE id = 3;
 SELECT id, v FROM t WHERE id = 3;
-SELECT id FROM t WHERE v = _binary 0x000080400000A0400000C040;
+SELECT id FROM t WHERE v = 0x000080400000A0400000C040;
 # [1,0,0] as float32, an argument of TVECTOR type: [4,5,6] . [1,0,0] = 4
-SELECT id, vsql_tvector.tvector_dot_product(v, _binary 0x0000803F0000000000000000)
+SELECT id, vsql_tvector.tvector_dot_product(v, 0x0000803F0000000000000000)
   AS d FROM t WHERE id = 3;
 
 CREATE TABLE b (id INT PRIMARY KEY, raw VARBINARY(12));
-INSERT INTO b VALUES (4, 0x0000803F0000004000004040);
-INSERT INTO t SELECT id, raw FROM b;
-SELECT id, v FROM t WHERE id = 4;
+INSERT INTO b VALUES (4, 0x0000803F0000004000004040), (8, '[7,8,9]');
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+INSERT INTO t SELECT id, raw FROM b WHERE id = 4;
+INSERT INTO t SELECT id, raw FROM b WHERE id = 8;
+SELECT id, v FROM t WHERE id IN (4, 8) ORDER BY id;
 DROP TABLE b;
 
 ########################################################################
@@ -60,23 +69,23 @@ DROP TABLE b;
 
 # Two elements where the column has three.
 --error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
-INSERT INTO t VALUES (5, _binary 0x0000803F00000040);
+INSERT INTO t VALUES (5, 0x0000803F00000040);
 
 # Not a whole number of elements.
 --error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
-INSERT INTO t VALUES (5, _binary 0x0000803F0000004000004040FF);
+INSERT INTO t VALUES (5, 0x0000803F0000004000004040FF);
 
-# The text '[1,2,3]' written as a hex literal.
+# The text '[1,2,3]' written as a hex literal is its bytes, not the text.
 --error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
-INSERT INTO t VALUES (5, _binary 0x5B312C322C335D);
+INSERT INTO t VALUES (5, 0x5B312C322C335D);
 
 # Five elements where the column has three. The message shows only the start
 # of a long value.
 --error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
-INSERT INTO t VALUES (5, _binary 0x0000803F0000004000004040000080400000A040);
+INSERT INTO t VALUES (5, 0x0000803F0000004000004040000080400000A040);
 
 # IGNORE treats a rejected binary value as it does a rejected text one.
-INSERT IGNORE INTO t VALUES (5, _binary 0x0000803F00000040);
+INSERT IGNORE INTO t VALUES (5, 0x0000803F00000040);
 INSERT IGNORE INTO t VALUES (7, '[1,2]');
 SELECT id, v FROM t WHERE id IN (5, 7) ORDER BY id;
 
@@ -88,7 +97,7 @@ SELECT id, v FROM t WHERE id IN (5, 7) ORDER BY id;
 
 CREATE TABLE d (v TVECTOR('dimension=2,type=double'));
 # [1,2] as float64: 0x3FF0000000000000, 0x4000000000000000
-INSERT INTO d VALUES (_binary 0x000000000000F03F0000000000000040);
+INSERT INTO d VALUES (0x000000000000F03F0000000000000040);
 SELECT v FROM d;
 DROP TABLE d;
 

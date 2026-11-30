@@ -64,16 +64,21 @@ A custom type may also declare `from_binary_vdf_name` (protocol >=
 that builds a value from its binary form, next to the required encode from
 text. It is registered as the SQL function `TYPE::from_binary`. As with the
 encode from text, a parameterized type's parameters are inferred from a
-constant argument. The server uses it for any value in the binary charset that
-becomes a value of the type: a hex or bit literal, a `_binary` string, a
-parameter bound as a BLOB, or a `VARBINARY` column. A value in any other
-charset is text, converted to utf8mb4 for the encode from text. For a type
-without `from_binary`, a value in the binary charset is an error rather than
-being read as text, so adding `from_binary` later never changes what existing
-input means. This applies to the types of an extension built against protocol
->= 5. A type of an extension built against an earlier protocol, which cannot
-declare `from_binary`, keeps receiving a value in the binary charset in its
-encode from text, as its bytes.
+constant argument. The server uses it for a hex or bit literal that becomes a
+value of the type (`0x0102`, `X'0102'`, `b'1010'`), since that syntax writes
+the bytes themselves. Any other value is text, converted to utf8mb4 for the
+encode from text, also when it is in the binary charset: a `_binary` string
+(`_binary 0x0102` included), a literal under `SET NAMES binary`, a parameter bound as a BLOB, or a `VARBINARY` column. Clients send
+text in the binary charset (Connector/ODBC binds a wide-character string as a
+BLOB, and mydumper restores with `SET NAMES binary`), so such a value must be
+valid UTF-8 and is never read as the binary form. To build a value from the
+binary form of a non-literal, call `TYPE::from_binary` on it. For a type
+without `from_binary`, a hex or bit literal is an error rather than being read
+as text, so adding `from_binary` later never changes what existing input means.
+This applies to the types of an extension built against protocol >= 5. A type
+of an extension built against an earlier protocol, which cannot declare
+`from_binary`, keeps receiving a value in the binary charset, a hex or bit
+literal included, in its encode from text, as its bytes.
 
 The inverse is `to_binary_vdf_name` (protocol >= `VEF_PROTOCOL_5`), a decode
 with signature `(CUSTOM(this type)) -> BINARY` that returns a value's binary

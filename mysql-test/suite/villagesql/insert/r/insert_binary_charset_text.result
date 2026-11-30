@@ -1,0 +1,65 @@
+CREATE TABLE t (id INT PRIMARY KEY, v TVECTOR(3), z COMPLEX);
+INSERT INTO t (id, v, z) VALUES (1, '[1.5,2,3.25]', '(3,4)');
+# A quoted _binary string
+INSERT INTO t (id, v) VALUES (2, _binary '[1.5,2,3.25]');
+INSERT INTO t (id, z) VALUES (3, _binary '(3,4)');
+# A literal under SET NAMES binary, as mydumper and myloader send it
+SET NAMES binary;
+INSERT INTO t (id, v, z) VALUES (4, '[1.5,2,3.25]', '(3,4)');
+SET NAMES utf8mb4;
+# A prepared-statement parameter in the binary charset, as Connector/ODBC
+# binds a wide-character string
+PREPARE s FROM 'INSERT INTO t (id, v, z) VALUES (?, ?, ?)';
+SET @id = 5, @v = CAST('[1.5,2,3.25]' AS BINARY), @z = CAST('(3,4)' AS BINARY);
+EXECUTE s USING @id, @v, @z;
+DEALLOCATE PREPARE s;
+# A VARBINARY column holding text
+CREATE TABLE b (id INT PRIMARY KEY, v VARBINARY(32), z VARBINARY(32));
+INSERT INTO b VALUES (6, '[1.5,2,3.25]', '(3,4)');
+INSERT INTO t SELECT id, v, z FROM b;
+DROP TABLE b;
+SELECT id, v, z FROM t ORDER BY id;
+id	v	z
+1	[1.5,2,3.25]	(3,4)
+2	[1.5,2,3.25]	NULL
+3	NULL	(3,4)
+4	[1.5,2,3.25]	(3,4)
+5	[1.5,2,3.25]	(3,4)
+6	[1.5,2,3.25]	(3,4)
+# A comparison and a VDF argument
+SELECT id FROM t WHERE v = _binary '[1.5,2,3.25]' ORDER BY id;
+id
+1
+2
+4
+5
+6
+SELECT complex_real(_binary '(3,4)') AS r;
+r
+3
+# Bytes that are not UTF-8 are a bad value, never read as the binary form
+PREPARE s FROM 'INSERT INTO t (id, v, z) VALUES (?, ?, ?)';
+SET @id = 7, @v = 0x0000C03F0000004000005040, @z = NULL;
+EXECUTE s USING @id, @v, @z;
+ERROR HY000: Incorrect TVECTOR value: '0x0000C03F0000004000005040' for column 'v' at row 1
+SET @id = 7, @v = NULL, @z = X'FF';
+EXECUTE s USING @id, @v, @z;
+ERROR HY000: Incorrect COMPLEX value: '0xFF' for column 'z' at row 1
+DEALLOCATE PREPARE s;
+# The binary form, given as a hex literal or through from_binary
+INSERT INTO t (id, v) VALUES (8, 0x0000C03F0000004000005040);
+INSERT INTO t (id, v)
+VALUES (10, TVECTOR::from_binary(0x0000C03F0000004000005040));
+# With _binary, hex digits are a string in the binary charset, so text
+INSERT INTO t (id, v) VALUES (9, _binary 0x0000C03F0000004000005040);
+ERROR HY000: Incorrect TVECTOR value: '0x0000C03F0000004000005040' for column 'v' at row 1
+SELECT id FROM t WHERE v = _binary 0x0000C03F0000004000005040;
+ERROR HY000: Incorrect TVECTOR value: '0x0000C03F0000004000005040'
+# COMPLEX has no binary form, so a hex literal is an error
+INSERT INTO t (id, z) VALUES (11, 0x28332C3429);
+ERROR HY000: Type 'vsql_complex.COMPLEX' has no binary form; pass the value as a character string
+SELECT id, v, z FROM t WHERE id >= 7 ORDER BY id;
+id	v	z
+8	[1.5,2,3.25]	NULL
+10	[1.5,2,3.25]	NULL
+DROP TABLE t;

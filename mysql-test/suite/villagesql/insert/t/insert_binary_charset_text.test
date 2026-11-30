@@ -1,0 +1,71 @@
+# Regression test for #1660: text sent in the binary charset was read as a
+# custom type's binary form, so a client that sends text that way had its
+# values stored as unrelated bytes, or rejected by a type without a binary
+# form. Only a hex or bit literal is a type's binary form. Any other value in
+# the binary charset is text, and must be valid UTF-8.
+
+--source include/villagesql/install_tvector_extension.inc
+--source include/villagesql/install_complex_extension.inc
+
+CREATE TABLE t (id INT PRIMARY KEY, v TVECTOR(3), z COMPLEX);
+INSERT INTO t (id, v, z) VALUES (1, '[1.5,2,3.25]', '(3,4)');
+
+--echo # A quoted _binary string
+INSERT INTO t (id, v) VALUES (2, _binary '[1.5,2,3.25]');
+INSERT INTO t (id, z) VALUES (3, _binary '(3,4)');
+
+--echo # A literal under SET NAMES binary, as mydumper and myloader send it
+SET NAMES binary;
+INSERT INTO t (id, v, z) VALUES (4, '[1.5,2,3.25]', '(3,4)');
+SET NAMES utf8mb4;
+
+--echo # A prepared-statement parameter in the binary charset, as Connector/ODBC
+--echo # binds a wide-character string
+PREPARE s FROM 'INSERT INTO t (id, v, z) VALUES (?, ?, ?)';
+SET @id = 5, @v = CAST('[1.5,2,3.25]' AS BINARY), @z = CAST('(3,4)' AS BINARY);
+EXECUTE s USING @id, @v, @z;
+DEALLOCATE PREPARE s;
+
+--echo # A VARBINARY column holding text
+CREATE TABLE b (id INT PRIMARY KEY, v VARBINARY(32), z VARBINARY(32));
+INSERT INTO b VALUES (6, '[1.5,2,3.25]', '(3,4)');
+INSERT INTO t SELECT id, v, z FROM b;
+DROP TABLE b;
+
+SELECT id, v, z FROM t ORDER BY id;
+
+--echo # A comparison and a VDF argument
+SELECT id FROM t WHERE v = _binary '[1.5,2,3.25]' ORDER BY id;
+SELECT complex_real(_binary '(3,4)') AS r;
+
+--echo # Bytes that are not UTF-8 are a bad value, never read as the binary form
+PREPARE s FROM 'INSERT INTO t (id, v, z) VALUES (?, ?, ?)';
+SET @id = 7, @v = 0x0000C03F0000004000005040, @z = NULL;
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+EXECUTE s USING @id, @v, @z;
+SET @id = 7, @v = NULL, @z = X'FF';
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+EXECUTE s USING @id, @v, @z;
+DEALLOCATE PREPARE s;
+
+--echo # The binary form, given as a hex literal or through from_binary
+INSERT INTO t (id, v) VALUES (8, 0x0000C03F0000004000005040);
+INSERT INTO t (id, v)
+  VALUES (10, TVECTOR::from_binary(0x0000C03F0000004000005040));
+
+--echo # With _binary, hex digits are a string in the binary charset, so text
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+INSERT INTO t (id, v) VALUES (9, _binary 0x0000C03F0000004000005040);
+--error ER_WRONG_VALUE
+SELECT id FROM t WHERE v = _binary 0x0000C03F0000004000005040;
+
+--echo # COMPLEX has no binary form, so a hex literal is an error
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO t (id, z) VALUES (11, 0x28332C3429);
+
+SELECT id, v, z FROM t WHERE id >= 7 ORDER BY id;
+
+DROP TABLE t;
+
+--source include/villagesql/uninstall_complex_extension.inc
+--source include/villagesql/uninstall_tvector_extension.inc
