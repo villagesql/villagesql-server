@@ -43,7 +43,8 @@ KNOWN_ISSUES = {
     "delete/hnsw_purge_again_after_restart": "KNN-31 Purge run again after a restart asserts on the custom index entry of a row that reused the slot",
     "locking/hnsw_pk_update_lock_wait_rollback": "KNN-32 A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice",
     "delete/purge_reuse_primary_key": "KNN-35 Purge of a deleted row removes a new row that reused its primary key",
-    "locking/hnsw_pk_update_lock_wait_commit": "KNN-32 A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice",
+    "delete/hnsw_purge_after_rollback_reuse": "KNN-39 Rollback frees the vector of a deleted row whose delete purge has not processed",
+    "locking/hnsw_pk_update_lock_wait_commit":"KNN-32 A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice",
 }
 LOCK_NOWAIT = ("ER_LOCK_NOWAIT", "ERROR HY000: Statement aborted because "
                "lock(s) could not be acquired immediately and NOWAIT is set.")
@@ -3277,6 +3278,57 @@ whether the insert commits or rolls back (column store, vsql_storage_test).
 The test of the fix in #1696: it needs the debug point that #1696 adds.""")
 t.raw(PURGE_REUSE_TEST.strip("\n").split("\n"),
       PURGE_REUSE_RESULT.strip("\n").split("\n"))
+tests.append(t)
+
+# KNN-39: from pstress. It stops purge with the debug point
+# villagesql_purge_clust_before_check, which only tomas/stress-knn-20261125
+# adds, so elsewhere it waits for purge_clust_check until the debug sync
+# timeout.
+t = T("delete", "hnsw_purge_after_rollback_reuse", """
+With an HNSW index (vsql-vector), purge of a deleted row removes that row's
+mapping B-tree record and leaves a new row's record alone, after an insert
+that reused the deleted row's record was rolled back. The rollback removes the
+record, as purge could already have done so, and frees its vector. A new row
+then gets the freed vector slot, while the deleted row's delete-marked mapping
+B-tree record still has the same reference. Purge starts on an earlier delete
+and stops before it latches its record, so the purge view includes the second
+delete, which purge has not processed yet. Needs the debug point
+villagesql_purge_clust_before_check from tomas/stress-knn-20261125.""")
+t.raw(["--source include/have_debug.inc",
+       "--source include/have_debug_sync.inc", ""])
+t.sql("INSTALL EXTENSION vsql_vector")
+t.sql("CREATE TABLE t (id INT PRIMARY KEY, v SVECTOR(4))")
+t.sql("CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_vector.hnsw)")
+t.sql("INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[0,1,0,0]'), "
+      "(3, '[0,0,1,0]')")
+t.echo("Delete two rows while purge is stopped")
+t.sql("SET GLOBAL innodb_purge_stop_now = ON")
+t.sql("DELETE FROM t WHERE id = 1")
+t.sql("DELETE FROM t WHERE id = 2")
+t.echo("Purge starts on the first delete and stops before it latches the "
+       "record")
+t.sql("SET GLOBAL debug = '+d,villagesql_purge_clust_before_check'")
+t.sql("SET GLOBAL innodb_purge_run_now = ON")
+t.sql("SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_check'")
+t.sql("SET GLOBAL debug = '-d,villagesql_purge_clust_before_check'")
+t.echo("Insert the deleted primary key, and roll back")
+t.raw(["--connect (con1, localhost, root,,)"])
+t.sql("START TRANSACTION")
+t.sql("INSERT INTO t VALUES (2, '[0,0,0,5]')")
+t.sql("ROLLBACK")
+t.raw(["--disconnect con1", "--connection default"])
+t.echo("New rows get the freed vector slots")
+t.sql("INSERT INTO t VALUES (10, '[2,0,0,0]'), (11, '[3,0,0,0]')")
+t.echo("Purge goes on, and processes the second delete")
+t.sql("SET DEBUG_SYNC = 'now SIGNAL purge_clust_check_go'")
+t.raw(["--source include/villagesql/wait_innodb_history_purged.inc"])
+t.sql("SET DEBUG_SYNC = 'RESET'")
+t.sql("SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY id",
+      rows=["3", "10", "11"])
+t.sql(f"SELECT id FROM t ORDER BY {HD}(v, '[0,0,0,0]') LIMIT 10",
+      rows=["3", "10", "11"])
+t.sql("DROP TABLE t")
+t.sql("UNINSTALL EXTENSION vsql_vector")
 tests.append(t)
 
 

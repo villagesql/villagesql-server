@@ -38,6 +38,7 @@ whether it restarts the server, and the known issue it skips for.
 | delete_where | Rows deleted by a WHERE clause, by the primary key and by a secondary index, are gone from KNN results. | test ext |  |  |  |
 | foreign_key_cascade | Rows of a child table deleted or updated by a foreign key cascade (InnoDB's own row operations, not the SQL layer's) leave KNN results right, and a rolled back cascade restores them. | test ext |  |  |  |
 | hnsw_many_deleted | With an HNSW index (vsql-vector), a KNN query with LIMIT 10 returns the 10 nearest rows also when most rows are deleted and their entries are still in the index. | HNSW | yes |  |  |
+| hnsw_purge_after_rollback_reuse | With an HNSW index (vsql-vector), purge of a deleted row removes that row's mapping B-tree record and leaves a new row's record alone, after an insert that reused the deleted row's record was rolled back. | HNSW | yes |  | KNN-39 |
 | hnsw_purge_again_after_restart | A row of a table with an HNSW index (vsql-vector) is deleted and purged, and a row inserted after it reuses its vector slot. | HNSW | yes | yes | KNN-31 |
 | hnsw_purge_locking | Deletes and a vector update on a table with an HNSW index (vsql-vector) are committed while purge is stopped (debug build); then purge runs. | HNSW | yes |  | KNN-27 |
 | hnsw_purge_locking_stress | delete/hnsw_purge_locking 50 times on one server, each round with a new table and index, and with a plain KNN read next to the locking reads. | HNSW | yes |  | KNN-27 |
