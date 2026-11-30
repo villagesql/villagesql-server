@@ -41,7 +41,7 @@ Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
     primary key; column store, also on main)
   - KNN-36 → #1697 (Adam, with the vsql-cube R-tree index)
 - Open, not filed, by scope:
-  - Custom index: KNN-10, 20, 31, 37, 38
+  - Custom index: KNN-10, 20, 31, 37, 38, 39
   - Column store: KNN-32, 33
   - KNN scan: KNN-4, 5, 7, 8, 22
   - HNSW: KNN-34
@@ -53,6 +53,11 @@ Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
   pattern as KNN-32: a step InnoDB repeats after a lock wait.
 - KNN-31 (purge run again after a restart asserts) is not specific to HNSW:
   pstress also hit it with vsql_ext_index_test's ext_index.
+- KNN-39 (rollback frees the vector of a deleted row that purge has not
+  processed) breaks the same rule as KNN-31, through rollback instead of a
+  restart: a column reference must belong to one mapping B-tree record at a
+  time. Its test, delete/hnsw_purge_after_rollback_reuse, needs a debug point
+  that only tomas/stress-knn-20261125 has.
 - KNN-7 and KNN-34 (window and DISTINCT under a KNN LIMIT) and KNN-24 share
   a cause: with HNSW, the scan returns at most LIMIT entries even when the
   server marks the limit not exact (#1398).
