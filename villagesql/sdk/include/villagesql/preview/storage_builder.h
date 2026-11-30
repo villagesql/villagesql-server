@@ -194,8 +194,8 @@ class ColumnStoreCapability
 //   bool drop(Ctx*, Segment::TrxRef, char*, uint32_t);
 //   bool load(Ctx*, Column::StorageRef, char*, uint32_t);
 //   bool insert(Ctx*, MtrCtx::Ref, Segment::TrxRef, Column::Data col_data,
-//               Column::Data rowid_prefix, Column::Ref*, char*, uint32_t);
-//   bool select(Ctx*, MtrCtx::Ref, Column::Ref, Column::Data*, Column::Data*,
+//               Column::Ref*, char*, uint32_t);
+//   bool select(Ctx*, MtrCtx::Ref, Column::Ref, Column::Data*,
 //               Segment::TrxRef*, Segment::TrxRef* delete_trx_ref, char*,
 //               uint32_t);
 //   bool mark_delete(Ctx*, MtrCtx::Ref, Segment::TrxRef, Column::Ref,
@@ -246,7 +246,6 @@ using InsertFn = bool (*)(StorageCtx<UserCtx> *,
                           vsql::preview_storage::MtrCtx::Ref,
                           vsql::preview_storage::Segment::TrxRef,
                           vsql::preview_storage::Column::Data,
-                          vsql::preview_storage::Column::Data,
                           vsql::preview_storage::Column::Ref *, char *,
                           uint32_t);
 
@@ -254,7 +253,6 @@ template <typename UserCtx>
 using SelectFn = bool (*)(StorageCtx<UserCtx> *,
                           vsql::preview_storage::MtrCtx::Ref,
                           vsql::preview_storage::Column::Ref,
-                          vsql::preview_storage::Column::Data *,
                           vsql::preview_storage::Column::Data *,
                           vsql::preview_storage::Segment::TrxRef *,
                           vsql::preview_storage::Segment::TrxRef *, char *,
@@ -366,11 +364,10 @@ struct InsertWrapper {
   static bool invoke(vef_storage_ctx_t *storage, vef_storage_mtr_ref_t mctx,
                      vef_storage_trx_ref_t trx_ref,
                      vef_storage_col_data_t col_data,
-                     vef_storage_col_data_t rowid_prefix,
                      vef_storage_col_ref_t *col_ref, char *error_msg,
                      uint32_t error_msg_len) {
     return F(reinterpret_cast<StorageCtx<UserCtx> *>(storage), mctx, trx_ref,
-             col_data, rowid_prefix, col_ref, error_msg, error_msg_len);
+             col_data, col_ref, error_msg, error_msg_len);
   }
 };
 
@@ -379,13 +376,11 @@ struct SelectWrapper {
   static bool invoke(vef_storage_ctx_t *storage, vef_storage_mtr_ref_t mctx,
                      vef_storage_col_ref_t col_ref,
                      vef_storage_col_data_t *col_data,
-                     vef_storage_col_data_t *rowid_prefix,
                      vef_storage_trx_ref_t *trx_ref,
                      vef_storage_trx_ref_t *delete_trx_ref, char *error_msg,
                      uint32_t error_msg_len) {
     return F(reinterpret_cast<StorageCtx<UserCtx> *>(storage), mctx, col_ref,
-             col_data, rowid_prefix, trx_ref, delete_trx_ref, error_msg,
-             error_msg_len);
+             col_data, trx_ref, delete_trx_ref, error_msg, error_msg_len);
   }
 };
 
@@ -475,8 +470,8 @@ class StorageBuilder {
   constexpr StorageBuilder<UserCtx, Registered | kInsert> insert() const {
     static_assert(std::is_same_v<decltype(F), detail::InsertFn<UserCtx>>,
                   "insert: expected bool(*)(StorageCtx<UserCtx>*, MtrCtx::Ref, "
-                  "Segment::TrxRef, Column::Data, Column::Data, Column::Ref*, "
-                  "char*, uint32_t)");
+                  "Segment::TrxRef, Column::Data, Column::Ref*, char*, "
+                  "uint32_t)");
     StorageBuilder<UserCtx, Registered | kInsert> next{type_name_};
     next.intf_ = intf_;
     next.intf_.insert = detail::InsertWrapper<F, UserCtx>::invoke;
@@ -488,8 +483,8 @@ class StorageBuilder {
     static_assert(
         std::is_same_v<decltype(F), detail::SelectFn<UserCtx>>,
         "select: expected bool(*)(StorageCtx<UserCtx>*, MtrCtx::Ref, "
-        "Column::Ref, Column::Data*, Column::Data*, Segment::TrxRef*, "
-        "bool*, char*, uint32_t)");
+        "Column::Ref, Column::Data*, Segment::TrxRef*, Segment::TrxRef*, "
+        "char*, uint32_t)");
     StorageBuilder<UserCtx, Registered | kSelect> next{type_name_};
     next.intf_ = intf_;
     next.intf_.select = detail::SelectWrapper<F, UserCtx>::invoke;
