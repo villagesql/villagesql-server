@@ -58,7 +58,8 @@ not specific to them. Scope says where an issue is:
 | KNN-33 | A READ UNCOMMITTED read of a row being inserted fetches its column store value from an unset reference | Column store | 🔴 open | select_correctness/svector_read_uncommitted_insert |
 | KNN-34 | With an HNSW index, DISTINCT under a KNN ORDER BY ... LIMIT returns too few rows | HNSW | 🔴 open | select_correctness/hnsw_distinct_under_knn_limit |
 | KNN-35 | Purge of a deleted row removes a new row that reused its primary key | Column store | 🔴 open, fix in #1696 | delete/purge_reuse_primary_key (the test of #1696) |
-| KNN-36 | A KNN scan at READ UNCOMMITTED does not see uncommitted changes | KNN scan | 🔴 open | locking/read_uncommitted |
+| KNN-36 | A KNN scan at READ UNCOMMITTED does not see uncommitted changes | KNN scan | 🔴 open, #1697 | locking/read_uncommitted |
+| KNN-37 | An insert that waits for a lock on the mapping B-tree adds the entry to the custom index twice | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_insert_lock_wait, on tomas/stress-knn-20261125) |
 
 ## Not implemented yet
 
@@ -1028,6 +1029,22 @@ still not implemented on /40.
   purge at the debug point villagesql_purge_clust_before_free, which only
   #1696 adds; without #1696 it fails on the debug sync timeout, not on the
   bug. It passes once #1696 is merged.
+- The same in rollback: if the INSERT that reused the record is rolled back,
+  the record is the deleted row again, and row_undo_mod_remove_clust_low
+  (row0umod.cc) removes it if purge could already have. For a table with
+  extended storage it released the page latch to free the column store
+  values, then latched the record again to remove it. Purge, working on the
+  same delete, could remove the record in between and free the values too.
+  The rollback then asserted `custom_column.cc:1089 restore_position` in
+  `purge_impl` from `Custom_column::rollback_inserted`. Seen by the
+  vsql_reuse workload with #1696 in 5 of 14 trials, on ROLLBACK and
+  ROLLBACK TO SAVEPOINT. Repro: villagesql/extension/vsql-storage-test
+  storage_rollback_reuse (purge stopped before it latches the record, the
+  rollback stopped after it released the latch, purge removes the record).
+  Fix (to go into #1696): the rollback removes the record as upstream does,
+  and frees the values from the undo record's copy of the row only if it
+  removed the record. The test covers the rollback removing the record first
+  and purge removing it first.
 - Corrupts data: the new row is lost or keeps a freed column store value.
 
 ## KNN-36: A KNN scan at READ UNCOMMITTED does not see uncommitted changes
@@ -1044,10 +1061,52 @@ still not implemented on /40.
   - `INSERT` of row 9: KNN 1, 2, 5; table scan 1, 2, 5, 9.
   - `UPDATE t SET v = '[0,0,0,0]' WHERE id = 5`: with LIMIT 1 the KNN scan
     returns row 1, not row 5.
-- The KNN scan returns what a READ COMMITTED read would.
+- Filed as #1697 by Adam, seen with the vsql-cube R-tree index (vsql-cube
+  PR #32). It is in the KNN scan, not in one index type.
+- The KNN scan finds the entries visible in the read view, as a READ
+  COMMITTED read would, but returns each row at its newest version. A row
+  changed by the other session can come back at a distance that does not
+  match its place in the result: in #1697 row 2 comes back second nearest at
+  distance 10.
+- Cause: for a non-locking read, `Custom_index` passes the transaction's
+  read view to the extension (scan_desc.readview in custom_index.cc), and
+  the extension returns the entries visible in it. The row fetch then skips
+  the old-version build at READ UNCOMMITTED, so the row is read at its newest
+  version. The index ABI does not tell the extension the isolation level.
 - Expected: the rows the same query returns with the index ignored.
 - Test: locking/read_uncommitted, with the standard 8 rows: a delete, a
   primary key change, an insert and a vector update in another session, each
   read with and without the index.
 - Wrong results, silently. Not KNN-33, which is a crash on a row being
   inserted.
+
+## KNN-37: An insert that waits for a lock on the mapping B-tree adds the entry to the custom index twice
+
+- Seen on: tomas/stress-knn-20261125 (main with the /43 stack), debug build,
+  test extension kvec_l2. Found by the vsql_reuse pstress workload: its
+  check found a KNN scan returning a row 2 or 3 times in 3 of 22 trials
+  (for example "r3 KNN scan returns id 36 3 times, table has it 1 times").
+  Both copies have the same distance: the same entry, added twice.
+- Cause: row_ins_sec_index_entry (row0ins.cc) calls `Custom_index::insert`,
+  which adds the entry to the extension's index, before it inserts into the
+  mapping B-tree. When the mapping B-tree insert waits for a lock
+  (DB_LOCK_WAIT), InnoDB runs row_ins_sec_index_entry again for the same
+  index after the wait, and the extension gets the entry again. The mapping
+  B-tree has one record, the extension two entries, and a consistent read
+  returns both. Same pattern as KNN-32 (a step InnoDB repeats after a lock
+  wait).
+- Repro: con1 deletes row 2, saves a savepoint, inserts row 2 again and
+  rolls back to the savepoint. The rollback removes the mapping B-tree entry
+  of the insert, and its lock passes to the next record, the supremum.
+  Another session inserts row 11; its mapping B-tree insert goes into the
+  same gap (KVECTOR references only grow) and waits for con1. After con1
+  commits or rolls back, the KNN scan returns 1, 3, 11, 11 (or 1, 2, 3, 11,
+  11). Every run. Under load, performance_schema shows the waits as an
+  insert intention lock on the supremum of iv, blocked by an X lock.
+- Expected: each row once. With vsql-vector the HNSW graph would get a
+  second node for the row.
+- Fix idea: remember on the insert node that the custom index insert of the
+  current entry was done, and skip it when InnoDB runs the same entry again
+  after a lock wait; the entry tuple, with the key_ref the extension filled
+  in, is kept for the retry.
+- Wrong results (rows returned more than once), silently.
