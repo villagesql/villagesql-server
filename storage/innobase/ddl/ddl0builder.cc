@@ -898,6 +898,11 @@ dberr_t Builder::copy_columns(Copy_ctx &ctx, size_t &mv_rows_added,
   const auto page_size = dict_table_page_size(m_ctx.m_old_table);
 
   for (size_t i = 0; i < ctx.m_n_fields; ++i, ++field, ++ifield) {
+    using villagesql::innodb::Custom_index;
+    if (Custom_index::set_extra_field(m_index, i, field, key_buffer->heap())) {
+      ctx.m_data_size += sizeof(Custom_index::KeyRef);
+      continue;
+    }
     const auto col = ifield->col;
     const auto col_no = dict_col_get_no(col);
 
@@ -1108,6 +1113,16 @@ dberr_t Builder::copy_row(Copy_ctx &ctx, size_t &mv_rows_added) noexcept {
       return DB_OVERFLOW;
     }
 
+    if (is_custom_index()) {
+      using villagesql::innodb::Custom_index;
+      bool skip{};
+      err = Custom_index::insert_for_build(m_index, m_ctx.m_trx->id, key_buffer,
+                                           ctx.m_n_fields, m_conv_heap.get(),
+                                           &skip);
+      if (err != DB_SUCCESS || skip) {
+        return err;
+      }
+    }
     key_buffer->deep_copy(ctx.m_n_fields, ctx.m_data_size);
 
     /* Note row added and all fields copied. */
@@ -1450,6 +1465,19 @@ dberr_t Builder::bulk_add_row(Cursor &cursor, Row &row, size_t thread_id,
       return enqueue_parsing(*row.m_ptr);
     }
     return DB_END_OF_INDEX;
+  }
+
+  if (is_custom_index() && !cursor.eof()) {
+    const auto err = villagesql::innodb::Custom_index::log_free_check([&]() {
+      /* Make the row independent of the page before releasing the latches. */
+      cursor.copy_row(thread_id, row);
+      return latch_release();
+    });
+
+    if (err != DB_SUCCESS) {
+      set_error(err);
+      return get_error();
+    }
   }
 
   do {
