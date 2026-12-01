@@ -44,6 +44,10 @@ ALTER EXTENSION update_index_test VERSION '1.2.0' AT RESTART;
 ALTER TABLE t DROP INDEX i_alt;
 ALTER EXTENSION update_index_test VERSION '1.2.0' AT RESTART;
 
+--echo # After the restart the index resolves its profile in 1.2.0
+--source include/restart_mysqld.inc
+SELECT COUNT(*) FROM t;
+
 DROP TABLE t;
 UNINSTALL EXTENSION update_index_test;
 --remove_file $veb_dir/update_index_test-1.0.0.veb

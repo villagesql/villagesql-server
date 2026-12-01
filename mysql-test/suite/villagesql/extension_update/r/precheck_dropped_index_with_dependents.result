@@ -17,5 +17,10 @@ ERROR HY000: Cannot update extension 'update_index_test': index profile 'upd_pro
 # Once no index uses the profile, it may be dropped
 ALTER TABLE t DROP INDEX i_alt;
 ALTER EXTENSION update_index_test VERSION '1.2.0' AT RESTART;
+# After the restart the index resolves its profile in 1.2.0
+# restart
+SELECT COUNT(*) FROM t;
+COUNT(*)
+0
 DROP TABLE t;
 UNINSTALL EXTENSION update_index_test;
