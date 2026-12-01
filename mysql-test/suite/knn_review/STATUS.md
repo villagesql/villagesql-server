@@ -45,6 +45,8 @@ Review suite for the custom-index work in PRs #1640 to #1656 (/27 to /43;
   - Column store: KNN-32, 33
   - KNN scan: KNN-4, 5, 7, 8, 22
   - HNSW: KNN-34
+  - Upstream InnoDB: KNN-40 (debug assertion only; its repro needs a debug
+    sync point in trx0trx.cc that only tomas/stress-knn-20261125 has)
 - KNN-37 (an insert that waits for a lock on the mapping B-tree adds the
   entry twice) and KNN-38 (an UPDATE that waits for that lock delete-marks
   the old entry twice) have their repros outside this suite:
