@@ -1405,7 +1405,7 @@ bool load_installed_extensions(THD *thd) {
         if (failure_reason.empty()) {
           // Apply the pending update. Load the target .so instead of the
           // current one; stage row rewrites for the extensions row and the
-          // dependent custom_columns / custom_sp_params rows.
+          // rows that depend on it.
           LogVSQL(INFORMATION_LEVEL,
                   "Extension '%s': applying pending update from '%s' to '%s' "
                   "(requested at %s)",
@@ -1504,10 +1504,10 @@ bool load_installed_extensions(THD *thd) {
   // here can be worked around. See the warning-log-and-gate above.
   if (!pending_failures_to_persist.empty() ||
       !pending_applies_to_persist.empty()) {
-    // Open all four tables the persist step may need. custom_columns,
-    // custom_sp_params, and custom_indexes are only touched when we're
-    // applying an update, but it's simpler to open them unconditionally
-    // than to branch on the decision vector shapes.
+    // Open all five tables the persist step may need. custom_columns,
+    // custom_sp_params, custom_indexes and custom_index_columns are only
+    // touched when we're applying an update, but it's simpler to open them
+    // unconditionally than to branch on the decision vector shapes.
     Table_ref ext_table(SchemaManager::VILLAGESQL_SCHEMA_NAME,
                         SchemaManager::EXTENSIONS_TABLE_NAME, TL_WRITE,
                         MDL_SHARED_WRITE);
@@ -1520,19 +1520,25 @@ bool load_installed_extensions(THD *thd) {
     Table_ref indexes_table(SchemaManager::VILLAGESQL_SCHEMA_NAME,
                             SchemaManager::INDEXES_TABLE_NAME, TL_WRITE,
                             MDL_SHARED_WRITE);
+    Table_ref index_columns_table(SchemaManager::VILLAGESQL_SCHEMA_NAME,
+                                  SchemaManager::INDEX_COLUMNS_TABLE_NAME,
+                                  TL_WRITE, MDL_SHARED_WRITE);
     ext_table.next_global = ext_table.next_local = &columns_table;
     columns_table.next_global = columns_table.next_local = &sp_params_table;
     sp_params_table.next_global = sp_params_table.next_local = &indexes_table;
-    indexes_table.next_global = indexes_table.next_local = nullptr;
+    indexes_table.next_global = indexes_table.next_local = &index_columns_table;
+    index_columns_table.next_global = index_columns_table.next_local = nullptr;
     if (open_and_lock_tables(thd, &ext_table, MYSQL_LOCK_IGNORE_TIMEOUT)) {
       LogVSQL(ERROR_LEVEL,
-              "Failed to open %s.%s / %s / %s / %s to persist pending-update "
-              "decisions; state will not be persisted this restart",
+              "Failed to open %s.%s / %s / %s / %s / %s to persist "
+              "pending-update decisions; state will not be persisted this "
+              "restart",
               SchemaManager::VILLAGESQL_SCHEMA_NAME,
               SchemaManager::EXTENSIONS_TABLE_NAME,
               SchemaManager::COLUMNS_TABLE_NAME,
               SchemaManager::SP_PARAMS_TABLE_NAME,
-              SchemaManager::INDEXES_TABLE_NAME);
+              SchemaManager::INDEXES_TABLE_NAME,
+              SchemaManager::INDEX_COLUMNS_TABLE_NAME);
       return true;
     } else {
       // Close the open tables on any exit from the persist block. The
@@ -1567,8 +1573,8 @@ bool load_installed_extensions(THD *thd) {
 
         // Applies: rewrite the extensions row to the target version + sha
         // with pending_action cleared, then rewrite every dependent
-        // custom_columns and custom_sp_params row that references the
-        // current version.
+        // custom_columns, custom_sp_params, custom_indexes and
+        // custom_index_columns row that references the current version.
         for (auto &pending : pending_applies_to_persist) {
           ExtensionEntry updated(pending.key, pending.target_version,
                                  pending.target_veb_sha256);
@@ -1658,6 +1664,30 @@ bool load_installed_extensions(THD *thd) {
               return true;
             }
           }
+
+          // A key part names its profile by extension and version, so the
+          // profile resolves only against the version installed after the
+          // restart.
+          std::vector<const IndexColumnEntry *> dep_key_parts =
+              victionary.custom_index_columns().get_all_committed();
+          for (const auto *kp : dep_key_parts) {
+            if (kp == nullptr || kp->profile_extension_name != ext_name ||
+                kp->profile_extension_version != from_version)
+              continue;
+            IndexColumnEntry new_kp(kp->key(), kp->column_name,
+                                    kp->profile_extension_name, to_version,
+                                    kp->profile_name);
+            if (victionary.custom_index_columns().MarkForUpdate(
+                    *thd, std::move(new_kp), kp->key())) {
+              LogVSQL(ERROR_LEVEL,
+                      "Failed to stage custom_index_columns rewrite for '%s' "
+                      "index id %llu key part %u",
+                      ext_name.c_str(),
+                      static_cast<unsigned long long>(kp->index_id()),
+                      kp->key_position());
+              return true;
+            }
+          }
         }
       }
       // DBUG hook: with --debug=+d,villagesql_fail_pending_persist the
@@ -1669,12 +1699,13 @@ bool load_installed_extensions(THD *thd) {
            DBUG_EVALUATE_IF("villagesql_fail_pending_persist", true, false))) {
         LogVSQL(ERROR_LEVEL,
                 "Failed to persist pending-update decision(s) to %s.%s / %s / "
-                "%s / %s",
+                "%s / %s / %s",
                 SchemaManager::VILLAGESQL_SCHEMA_NAME,
                 SchemaManager::EXTENSIONS_TABLE_NAME,
                 SchemaManager::COLUMNS_TABLE_NAME,
                 SchemaManager::SP_PARAMS_TABLE_NAME,
-                SchemaManager::INDEXES_TABLE_NAME);
+                SchemaManager::INDEXES_TABLE_NAME,
+                SchemaManager::INDEX_COLUMNS_TABLE_NAME);
         return true;
       }
     }

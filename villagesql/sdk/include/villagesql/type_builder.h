@@ -149,6 +149,8 @@ class TypeBuilder {
     return *this;
   }
 
+  // The named VDF must depend only on its input: ALTER EXTENSION calls it
+  // before the target version's on_init runs, without services.
   constexpr TypeBuilder &resolve_params(const char *vdf_name) {
     resolve_params_vdf_name_ = vdf_name;
     return *this;

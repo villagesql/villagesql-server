@@ -1012,6 +1012,9 @@ typedef struct {
   // The named VDFs must have the matching signature:
   //   int_to_params_vdf_name: (INT) -> STRING
   //   resolve_params_vdf_name: (STRING) -> STRING
+  // ALTER EXTENSION calls the target version's resolve_params before that
+  // version is loaded: on_init has not run and no capabilities or services
+  // are available. resolve_params must depend only on its input.
   const char *int_to_params_vdf_name;
   const char *resolve_params_vdf_name;
 
