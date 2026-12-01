@@ -101,14 +101,17 @@ ORDER BY INDEX_TYPE_EXTENSION_NAME, INDEX_TYPE_NAME;
 INDEX_TYPE_EXTENSION_NAME	INDEX_TYPE_EXTENSION_VERSION	INDEX_TYPE_NAME	SUPPORTS_POINT_LOOKUP	SUPPORTS_RANGE_SCAN	SUPPORTS_REVERSE_SCAN	SUPPORTS_ORDER_BY	SUPPORTS_KNN	HAS_COLUMN_REF	HAS_ROW_REF	SUPPORTS_REF_LOOKUP
 vsql_ext_index_test	0.0.1	ext_index	NO	NO	NO	NO	YES	YES	NO	YES
 vsql_index_test	0.0.1	dummy_index_hnsw	NO	NO	NO	NO	YES	YES	NO	YES
+vsql_index_test	0.0.1	dummy_index_row	NO	NO	NO	NO	YES	NO	YES	NO
 # --- EXTENSION_INDEX_PROFILES: what a profile binds ---
 SELECT * FROM INFORMATION_SCHEMA.EXTENSION_INDEX_PROFILES
 ORDER BY PROFILE_EXTENSION_NAME, PROFILE_NAME;
 PROFILE_EXTENSION_NAME	PROFILE_NAME	DATA_TYPE_EXTENSION_NAME	DATA_TYPE_NAME	INDEX_TYPE_EXTENSION_NAME	INDEX_TYPE_NAME	ORDERING_ASC	ORDERING_DESC	IS_DEFAULT_PROFILE
 vsql_ext_index_test	ext_index_default	vsql_ext_index_test	ext_index_wide_blob	vsql_ext_index_test	ext_index	YES	NO	YES
 vsql_index_test	dummy_profile_hnsw_desc	vsql_index_test	dummy_type_vector	vsql_index_test	dummy_index_hnsw	NO	YES	NO
+vsql_index_test	dummy_profile_hnsw_inline	vsql_index_test	dummy_type_inline	vsql_index_test	dummy_index_hnsw	YES	NO	YES
 vsql_index_test	dummy_profile_hnsw_l2	vsql_index_test	dummy_type_vector	vsql_index_test	dummy_index_hnsw	YES	NO	YES
 vsql_index_test	dummy_profile_hnsw_none	vsql_index_test	dummy_type_vector	vsql_index_test	dummy_index_hnsw	NO	NO	NO
+vsql_index_test	dummy_profile_row	vsql_index_test	dummy_type_plain	vsql_index_test	dummy_index_row	YES	NO	YES
 # --- EXTENSION_INDEX_PROFILE_FUNCTIONS: SQL functions each profile ---
 #     registers --
 SELECT * FROM INFORMATION_SCHEMA.EXTENSION_INDEX_PROFILE_FUNCTIONS
@@ -116,8 +119,10 @@ ORDER BY PROFILE_EXTENSION_NAME, PROFILE_NAME, FUNCTION_ID;
 PROFILE_EXTENSION_NAME	PROFILE_NAME	FUNCTION_ID	FUNCTION_NAME
 vsql_ext_index_test	ext_index_default	1	ext_index_fn
 vsql_index_test	dummy_profile_hnsw_desc	1	dummy_l2_distance
+vsql_index_test	dummy_profile_hnsw_inline	1	dummy_inline_l2_distance
 vsql_index_test	dummy_profile_hnsw_l2	1	dummy_l2_distance
 vsql_index_test	dummy_profile_hnsw_none	1	dummy_l2_distance
+vsql_index_test	dummy_profile_row	1	dummy_plain_l2_distance
 # --- Reaching from an index to the SQL functions it exposes ---
 SELECT i.INDEX_NAME, c.COLUMN_NAME, c.PROFILE_NAME, pf.FUNCTION_NAME
 FROM INFORMATION_SCHEMA.CUSTOM_INDEXES i
@@ -225,14 +230,17 @@ FROM INFORMATION_SCHEMA.EXTENSION_INDEX_TYPES
 ORDER BY INDEX_TYPE_NAME;
 INDEX_TYPE_EXTENSION_NAME	INDEX_TYPE_NAME	SUPPORTS_KNN
 vsql_index_test	dummy_index_hnsw	YES
+vsql_index_test	dummy_index_row	YES
 vsql_ext_index_test	ext_index	YES
 SELECT PROFILE_EXTENSION_NAME, PROFILE_NAME, INDEX_TYPE_NAME
 FROM INFORMATION_SCHEMA.EXTENSION_INDEX_PROFILES
 ORDER BY PROFILE_NAME;
 PROFILE_EXTENSION_NAME	PROFILE_NAME	INDEX_TYPE_NAME
 vsql_index_test	dummy_profile_hnsw_desc	dummy_index_hnsw
+vsql_index_test	dummy_profile_hnsw_inline	dummy_index_hnsw
 vsql_index_test	dummy_profile_hnsw_l2	dummy_index_hnsw
 vsql_index_test	dummy_profile_hnsw_none	dummy_index_hnsw
+vsql_index_test	dummy_profile_row	dummy_index_row
 vsql_ext_index_test	ext_index_default	ext_index
 DROP USER nobody@localhost;
 #
