@@ -20,7 +20,7 @@
 --source include/count_sessions.inc
 --source include/villagesql/install_complex_extension.inc
 # Creates the COMPLEX TypeContext before UNINSTALL marks the extension's
-# entries, so statements parsed during an UNINSTALL use that one (#1680).
+# entries, so statements parsed during an UNINSTALL use that one.
 CREATE TABLE t_tc (c COMPLEX);
 DROP TABLE t_tc;
 
