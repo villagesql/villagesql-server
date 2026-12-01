@@ -23,13 +23,21 @@
 // This extension defines:
 //
 //   DUMMY_VECTOR  - A fixed 4-element float32 custom type. Codec stubs always
-//                   produce/return "[0,0,0,0]". Exercises make_type.
+//                   produce/return "[0,0,0,0]". Exercises make_type. It is
+//                   stored in a real external column store (one page per
+//                   value), so each row has a distinct column reference, as
+//                   the index declares HAS_COLUMN_REF.
 //
 //   DUMMY_HNSW    - A no-op custom index type that registers all 12 required
 //                   lifecycle, DML, and scan hooks as stubs. Every operation
 //                   succeeds immediately without doing any real work. Exercises
 //                   the full make_index_type builder and validates that
 //                   IndexTypeDesc::build() accepts a fully-wired descriptor.
+//
+//   DUMMY_INLINE  - A 16-byte vector stored inline, without a column store.
+//                   DUMMY_HNSW keys on column references, so an index on it
+//                   must be rejected. It has its own default profile and
+//                   distance function.
 //
 //   dummy_hnsw_l2 - An index profile binding DUMMY_HNSW to the DUMMY_VECTOR
 //                   type with two bindings: dummy_l2_distance (fn_id=1, a
@@ -54,19 +62,26 @@
 //                       with_helper<DUMMY_HELPER_FN>().
 
 #include <villagesql/preview/index_builder.h>
+#include <villagesql/preview/storage_api.h>
+#include <villagesql/preview/storage_builder.h>
 #include <villagesql/vsql.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string_view>
 
 using namespace vsql::preview_index_builder;
 
+namespace storage = vsql::preview_storage;
 using vsql::preview_storage::MtrCtx;
 using vsql::preview_storage::Segment;
 using vsql::preview_storage::Space;
+using vsql::preview_storage_builder::ColumnStoreCapability;
+using vsql::preview_storage_builder::make_column_store;
+using vsql::preview_storage_builder::StorageCapability;
 
 // Options parsed from WITH (...) at CREATE INDEX time.
 // Passed as index_ctx->options during create(); available via index_ctx in
@@ -205,6 +220,171 @@ static constexpr const char kDummyProfileNone[] = "dummy_profile_hnsw_none";
 static constexpr const char kDummyHNSWFunc1[] = "dummy_l2_distance";
 static constexpr const char kDummyHNSWFunc2[] = "dummy_helper_fn";
 
+static constexpr const char kDummyInline[] = "dummy_type_inline";
+static constexpr const char kDummyProfileInline[] = "dummy_profile_hnsw_inline";
+static constexpr const char kDummyInlineFunc1[] = "dummy_inline_l2_distance";
+static constexpr const char kDummyInlineFunc2[] = "dummy_inline_helper_fn";
+
+// The persisted DUMMY_VECTOR field is [8-byte Column::Ref placeholder][16-byte
+// payload]. The server fills in the reference after the column store insert.
+static constexpr uint32_t kVecBytes = 16;
+static constexpr size_t kRefSize = 8;  // sizeof(Column::Ref)
+static constexpr size_t kFieldSize = kRefSize + kVecBytes;
+
+// ============================================================================
+// DUMMY_VECTOR external column store: one data page per stored value. Page
+// DATA layout:
+//   HEADER_SIZE + 0          [kVecBytes]  payload
+//   HEADER_SIZE + kVecBytes  [8]          last-writer trx_ref
+//   HEADER_SIZE + ...        [6]          deleting trx_ref (0 if not deleted)
+// ============================================================================
+
+constexpr storage::Page::Offset kColOff = storage::Page::HEADER_SIZE;
+constexpr storage::Page::Offset kTrxOff = kColOff + kVecBytes;
+constexpr storage::Page::Offset kDelTrxOff = kTrxOff + 8;
+
+struct DummyColCtx {
+  storage::Space::Ref space = 0;
+  storage::Segment::PageRef root_page = storage::Page::INVALID_REF;
+};
+
+using ColCtx = storage::Column::StorageCtx<DummyColCtx>;
+
+static storage::Column::StorageRef encode_storage_ref(
+    storage::Space::Ref space, storage::Segment::PageRef root) {
+  return (static_cast<storage::Column::StorageRef>(space) << 32) |
+         static_cast<storage::Column::StorageRef>(root);
+}
+
+static bool dummy_col_create(ColCtx *ctx, storage::Space::Ref space,
+                             storage::Segment::TrxRef trx, uint32_t /*col_len*/,
+                             char *err, uint32_t err_len) {
+  storage::Segment::PageRef root_page;
+  if (storage::Segment::create(space, 1, trx, root_page) !=
+      storage::Error::SUCCESS) {
+    snprintf(err, err_len, "dummy column create: %s",
+             storage::last_error().data());
+    return true;
+  }
+  ctx->user()->space = space;
+  ctx->user()->root_page = root_page;
+  ctx->set_ref(encode_storage_ref(space, root_page));
+  return false;
+}
+
+static bool dummy_col_drop(ColCtx *ctx, storage::Segment::TrxRef trx, char *err,
+                           uint32_t err_len) {
+  if (storage::Segment::drop(ctx->user()->space, trx, ctx->user()->root_page) !=
+      storage::Error::SUCCESS) {
+    snprintf(err, err_len, "dummy column drop: %s",
+             storage::last_error().data());
+    return true;
+  }
+  return false;
+}
+
+static bool dummy_col_load(ColCtx *ctx, storage::Column::StorageRef storage_ref,
+                           char * /*err*/, uint32_t /*err_len*/) {
+  ctx->user()->space = static_cast<storage::Space::Ref>(storage_ref >> 32);
+  ctx->user()->root_page =
+      static_cast<storage::Segment::PageRef>(storage_ref & 0xFFFFFFFF);
+  ctx->set_ref(storage_ref);
+  return false;
+}
+
+static bool dummy_col_insert(ColCtx *ctx, storage::MtrCtx::Ref mctx,
+                             storage::Segment::TrxRef trx,
+                             storage::Column::Data col_data,
+                             storage::Column::Ref *col_ref, char *err,
+                             uint32_t err_len) {
+  if (col_data.length != kVecBytes) {
+    snprintf(err, err_len,
+             "dummy column insert: expected %u-byte payload, got %u", kVecBytes,
+             col_data.length);
+    return true;
+  }
+
+  storage::Page root;
+  if (root.load(ctx->user()->space, ctx->user()->root_page,
+                storage::Page::Latch::EXCLUSIVE,
+                mctx) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "dummy column insert: root load failed: %s",
+             storage::last_error().data());
+    return true;
+  }
+  storage::Segment::Ref seg = storage::Segment::get_header(root, 0);
+  if (seg == nullptr) {
+    snprintf(err, err_len, "dummy column insert: segment header not found");
+    return true;
+  }
+  storage::Page data_page;
+  if (data_page.load_new(seg, mctx) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "dummy column insert: page alloc failed: %s",
+             storage::last_error().data());
+    return true;
+  }
+
+  data_page.write_string(kColOff, col_data.data, col_data.length, mctx);
+  data_page.write_integer_8(kTrxOff, static_cast<uint64_t>(trx), mctx);
+  data_page.clear_trx_id(kDelTrxOff, mctx);
+
+  *col_ref = static_cast<storage::Column::Ref>(data_page.get_ref());
+  return false;
+}
+
+static bool dummy_col_select(ColCtx *ctx, storage::MtrCtx::Ref mctx,
+                             storage::Column::Ref col_ref,
+                             storage::Column::Data *col_data,
+                             storage::Segment::TrxRef *trx_ref,
+                             storage::Segment::TrxRef *delete_trx_ref,
+                             char *err, uint32_t err_len) {
+  auto page_num = static_cast<storage::Segment::PageRef>(col_ref);
+  storage::Page page;
+  if (page.load(ctx->user()->space, page_num, storage::Page::Latch::SHARED,
+                mctx) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "dummy column select: page load failed: %s",
+             storage::last_error().data());
+    return true;
+  }
+  const unsigned char *base = page.get_data();
+  col_data->data = base + kColOff;
+  col_data->length = kVecBytes;
+  *trx_ref =
+      static_cast<storage::Segment::TrxRef>(page.read_integer_8(kTrxOff));
+  *delete_trx_ref =
+      static_cast<storage::Segment::TrxRef>(page.read_trx_id(kDelTrxOff));
+  return false;
+}
+
+static bool dummy_col_mark_delete(ColCtx *ctx, storage::MtrCtx::Ref mctx,
+                                  storage::Segment::TrxRef trx,
+                                  storage::Column::Ref col_ref,
+                                  bool delete_mark, char *err,
+                                  uint32_t err_len) {
+  auto page_num = static_cast<storage::Segment::PageRef>(col_ref);
+  storage::Page page;
+  if (page.load(ctx->user()->space, page_num, storage::Page::Latch::EXCLUSIVE,
+                mctx) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "dummy column mark_delete: page load failed: %s",
+             storage::last_error().data());
+    return true;
+  }
+  if (delete_mark) {
+    page.write_trx_id(kDelTrxOff, static_cast<uint64_t>(trx), mctx);
+  } else {
+    page.clear_trx_id(kDelTrxOff, mctx);
+  }
+  page.write_integer_8(kTrxOff, static_cast<uint64_t>(trx), mctx);
+  return false;
+}
+
+static bool dummy_col_purge(ColCtx * /*ctx*/, storage::MtrCtx::Ref /*mctx*/,
+                            storage::Segment::TrxRef /*trx*/,
+                            storage::Column::Ref /*col_ref*/, char * /*err*/,
+                            uint32_t /*err_len*/) {
+  return false;
+}
+
 // ============================================================================
 // Vector type codec stubs (fixed 4-element float32, always returns "[0,0,0,0]")
 // ============================================================================
@@ -215,12 +395,12 @@ inline constexpr int64_t DECODE_BUFFER_SIZE = static_cast<int64_t>(N);
 static void vector_from_string(std::string_view /*from*/,
                                vsql::CustomResult out) {
   vsql::Span<unsigned char> buf = out.buffer();
-  if (buf.size() < 16) {
+  if (buf.size() < kFieldSize) {
     out.error("buffer too small");
     return;
   }
-  memset(buf.data(), 0, 16);
-  out.set_length(16);
+  memset(buf.data(), 0, kFieldSize);
+  out.set_length(kFieldSize);
 }
 
 static void vector_to_string(vsql::CustomArg /*in*/, vsql::StringResult out) {
@@ -234,13 +414,45 @@ static int vector_compare(vsql::CustomArg /*a*/, vsql::CustomArg /*b*/) {
 constexpr auto DUMMY_VECTOR =
     vsql::make_type<kDummyVECTOR>()
         // Data length related functions
-        .persisted_length(16)
+        .persisted_length(kFieldSize)
         .max_decode_buffer_length(DECODE_BUFFER_SIZE<256>)
 
         // Data conversion and compare
         .from_string<&vector_from_string>()
         .to_string<&vector_to_string>()
         .compare<&vector_compare>()
+        .intrinsic_default_str("[0,0,0,0]")
+        .build();
+
+// DUMMY_INLINE is a 16-byte vector stored inline in the row, without a column
+// store. DUMMY_HNSW keys on column references, so an index on a DUMMY_INLINE
+// column must be rejected.
+static void inline_from_string(std::string_view /*from*/,
+                               vsql::CustomResult out) {
+  vsql::Span<unsigned char> buf = out.buffer();
+  if (buf.size() < kVecBytes) {
+    out.error("buffer too small");
+    return;
+  }
+  memset(buf.data(), 0, kVecBytes);
+  out.set_length(kVecBytes);
+}
+
+static void inline_to_string(vsql::CustomArg /*in*/, vsql::StringResult out) {
+  out.set(std::string_view("[0,0,0,0]"));
+}
+
+static int inline_compare(vsql::CustomArg /*a*/, vsql::CustomArg /*b*/) {
+  return 0;
+}
+
+constexpr auto DUMMY_INLINE =
+    vsql::make_type<kDummyInline>()
+        .persisted_length(kVecBytes)
+        .max_decode_buffer_length(DECODE_BUFFER_SIZE<256>)
+        .from_string<&inline_from_string>()
+        .to_string<&inline_to_string>()
+        .compare<&inline_compare>()
         .intrinsic_default_str("[0,0,0,0]")
         .build();
 
@@ -310,6 +522,17 @@ static constexpr auto DUMMY_HNSW_INDEX =
         .build();
 // clang-format on
 
+static constexpr auto kDummyVectorStorage =
+    make_column_store<DummyColCtx>(DUMMY_VECTOR)
+        .create<&dummy_col_create>()
+        .drop<&dummy_col_drop>()
+        .load<&dummy_col_load>()
+        .insert<&dummy_col_insert>()
+        .select<&dummy_col_select>()
+        .mark_delete<&dummy_col_mark_delete>()
+        .purge<&dummy_col_purge>()
+        .build();
+
 // ============================================================================
 // Index function (stub)
 // ============================================================================
@@ -338,6 +561,32 @@ static constexpr auto DUMMY_HELPER_FN =
     make_index_function<&dummy_helper_fn_impl>(kDummyHNSWFunc2)
         .returns(vsql::REAL)
         .param(DUMMY_VECTOR)
+        .deterministic()
+        .build();
+
+static void dummy_inline_l2_distance_impl(vsql::CustomArg /*a*/,
+                                          vsql::CustomArg /*b*/,
+                                          vsql::RealResult out) {
+  out.set(0.0);
+}
+
+static void dummy_inline_helper_fn_impl(vsql::CustomArg /*a*/,
+                                        vsql::RealResult out) {
+  out.set(0.0);
+}
+
+static constexpr auto DUMMY_INLINE_L2_FN =
+    vsql::make_func<&dummy_inline_l2_distance_impl>(kDummyInlineFunc1)
+        .returns(vsql::REAL)
+        .param(DUMMY_INLINE)
+        .param(DUMMY_INLINE)
+        .deterministic()
+        .build();
+
+static constexpr auto DUMMY_INLINE_HELPER_FN =
+    make_index_function<&dummy_inline_helper_fn_impl>(kDummyInlineFunc2)
+        .returns(vsql::REAL)
+        .param(DUMMY_INLINE)
         .deterministic()
         .build();
 
@@ -373,10 +622,25 @@ static const auto DUMMY_HNSW_NONE_PROFILE =
         .ordering(Index::Ordering::NONE)
         .build();
 
+// Default profile of DUMMY_INLINE, so that CREATE INDEX on an inline column
+// reaches the check that DUMMY_HNSW needs column storage.
+static const auto DUMMY_HNSW_INLINE_PROFILE =
+    make_index_profile(kDummyProfileInline)
+        .for_type(kDummyInline)
+        .using_index(kDummyHNSW)
+        .with_function<DUMMY_INLINE_L2_FN>(1, FunctionKind::Order)
+        .with_helper<DUMMY_INLINE_HELPER_FN>(1)
+        .ordering(Index::Ordering::ASC)
+        .default_for_type(true)
+        .build();
+
 // ============================================================================
 // Extension entry point
 // ============================================================================
 
+static auto STORAGE = StorageCapability{};
+static auto COLUMN_STORE =
+    ColumnStoreCapability().column_store(kDummyVectorStorage);
 static auto INDEX_TYPE =
     vsql::preview_index_builder::IndexTypeCapability().index_type(
         DUMMY_HNSW_INDEX);
@@ -384,10 +648,15 @@ static auto INDEX_PROFILE =
     vsql::preview_index_builder::IndexProfileCapability()
         .index_profile(DUMMY_HNSW_L2_PROFILE)
         .index_profile(DUMMY_HNSW_DESC_PROFILE)
-        .index_profile(DUMMY_HNSW_NONE_PROFILE);
+        .index_profile(DUMMY_HNSW_NONE_PROFILE)
+        .index_profile(DUMMY_HNSW_INLINE_PROFILE);
 
 VEF_GENERATE_ENTRY_POINTS(vsql::make_extension()
+                              .with(STORAGE)
+                              .with(COLUMN_STORE)
                               .func(DUMMY_L2_FN)
+                              .func(DUMMY_INLINE_L2_FN)
                               .with(INDEX_TYPE)
                               .with(INDEX_PROFILE)
-                              .type(DUMMY_VECTOR))
+                              .type(DUMMY_VECTOR)
+                              .type(DUMMY_INLINE))
