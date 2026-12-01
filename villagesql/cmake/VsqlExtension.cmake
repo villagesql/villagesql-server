@@ -51,13 +51,17 @@ function(vsql_add_extension)
       "-DCMAKE_EXE_LINKER_FLAGS=--coverage")
   endif()
 
+  # Build against the stable SDK headers in the source tree, so coverage maps
+  # straight back to them. The generated sdk_version.h comes first so the
+  # extension reports the real SDK version, not the snapshot's frozen one.
   ExternalProject_Add(${ARG_EXT_TARGET}
     SOURCE_DIR ${ARG_SOURCE_BASE}/${ARG_DIR_NAME}
     BINARY_DIR ${ARG_BINARY_BASE}/${ARG_DIR_NAME}-build
     CMAKE_GENERATOR ${CMAKE_GENERATOR}
+    LIST_SEPARATOR |
     CMAKE_ARGS
       "-DCMAKE_PREFIX_PATH=${CMAKE_SOURCE_DIR}"
-      "-DVillageSQLExtensionFramework_INCLUDE_DIR=${SDK_STAGING_DIR}/include"
+      "-DVillageSQLExtensionFramework_INCLUDE_DIR=${CMAKE_BINARY_DIR}/sdk/include|${STABLE_SDK_DIR}/include"
       "-DVillageSQL_VEB_INSTALL_DIR=${CMAKE_BINARY_DIR}/lib/veb"
       "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
       ${_ext_cov_args}
