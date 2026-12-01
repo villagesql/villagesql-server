@@ -829,8 +829,26 @@ void Custom_index::load_all(dict_table_t *table, const dd::Table *dd_table,
   }
 }
 
+bool Custom_index::has_column_ref(const dict_index_t *index) {
+  return (index->custom_index->interface().storage_props &
+          VEF_INDEX_STORAGE_HAS_COLUMN_REF) != 0;
+}
+
 dberr_t Custom_index::create(dict_index_t *index, trx_id_t trx_id) {
   ut_a(is_custom(index));
+
+  // The index keys on column references, which only column storage provides.
+  if (has_column_ref(index)) {
+    for (uint32_t i = 0; i < index->n_user_defined_cols; i++) {
+      if (!index->get_field(i)->col->stored_by_extn()) {
+        ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+            << "Custom index " << index->name << " of table "
+            << index->table->name << " requires column storage for key"
+            << " column " << i;
+        return DB_VILLAGESQL_ERROR;
+      }
+    }
+  }
 
   index->page = FIL_NULL;
   index->trx_id = trx_id;
