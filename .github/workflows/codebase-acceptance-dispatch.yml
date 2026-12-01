@@ -101,7 +101,7 @@ jobs:
           gh workflow run full-test-suite.yml \
             --ref main \
             -f ref="$REF" \
-            -f build-type=release \
+            -f build_type=release \
             -f platform=linux-x86_64 \
             -f artifact-prefix=acceptance-full-release
           echo "Started full-test-suite (release) on $REF" >> "$GITHUB_STEP_SUMMARY"
@@ -124,7 +124,7 @@ jobs:
           gh workflow run full-test-suite.yml \
             --ref main \
             -f ref="$REF" \
-            -f build-type=debug \
+            -f build_type=debug \
             -f platform=linux-x86_64 \
             -f artifact-prefix=acceptance-full-debug
           echo "Started full-test-suite (debug) on $REF" >> "$GITHUB_STEP_SUMMARY"
