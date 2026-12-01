@@ -153,7 +153,7 @@ jobs:
       workflow: build-server-branch.yml
       url: ${{ steps.start.outputs.url }}
     steps:
-      - name: Start server build (release)
+      - name: Start build server branch (-dev/release)
         id: start
         env:
           GH_TOKEN: ${{ github.token }}
@@ -169,7 +169,7 @@ jobs:
             --ref "$WORKFLOW_BRANCH" \
             -f ref="$REF" \
             -f platform=linux-x86_64 \
-            -f release_build="true" \
+            -f release_build="false" \
             -f build_type=release \
             -f os=linux \
             -f runner='["self-hosted","linux-server","x86_64","server_build_worker","ubuntu_24"]' \
@@ -180,7 +180,7 @@ jobs:
           echo "Started build-server-branch (release) on $REF: $URL" >> "$GITHUB_STEP_SUMMARY"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
 
-  # Consumed by long-running tests.
+  # Consumed by long-running test environment.
   start-build-debug:
     if: needs.collect-info.outputs.nightly-passed == 'true'
     name: Start server build (linux, debug)
@@ -193,7 +193,7 @@ jobs:
       workflow: build-server-branch.yml
       url: ${{ steps.start.outputs.url }}
     steps:
-      - name: Start build server branch (debug)
+      - name: Start build server branch (-dev/debug)
         id: start
         env:
           GH_TOKEN: ${{ github.token }}
