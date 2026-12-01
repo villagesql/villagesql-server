@@ -268,6 +268,9 @@ class TypeBuilder {
   // (registered via .params<P, &parse_fn>()) runs against the canonicalized
   // output of resolve_params, so by the time parse sees the params they are
   // already known to be valid.
+  //
+  // The function must depend only on its input: ALTER EXTENSION calls it
+  // before the target version's on_init runs, without services.
   template <auto Func>
   constexpr auto resolve_params() const {
     using namespace detail;
