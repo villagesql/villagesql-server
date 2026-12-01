@@ -20,6 +20,7 @@ not specific to them. Scope says where an issue is:
   index.
 - KNN scan: the KNN scan and its optimizer path.
 - HNSW: vsql-vector's HNSW index.
+- Upstream InnoDB: stock InnoDB code, found while testing custom indexes.
 
 | Id | Title | Scope | Status | Tests |
 |---|---|---|---|---|
@@ -62,6 +63,7 @@ not specific to them. Scope says where an issue is:
 | KNN-37 | An insert that waits for a lock on the mapping B-tree adds the entry to the custom index twice | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_insert_lock_wait, on tomas/stress-knn-20261125) |
 | KNN-38 | An UPDATE of the indexed column that waits for a lock delete-marks the old custom index entry twice | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_update_lock_wait, on tomas/stress-knn-20261125) |
 | KNN-39 | Rollback frees the vector of a deleted row whose delete purge has not processed | Custom index | 🔴 open | delete/hnsw_purge_after_rollback_reuse (needs a debug point from tomas/stress-knn-20261125) |
+| KNN-40 | A locking read of a record delete-marked by a committing transaction asserts in row_vers_find_matching (debug only) | Upstream InnoDB | 🔴 open | (villagesql/extension/vsql-knn-index-test innodb_commit_missing_history, on tomas/stress-knn-20261125) |
 
 ## Not implemented yet
 
@@ -1197,3 +1199,42 @@ still not implemented on /40.
   until purge removes it. (2) do not free the values in rollback while the
   delete is not purged, and leave the free to purge of the delete; rollback
   then needs to know whether purge already processed it.
+
+## KNN-40: A locking read of a record delete-marked by a committing transaction asserts in row_vers_find_matching (debug only)
+
+- Seen on: tomas/stress-knn-20261125, debug build. Found by pstress (the
+  reuse workload on ru.r2, a table with a column store column) and a probe
+  workload of INSERT, DELETE and locking reads through a secondary index:
+  about one crash per 20 minutes on ru.r2. The same workload on a plain
+  InnoDB table ran 3 hours without it. Assertion row0vers.cc:262
+  `prev_version || !rec_get_deleted_flag(version, comp) ||
+  !trx_rw_is_active(trx_id, false)`, from lock_sec_rec_some_has_impl via
+  row_vers_impl_x_locked.
+- Cause: stock InnoDB, the same code in upstream trunk.
+  trx_release_impl_and_expl_locks removes a committing transaction from
+  trx_sys->rw_trx_ids (trx_erase_lists), and later from active_rw_trxs of its
+  shard. A purge view cloned in between sees the transaction as committed.
+  A locking read that meets a secondary record the transaction delete-marked
+  finds it active with trx_rw_is_active and walks the versions of the
+  clustered record. trx_undo_prev_version_build asks the purge view, treats
+  the undo of the delete as missing history and returns no older version.
+  The current version is delete-marked and the transaction is still active,
+  so the assertion fails. A core from the probe showed this state: the
+  transaction out of rw_trx_ids, the purge view low limit above its id, and
+  its thread in lock_trx_release_locks waiting for the reader's reference.
+- The column store is not needed: the repro table is plain InnoDB. On ru.r2
+  the timing is easier to hit. The assertion is ut_ad, so release builds do
+  not check it; there the reader takes no implicit lock for the record, which
+  looks harmless because the transaction is committing (not verified).
+- Repro: vsql-knn-index-test/innodb_commit_missing_history
+  (tomas/stress-knn-20261125). It needs a new debug sync point
+  trx_commit_before_shard_erase in trx_release_impl_and_expl_locks (after
+  trx_sys_mutex_exit) and the debug point villagesql_purge_clust_before_check.
+  con3 keeps an older transaction open without a read view (otherwise
+  can_older_trx_be_still_active ends the check early); con1 deletes a row and
+  its COMMIT stops at the sync point; purge clones its view and stops on a
+  record of another table; con2 reads the row through the secondary index
+  FOR UPDATE. Asserts every run. No result file.
+- Expected: no assertion; con2 waits for con1, then finds no row.
+- Not reported upstream. A stock MySQL repro needs another way to stop purge
+  after it clones its view.
