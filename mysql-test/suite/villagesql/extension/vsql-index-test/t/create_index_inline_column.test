@@ -1,0 +1,57 @@
+# A custom index that keys on column references needs column storage for its
+# key columns. dummy_index_hnsw declares HAS_COLUMN_REF, and dummy_type_inline
+# is stored inline in the row, without a column store, so there is no column
+# reference to key on. Creating the index must fail, in every way of creating
+# one, and leave the table unchanged.
+#
+# Covers:
+#   CREATE INDEX on an empty and on a populated table
+#   ALTER TABLE ADD INDEX
+#   CREATE TABLE with the index
+#   The same index on a column with column storage succeeds
+
+--disable_query_log
+call mtr.add_suppression("requires column storage for key column");
+--enable_query_log
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_index_test;
+
+CREATE TABLE t_empty (id INT PRIMARY KEY, a dummy_type_inline);
+CREATE TABLE t_full (id INT PRIMARY KEY, a dummy_type_inline);
+INSERT INTO t_full VALUES (1, '[1,2,3,4]'), (2, '[5,6,7,8]');
+
+--echo # --- CREATE INDEX on an empty table ---
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX idx ON t_empty (a) USING EXTENDED(dummy_index_hnsw);
+
+--echo # --- CREATE INDEX on a populated table ---
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX idx ON t_full (a) USING EXTENDED(dummy_index_hnsw);
+
+--echo # --- ALTER TABLE ADD INDEX ---
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t_full ADD INDEX idx (a) USING EXTENDED(dummy_index_hnsw);
+
+--echo # --- CREATE TABLE with the index ---
+# The engine reports a generic error here, as CREATE TABLE has no detailed
+# error path. The reason is in the error log.
+--error ER_GET_ERRNO
+CREATE TABLE t_create (id INT PRIMARY KEY, a dummy_type_inline,
+  INDEX idx (a) USING EXTENDED(dummy_index_hnsw));
+
+--echo # --- The tables have no index and the rows are intact ---
+SHOW CREATE TABLE t_empty;
+SHOW CREATE TABLE t_full;
+SELECT COUNT(*) FROM t_full;
+SHOW TABLES;
+
+--echo # --- A column with column storage takes the same index ---
+CREATE TABLE t_stored (id INT PRIMARY KEY, a dummy_type_vector);
+CREATE INDEX idx ON t_stored (a) USING EXTENDED(dummy_index_hnsw);
+SHOW CREATE TABLE t_stored;
+
+DROP TABLE t_empty, t_full, t_stored;
+UNINSTALL EXTENSION vsql_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
