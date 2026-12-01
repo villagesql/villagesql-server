@@ -1,0 +1,36 @@
+INSTALL EXTENSION vsql_knn_index_test;
+SET SESSION innodb_ddl_threads = 1;
+SET SESSION innodb_ddl_buffer_size = 65536;
+CREATE TABLE d (n INT PRIMARY KEY);
+INSERT INTO d VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9);
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR
+);
+INSERT INTO t
+SELECT a.n * 1000 + b.n * 100 + c.n * 10 + e.n,
+KVECTOR::from_string(CONCAT('[', a.n * 1000 + b.n * 100 + c.n * 10 + e.n, ',0,0,0]'))
+FROM d a, d b, d c, d e;
+SELECT COUNT(*) FROM t;
+COUNT(*)
+10000
+# --- Redo log check on every row ---
+SET @base = vsql_knn_index_test.kvec_entry_count();
+SET SESSION debug = '+d,ddl_instrument_log_check_flush';
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SET SESSION debug = '-d,ddl_instrument_log_check_flush';
+SELECT vsql_knn_index_test.kvec_entry_count() - @base = COUNT(*) AS every_row_once FROM t;
+every_row_once
+1
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[5000,0,0,0]') LIMIT 1;
+id
+5000
+ALTER TABLE t DROP INDEX idx_v;
+# --- Without the forced check, single thread, small buffer ---
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SELECT vsql_knn_index_test.kvec_insert_count() = COUNT(*) AS every_row_once FROM t;
+every_row_once
+1
+DROP TABLE t, d;
+UNINSTALL EXTENSION vsql_knn_index_test;

@@ -1,0 +1,47 @@
+# Online DDL is not supported with a custom index or custom column storage.
+# LOCK=NONE must be rejected, and LOCK=SHARED or the default must succeed.
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  v KVECTOR,
+  n INT
+);
+INSERT INTO t VALUES (1, '[1,0,0,0]', 1), (2, '[0,1,0,0]', 2);
+
+--echo # --- ADD INDEX with a custom index: LOCK=NONE is rejected ---
+--error ER_ALTER_OPERATION_NOT_SUPPORTED_REASON
+ALTER TABLE t ADD INDEX idx_v (v)
+  USING EXTENDED(vsql_knn_index_test.kvec_l2), ALGORITHM=INPLACE, LOCK=NONE;
+
+--echo # --- LOCK=SHARED succeeds ---
+ALTER TABLE t ADD INDEX idx_v (v)
+  USING EXTENDED(vsql_knn_index_test.kvec_l2), ALGORITHM=INPLACE, LOCK=SHARED;
+SHOW CREATE TABLE t;
+
+--echo # --- A table with a custom index: any ALTER rejects LOCK=NONE ---
+--error ER_ALTER_OPERATION_NOT_SUPPORTED_REASON
+ALTER TABLE t ADD INDEX idx_n (n), ALGORITHM=INPLACE, LOCK=NONE;
+ALTER TABLE t ADD INDEX idx_n (n), ALGORITHM=INPLACE, LOCK=SHARED;
+
+--echo # --- DROP INDEX of the custom index ---
+--error ER_ALTER_OPERATION_NOT_SUPPORTED_REASON
+ALTER TABLE t DROP INDEX idx_v, ALGORITHM=INPLACE, LOCK=NONE;
+ALTER TABLE t DROP INDEX idx_v, ALGORITHM=INPLACE, LOCK=SHARED;
+
+--echo # --- Custom column storage: LOCK=NONE is rejected ---
+--error ER_ALTER_OPERATION_NOT_SUPPORTED_REASON
+ALTER TABLE t ADD COLUMN w KVECTOR, ALGORITHM=INPLACE, LOCK=NONE;
+--error ER_ALTER_OPERATION_NOT_SUPPORTED_REASON
+ALTER TABLE t DROP COLUMN v, ALGORITHM=INPLACE, LOCK=NONE;
+ALTER TABLE t ADD COLUMN w KVECTOR, ALGORITHM=INPLACE, LOCK=SHARED;
+SHOW CREATE TABLE t;
+
+--echo # --- A table without custom parts still supports LOCK=NONE ---
+CREATE TABLE p (id INT PRIMARY KEY, n INT);
+INSERT INTO p VALUES (1, 1);
+ALTER TABLE p ADD INDEX idx_n (n), ALGORITHM=INPLACE, LOCK=NONE;
+
+DROP TABLE t, p;
+UNINSTALL EXTENSION vsql_knn_index_test;

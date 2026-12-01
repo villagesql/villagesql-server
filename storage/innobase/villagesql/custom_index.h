@@ -18,6 +18,7 @@
 #define STORAGE_INNOBASE_VILLAGESQL_CUSTOM_INDEX_H_
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -30,6 +31,10 @@
 #include "villagesql/sdk/include/villagesql/abi/preview/index.h"
 
 // Forward declarations
+class Alter_inplace_info;
+namespace ddl {
+struct Key_sort_buffer;
+}  // namespace ddl
 struct dict_col_t;
 struct dict_index_t;
 struct dict_table_t;
@@ -217,6 +222,34 @@ class Custom_index {
   static dberr_t insert(dict_index_t *index, trx_id_t trx_id,
                         const dtuple_t *entry, bool dup_chk_only,
                         bool *skip_index);
+
+  // Inserts the entry of a row read while building the index. The entry is the
+  // last, not yet finished, tuple of the key buffer. If the insert fails, or
+  // the entry has no mapping B-tree record, the tuple is removed from the key
+  // buffer.
+  // @param[in,out] key_buffer Key buffer of the index being built.
+  // @param[in] n_fields       Number of fields of the entry.
+  // @param[in,out] conv_heap  Heap of the converted field data of the row, or
+  //                           nullptr. It is emptied if the tuple is removed.
+  // @param[out] skip_index    true if the entry is not added to the key buffer.
+  static dberr_t insert_for_build(dict_index_t *index, trx_id_t trx_id,
+                                  ddl::Key_sort_buffer *key_buffer,
+                                  ulint n_fields, mem_heap_t *conv_heap,
+                                  bool *skip_index);
+
+  // Makes sure there is space in the redo log before an entry is inserted
+  // while building the index, as for a DML insert. log_free_check() can't be
+  // called while holding the latches of the scan, so they are released first,
+  // only when the space is needed.
+  // @param[in] release_latches Releases the latches of the scan.
+  static dberr_t log_free_check(
+      const std::function<dberr_t()> &release_latches);
+
+  // Returns false if the ALTER can't be done online, because the table has a
+  // custom index or the ALTER adds one. Sets the unsupported reason in that
+  // case.
+  static bool supports_online(Alter_inplace_info *ha_alter_info,
+                              const dict_table_t *table);
 
   // Marks the entry in extension-managed storage as deleted by the transaction,
   // before the mapping B-tree record is delete-marked. Does nothing for an

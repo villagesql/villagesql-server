@@ -82,13 +82,14 @@ bool cmp_cols_are_equal(const dict_col_t *col1, const dict_col_t *col2,
 @param[in]      dfield1 data field; must have type field set
 @param[in]      dfield2 data field
 @param[in]      field   index field
+@param[in]      index   index of the field, or nullptr if not known
 @return the comparison result of dfield1 and dfield2
 @retval 0 if dfield1 is equal to dfield2
 @retval negative if dfield1 is less than dfield2
 @retval positive if dfield1 is greater than dfield2 */
-[[nodiscard]] static inline int cmp_dfield_dfield(const dfield_t *dfield1,
-                                                  const dfield_t *dfield2,
-                                                  const dict_field_t *field);
+[[nodiscard]] static inline int cmp_dfield_dfield(
+    const dfield_t *dfield1, const dfield_t *dfield2, const dict_field_t *field,
+    const dict_index_t *index = nullptr);
 
 /** Compare two data fields, the first one can be of any form of multi-value
 field, while the second one must be one field from multi-value index

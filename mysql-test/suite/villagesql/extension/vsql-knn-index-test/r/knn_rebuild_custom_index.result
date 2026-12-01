@@ -1,0 +1,77 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR,
+n INT DEFAULT 0
+);
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t (id, v) VALUES
+(1, '[1,0,0,0]'),
+(2, '[0,1,0,0]'),
+(3, '[0,0,1,0]'),
+(4, '[1,1,0,0]'),
+(5, '[2,0,0,0]');
+# --- Before the rebuild ---
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+id
+1
+4
+5
+# --- ALTER TABLE ... FORCE rebuilds the table ---
+ALTER TABLE t FORCE;
+# The rebuild inserted the 5 rows into the extension.
+SELECT vsql_knn_index_test.kvec_insert_count() AS inserts;
+inserts
+5
+SHOW CREATE TABLE t;
+Table	Create Table
+t	CREATE TABLE `t` (
+  `id` int NOT NULL,
+  `v` vsql_knn_index_test.kvector DEFAULT NULL,
+  `n` int DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `idx_v` (`v` `vsql_knn_index_test`.`kvec_profile_l2`) USING EXTENDED(`vsql_knn_index_test`.`kvec_l2`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, n FROM t ORDER BY id;
+id	n
+1	0
+2	0
+3	0
+4	0
+5	0
+# --- Rebuild by adding a column ---
+ALTER TABLE t ADD COLUMN extra INT DEFAULT 7, ALGORITHM=INPLACE, LOCK=SHARED;
+SELECT vsql_knn_index_test.kvec_insert_count() AS inserts;
+inserts
+5
+SELECT id, n, extra FROM t ORDER BY id;
+id	n	extra
+1	0	7
+2	0	7
+3	0	7
+4	0	7
+5	0	7
+# --- Rebuild and add a second custom index together ---
+ALTER TABLE t FORCE,
+ADD INDEX idx_cos (v kvec_profile_cos)
+USING EXTENDED(vsql_knn_index_test.kvec_cos);
+Warnings:
+Warning	1831	Duplicate index 'idx_cos' defined on the table 'test.t'. This is deprecated and will be disallowed in a future release.
+# 5 rows into each of the 2 indexes.
+SELECT vsql_knn_index_test.kvec_insert_count() AS inserts;
+inserts
+10
+SELECT COUNT(*) FROM t;
+COUNT(*)
+5
+# --- DML after the rebuild reaches both indexes ---
+INSERT INTO t (id, v) VALUES (6, '[1,0,0,0]');
+SELECT vsql_knn_index_test.kvec_insert_count() AS inserts;
+inserts
+2
+SELECT COUNT(*) FROM t;
+COUNT(*)
+6
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;

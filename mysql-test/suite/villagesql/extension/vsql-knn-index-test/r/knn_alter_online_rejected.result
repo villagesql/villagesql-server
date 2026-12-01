@@ -1,0 +1,53 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR,
+n INT
+);
+INSERT INTO t VALUES (1, '[1,0,0,0]', 1), (2, '[0,1,0,0]', 2);
+# --- ADD INDEX with a custom index: LOCK=NONE is rejected ---
+ALTER TABLE t ADD INDEX idx_v (v)
+USING EXTENDED(vsql_knn_index_test.kvec_l2), ALGORITHM=INPLACE, LOCK=NONE;
+ERROR 0A000: LOCK=NONE is not supported. Reason: Online DDL is not supported with custom column storage. Try LOCK=SHARED.
+# --- LOCK=SHARED succeeds ---
+ALTER TABLE t ADD INDEX idx_v (v)
+USING EXTENDED(vsql_knn_index_test.kvec_l2), ALGORITHM=INPLACE, LOCK=SHARED;
+SHOW CREATE TABLE t;
+Table	Create Table
+t	CREATE TABLE `t` (
+  `id` int NOT NULL,
+  `v` vsql_knn_index_test.kvector DEFAULT NULL,
+  `n` int DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_v` (`v` `vsql_knn_index_test`.`kvec_profile_l2`) USING EXTENDED(`vsql_knn_index_test`.`kvec_l2`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+# --- A table with a custom index: any ALTER rejects LOCK=NONE ---
+ALTER TABLE t ADD INDEX idx_n (n), ALGORITHM=INPLACE, LOCK=NONE;
+ERROR 0A000: LOCK=NONE is not supported. Reason: Online DDL is not supported with custom column storage. Try LOCK=SHARED.
+ALTER TABLE t ADD INDEX idx_n (n), ALGORITHM=INPLACE, LOCK=SHARED;
+# --- DROP INDEX of the custom index ---
+ALTER TABLE t DROP INDEX idx_v, ALGORITHM=INPLACE, LOCK=NONE;
+ERROR 0A000: LOCK=NONE is not supported. Reason: Online DDL is not supported with custom column storage. Try LOCK=SHARED.
+ALTER TABLE t DROP INDEX idx_v, ALGORITHM=INPLACE, LOCK=SHARED;
+# --- Custom column storage: LOCK=NONE is rejected ---
+ALTER TABLE t ADD COLUMN w KVECTOR, ALGORITHM=INPLACE, LOCK=NONE;
+ERROR 0A000: LOCK=NONE is not supported. Reason: Online DDL is not supported with custom column storage. Try LOCK=SHARED.
+ALTER TABLE t DROP COLUMN v, ALGORITHM=INPLACE, LOCK=NONE;
+ERROR 0A000: LOCK=NONE is not supported. Reason: Online DDL is not supported with custom column storage. Try LOCK=SHARED.
+ALTER TABLE t ADD COLUMN w KVECTOR, ALGORITHM=INPLACE, LOCK=SHARED;
+SHOW CREATE TABLE t;
+Table	Create Table
+t	CREATE TABLE `t` (
+  `id` int NOT NULL,
+  `v` vsql_knn_index_test.kvector DEFAULT NULL,
+  `n` int DEFAULT NULL,
+  `w` vsql_knn_index_test.kvector DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_n` (`n`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+# --- A table without custom parts still supports LOCK=NONE ---
+CREATE TABLE p (id INT PRIMARY KEY, n INT);
+INSERT INTO p VALUES (1, 1);
+ALTER TABLE p ADD INDEX idx_n (n), ALGORITHM=INPLACE, LOCK=NONE;
+DROP TABLE t, p;
+UNINSTALL EXTENSION vsql_knn_index_test;

@@ -1,0 +1,45 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR
+);
+INSERT INTO t VALUES
+(1, '[1,0,0,0]'),
+(2, '[2,0,0,0]'),
+(3, '[4,0,0,0]');
+# --- The build fails on the third row ---
+SET SESSION debug = '+d,custom_index_build_insert_fail';
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+SET SESSION debug = '-d,custom_index_build_insert_fail';
+# --- The table has no index and its rows are intact ---
+SHOW CREATE TABLE t;
+Table	Create Table
+t	CREATE TABLE `t` (
+  `id` int NOT NULL,
+  `v` vsql_knn_index_test.kvector DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id FROM t ORDER BY id;
+id
+1
+2
+3
+# --- Retry succeeds and indexes every row ---
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SHOW CREATE TABLE t;
+Table	Create Table
+t	CREATE TABLE `t` (
+  `id` int NOT NULL,
+  `v` vsql_knn_index_test.kvector DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_v` (`v` `vsql_knn_index_test`.`kvec_profile_l2`) USING EXTENDED(`vsql_knn_index_test`.`kvec_l2`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+id
+1
+2
+3
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;

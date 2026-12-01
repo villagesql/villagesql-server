@@ -17,6 +17,7 @@
 
 #include <scope_guard.h>
 #include <sql_const.h>
+#include <atomic>
 
 #include <algorithm>
 #include <array>
@@ -35,11 +36,13 @@
 #include "storage/innobase/handler/ha_innodb.h"
 #include "storage/innobase/include/btr0pcur.h"
 #include "storage/innobase/include/data0data.h"
+#include "storage/innobase/include/ddl0impl-buffer.h"
 #include "storage/innobase/include/dict0dd.h"
 #include "storage/innobase/include/dict0dict.h"
 #include "storage/innobase/include/dict0mem.h"
 #include "storage/innobase/include/ha_prototypes.h"
 #include "storage/innobase/include/lock0lock.h"
+#include "storage/innobase/include/log0chkp.h"
 #include "storage/innobase/include/mach0data.h"
 #include "storage/innobase/include/mem0mem.h"
 #include "storage/innobase/include/que0que.h"
@@ -50,6 +53,7 @@
 #include "storage/innobase/include/row0row.h"
 #include "storage/innobase/include/row0sel.h"
 #include "storage/innobase/include/row0vers.h"
+#include "storage/innobase/include/sync0debug.h"
 #include "storage/innobase/include/trx0sys.h"
 #include "storage/innobase/include/univ.i"
 #include "villagesql/include/error.h"
@@ -1018,6 +1022,118 @@ dberr_t Custom_index::insert(dict_index_t *index, trx_id_t trx_id,
                     key_ref);
   }
   return DB_SUCCESS;
+}
+
+dberr_t Custom_index::log_free_check(
+    const std::function<dberr_t()> &release_latches) {
+  IF_DEBUG(bool force_log_free_check{};)
+
+  IF_ENABLED("ddl_instrument_log_check_flush", force_log_free_check = true;)
+
+  if (log_free_check_is_required() IF_DEBUG(|| force_log_free_check)) {
+    const dberr_t err = release_latches();
+    if (err != DB_SUCCESS) return err;
+
+    ::log_free_check();
+  }
+  return DB_SUCCESS;
+}
+
+bool Custom_index::supports_online(Alter_inplace_info *ha_alter_info,
+                                   const dict_table_t *table) {
+  // TODO(villagesql): Enable online DDL for custom index.
+  bool custom = false;
+
+  for (const dict_index_t *index = table->first_index();
+       !custom && index != nullptr; index = index->next()) {
+    custom = is_custom(index);
+  }
+
+  for (uint i = 0; !custom && i < ha_alter_info->index_add_count; i++) {
+    const KEY *key =
+        &ha_alter_info->key_info_buffer[ha_alter_info->index_add_buffer[i]];
+    custom = key->custom_index_context != nullptr;
+  }
+
+  if (!custom) return true;
+
+  ha_alter_info->unsupported_reason =
+      "Online DDL is not supported with custom index";
+  return false;
+}
+
+dberr_t Custom_index::insert_for_build(dict_index_t *index, trx_id_t trx_id,
+                                       ddl::Key_sort_buffer *key_buffer,
+                                       ulint n_fields, mem_heap_t *conv_heap,
+                                       bool *skip_index) {
+  ut_ad(trx_id != 0);
+
+  dtuple_t entry{};
+  entry.n_fields = n_fields;
+  entry.n_fields_cmp = n_fields;
+  entry.fields = key_buffer->m_dtuples.back();
+
+  const uint32_t num_key_columns =
+      index->custom_index->index_ctx()->num_key_columns;
+  ut_a(num_key_columns <= MAX_REF_PARTS);
+
+  // An extended storage key column holds only its reference in the row. Fetch
+  // the value from the column store for the insert, to give the extension the
+  // same entry as a DML insert.
+  mem_heap_t *heap = nullptr;
+  std::array<std::pair<const byte *, ulint>, MAX_REF_PARTS> saved{};
+  dberr_t err = DB_SUCCESS;
+
+  for (uint32_t i = 0; i < num_key_columns && err == DB_SUCCESS; i++) {
+    dfield_t *field = dtuple_get_nth_field(&entry, i);
+    if (!field->is_extended() || dfield_is_null(field)) continue;
+
+    if (heap == nullptr) heap = mem_heap_create(1024, UT_LOCATION_HERE);
+
+    const byte *data = static_cast<const byte *>(dfield_get_data(field));
+    ulint len = dfield_get_len(field, false);
+    saved[i] = {data, len};
+
+    err = Custom_column::allocate_fetch(index->table, index->get_field(i)->col,
+                                        data, len, heap);
+    if (err == DB_SUCCESS) dfield_set_data(field, data, len);
+  }
+
+  // Fail the third row inserted while the debug point is set.
+  IF_ENABLED(
+      "custom_index_build_insert_fail", static std::atomic<int> n_rows{0};
+      if (err == DB_SUCCESS && ++n_rows == 3) {
+        n_rows = 0;
+        err = DB_VILLAGESQL_ERROR;
+      });
+
+  if (err == DB_SUCCESS) {
+    err = insert(index, trx_id, &entry, false, skip_index);
+  }
+
+  // Restore the references, as the entry is added to the key buffer as is.
+  for (uint32_t i = 0; i < num_key_columns; i++) {
+    if (saved[i].first != nullptr) {
+      dfield_set_data(dtuple_get_nth_field(&entry, i), saved[i].first,
+                      saved[i].second);
+    }
+  }
+  if (heap != nullptr) mem_heap_free(heap);
+
+  if (err != DB_SUCCESS || *skip_index) {
+    if (key_buffer->empty()) {
+      // Release the heap, as the buffer is not going to be flushed.
+      key_buffer->clear();
+    } else {
+      key_buffer->pop_unfinished_tuple();
+    }
+
+    // The caller empties it only for a row that is added to the key buffer.
+    if (conv_heap != nullptr) {
+      mem_heap_empty(conv_heap);
+    }
+  }
+  return err;
 }
 
 Custom_index::KeyRef Custom_index::get_key_ref(const dict_index_t *index,

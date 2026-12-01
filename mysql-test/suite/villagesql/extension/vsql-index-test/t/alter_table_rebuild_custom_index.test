@@ -8,8 +8,7 @@
 # This is a pure custom-index test: an ordinary column-storage type, no vector
 # type and no primary-key change involved.
 
---source include/villagesql/not_implemented.inc
-
+SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_ext_index_test;
 
 --echo # ===================================================================
@@ -57,3 +56,5 @@ SELECT COUNT(*) AS rows_after_restart FROM t1;
 DROP TABLE t1;
 
 UNINSTALL EXTENSION vsql_ext_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
