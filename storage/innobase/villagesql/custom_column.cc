@@ -84,6 +84,19 @@ bool Custom_column::alter_add_drop_with_extended_storage(
   return false;
 }
 
+bool Custom_column::supports_online(Alter_inplace_info *ha_alter_info,
+                                    const TABLE *table,
+                                    const dict_table_t *dict_table) {
+  // TODO(villagesql): Enable online DDL for column storage.
+  if (!dict_table->has_extended_storage &&
+      !alter_add_drop_with_extended_storage(ha_alter_info, table)) {
+    return true;
+  }
+  ha_alter_info->unsupported_reason =
+      "Online DDL is not supported with custom column storage";
+  return false;
+}
+
 bool Custom_column::alter_extended_storage(
     const Alter_inplace_info *ha_alter_info) {
   for (const Create_field &f : ha_alter_info->alter_info->create_list) {
@@ -103,7 +116,13 @@ bool Custom_column::alter_extended_storage(
   return false;
 }
 
-Custom_column::Info Custom_column::get_from_field(const dict_field_t *field) {
+Custom_column::Info Custom_column::get_from_field(const dict_field_t *field,
+                                                  const dict_index_t *index) {
+  // A mapping B-tree stores column references, not values of the custom type.
+  if (index != nullptr && index->has_mapping_btree()) {
+    return {nullptr, true};
+  }
+
   bool ascending = true;
   Custom_column *custom_column = nullptr;
 
@@ -116,10 +135,10 @@ Custom_column::Info Custom_column::get_from_field(const dict_field_t *field) {
 
 Custom_column::Info Custom_column::get_from_position(const dict_index_t *index,
                                                      size_t position) {
-  if (dict_index_is_ibuf(index) || index->has_mapping_btree()) {
+  if (dict_index_is_ibuf(index)) {
     return {nullptr, true};
   }
-  return get_from_field(index->get_field(position));
+  return get_from_field(index->get_field(position), index);
 }
 
 int Custom_column::compare(const unsigned char *data1, size_t len1,

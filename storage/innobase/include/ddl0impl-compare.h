@@ -78,7 +78,7 @@ struct Compare_key {
     int cmp;
 
     do {
-      cmp = cmp_dfield_dfield(lhs_f++, rhs_f++, f++);
+      cmp = cmp_dfield_dfield(lhs_f++, rhs_f++, f++, index());
     } while (cmp == 0 && --n);
 
     if (cmp != 0) {
@@ -107,7 +107,7 @@ struct Compare_key {
     /* The m_n_unique fields were equal, but we compare all fields so
     that we will get the same (internal) order as in the B-tree. */
     for (auto n = m_n_fields - m_n_unique + 1; --n;) {
-      cmp = cmp_dfield_dfield(lhs_f++, rhs_f++, f++);
+      cmp = cmp_dfield_dfield(lhs_f++, rhs_f++, f++, index());
       if (cmp != 0) {
         return cmp;
       }
@@ -117,6 +117,11 @@ struct Compare_key {
     in the PRIMARY KEY that has not been detected yet. Internally, an index
     must never contain duplicates. */
     return cmp;
+  }
+
+  /** @return the index being compared, or nullptr if not known. */
+  const dict_index_t *index() const noexcept {
+    return m_dups != nullptr ? m_dups->m_index : nullptr;
   }
 
   /** For collecting duplicates. */

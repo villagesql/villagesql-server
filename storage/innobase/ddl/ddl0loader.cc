@@ -410,6 +410,7 @@ dberr_t Loader::scan_and_build_indexes() noexcept {
   SYNC_POINT_ADD(thd, "ddl_fts_write_failure");
   SYNC_POINT_ADD(thd, "ddl_merge_sort_interrupt");
   SYNC_POINT_ADD(thd, "ddl_instrument_log_check_flush");
+  SYNC_POINT_ADD(thd, "custom_index_build_insert_fail");
   SYNC_POINT_ADD(thd, "fts_instrument_sync_interrupted");
   SYNC_POINT_ADD(thd, "ddl_btree_build_too_big_record");
   SYNC_POINT_ADD(thd, "ddl_btree_build_oom");
