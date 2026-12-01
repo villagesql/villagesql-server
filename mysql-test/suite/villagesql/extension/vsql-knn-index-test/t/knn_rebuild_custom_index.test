@@ -1,0 +1,82 @@
+# Table rebuild of a table with a custom index and a custom column store.
+#
+# The rebuild copies each vector into the column store of the new table and
+# builds the custom index again: the extension gets one insert per row. The
+# insert counter shows the build ran, for each index.
+#
+# TODO(villagesql-indexing): The KNN results after a rebuild are not checked.
+# The server reloads the rebuilt table, and the KNN test extension keeps its
+# entries only in memory, so the reloaded index starts empty. Check the KNN
+# result and the entry count after a rebuild once the extension restores its
+# entries on load, and the old index is dropped on rebuild.
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  v KVECTOR,
+  n INT DEFAULT 0
+);
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t (id, v) VALUES
+  (1, '[1,0,0,0]'),
+  (2, '[0,1,0,0]'),
+  (3, '[0,0,1,0]'),
+  (4, '[1,1,0,0]'),
+  (5, '[2,0,0,0]');
+
+--echo # --- Before the rebuild ---
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+
+--disable_query_log
+--disable_result_log
+SELECT vsql_knn_index_test.kvec_reset_counters();
+--enable_result_log
+--enable_query_log
+
+--echo # --- ALTER TABLE ... FORCE rebuilds the table ---
+ALTER TABLE t FORCE;
+--echo # The rebuild inserted the 5 rows into the extension.
+SELECT vsql_knn_index_test.kvec_insert_count() AS inserts;
+SHOW CREATE TABLE t;
+SELECT id, n FROM t ORDER BY id;
+
+--disable_query_log
+--disable_result_log
+SELECT vsql_knn_index_test.kvec_reset_counters();
+--enable_result_log
+--enable_query_log
+
+--echo # --- Rebuild by adding a column ---
+ALTER TABLE t ADD COLUMN extra INT DEFAULT 7, ALGORITHM=INPLACE, LOCK=SHARED;
+SELECT vsql_knn_index_test.kvec_insert_count() AS inserts;
+SELECT id, n, extra FROM t ORDER BY id;
+
+--disable_query_log
+--disable_result_log
+SELECT vsql_knn_index_test.kvec_reset_counters();
+--enable_result_log
+--enable_query_log
+
+--echo # --- Rebuild and add a second custom index together ---
+ALTER TABLE t FORCE,
+  ADD INDEX idx_cos (v kvec_profile_cos)
+  USING EXTENDED(vsql_knn_index_test.kvec_cos);
+--echo # 5 rows into each of the 2 indexes.
+SELECT vsql_knn_index_test.kvec_insert_count() AS inserts;
+SELECT COUNT(*) FROM t;
+
+--disable_query_log
+--disable_result_log
+SELECT vsql_knn_index_test.kvec_reset_counters();
+--enable_result_log
+--enable_query_log
+
+--echo # --- DML after the rebuild reaches both indexes ---
+INSERT INTO t (id, v) VALUES (6, '[1,0,0,0]');
+SELECT vsql_knn_index_test.kvec_insert_count() AS inserts;
+SELECT COUNT(*) FROM t;
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
