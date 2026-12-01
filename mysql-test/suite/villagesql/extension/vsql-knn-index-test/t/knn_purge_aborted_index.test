@@ -1,0 +1,61 @@
+# Purge of extended column data must skip a custom index whose build failed.
+#
+# Before freeing the data of an extended column, purge searches the mapping
+# B-tree of each custom index of the table for an entry still referring to it.
+# When a CREATE INDEX fails while another handle has the table open, the new
+# index stays in the table's index list, marked aborted, and its B-tree is
+# freed, and new rows can reuse its pages. Purge must not search that index, as
+# the purge of secondary index entries does not.
+#
+# Purge is stopped from before an UPDATE of the indexed column until the build
+# has failed and new rows have reused its pages.
+
+--source include/have_debug.inc
+--source include/have_debug_sync.inc
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR, s VARCHAR(255),
+  INDEX iv (v) USING EXTENDED(vsql_knn_index_test.kvec_l2));
+INSERT INTO t VALUES (1, '[1,0,0,0]', 'a'), (2, '[0,1,0,0]', 'b'),
+  (3, '[0,0,1,0]', 'c'), (4, '[0,0,0,1]', 'd');
+
+--echo # Hold back purge, then update the indexed column
+SET GLOBAL innodb_purge_stop_now = ON;
+UPDATE t SET v = '[2,0,0,0]' WHERE id = 1;
+
+--echo # Fail CREATE INDEX after its build, with a second handle on the table
+--connect (con1, localhost, root,,)
+SET DEBUG_SYNC = 'innodb_inplace_alter_table_enter SIGNAL entered WAIT_FOR go';
+SET SESSION debug = '+d,create_index_fail';
+--send CREATE INDEX iv2 ON t (v kvec_profile_cos) USING EXTENDED(vsql_knn_index_test.kvec_cos)
+
+--connection default
+SET DEBUG_SYNC = 'now WAIT_FOR entered';
+SELECT COUNT(*) FROM t;
+SET DEBUG_SYNC = 'now SIGNAL go';
+
+--connection con1
+--error ER_DUP_ENTRY
+--reap
+SET SESSION debug = '-d,create_index_fail';
+--disconnect con1
+--connection default
+SET DEBUG_SYNC = 'RESET';
+
+--echo # New rows reuse the pages freed by the failed build
+SET SESSION cte_max_recursion_depth = 1000;
+INSERT INTO t WITH RECURSIVE n (i) AS (SELECT 5 UNION ALL SELECT i + 1 FROM n
+  WHERE i < 400) SELECT i, '[1,1,1,1]', REPEAT('x', 255) FROM n;
+SET SESSION cte_max_recursion_depth = DEFAULT;
+
+--echo # Purge frees the old column data of the update
+SET GLOBAL innodb_purge_run_now = ON;
+--source include/wait_innodb_all_purged.inc
+
+SELECT COUNT(*) FROM t;
+SELECT id, v FROM t WHERE id <= 4 ORDER BY id;
+SHOW CREATE TABLE t;
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
