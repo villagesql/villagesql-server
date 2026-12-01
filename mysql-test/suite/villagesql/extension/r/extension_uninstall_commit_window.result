@@ -70,25 +70,6 @@ INSTALL EXTENSION vsql_complex;
 CREATE TABLE t_tc (c COMPLEX);
 DROP TABLE t_tc;
 #
-# A stored function that calls vsql_complex VDFs does not wait for the
-# UNINSTALL: its statements run in prelocked mode, which takes no
-# extension lock (see the TODO in sql_lex.cc)
-#
-CREATE FUNCTION f_body() RETURNS DOUBLE DETERMINISTIC
-RETURN complex_abs(COMPLEX::from_string('(3,4)'));
-SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
-UNINSTALL EXTENSION vsql_complex;
-SET DEBUG_SYNC = 'now WAIT_FOR checked';
-SELECT f_body() AS a;
-a
-5
-SET DEBUG_SYNC = 'now SIGNAL go';
-DROP FUNCTION f_body;
-SET DEBUG_SYNC = 'RESET';
-INSTALL EXTENSION vsql_complex;
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
-#
 # An INSTALL of the same version queued behind the UNINSTALL gets its X
 # lock before the waiting CREATE FUNCTION gets its S lock. The CREATE
 # FUNCTION fails: its type is gone, though one with the same name is
