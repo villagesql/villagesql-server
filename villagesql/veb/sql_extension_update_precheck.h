@@ -78,6 +78,28 @@ struct DependentColumnSnapshot {
   std::string table_name;
   std::string column_name;
   std::string type_name;
+  // The column's type parameters in canonical "key=value,..." form; empty for
+  // a column without parameters.
+  std::string type_parameters;
+  // The storage length the installed version resolves type_parameters to, for
+  // a parameterized fixed-length type; 0 otherwise.
+  int64_t resolved_persisted_length{0};
+};
+
+// A custom index whose index type comes from the extension.
+struct DependentIndexSnapshot {
+  std::string db_name;
+  std::string table_name;
+  std::string index_name;
+  std::string index_type_name;
+};
+
+// A key part of a custom index whose index profile comes from the extension.
+struct DependentIndexProfileSnapshot {
+  std::string db_name;
+  std::string table_name;
+  std::string index_name;
+  std::string profile_name;
 };
 
 struct DependentSpParamSnapshot {
@@ -107,27 +129,17 @@ struct UpdatePreCheckInput {
 
   // Columns and SP params that currently depend on this extension's types.
   // The dropped-type check fails if any dependent references a type that
-  // is not present in the loaded target registration.
+  // is not present in the loaded target registration. The type-parameters
+  // check runs the target's resolve_params on each column's parameters.
   std::vector<DependentColumnSnapshot> dependent_columns;
   std::vector<DependentSpParamSnapshot> dependent_sp_params;
 
-  // TODO(villagesql-general): the apply path rewrites custom_indexes rows
-  // to the target version unconditionally, but this precheck does not
-  // verify that every in-use index_type / index_profile survives in the
-  // target registration (analogous to the dropped-type check for
-  // columns). Without that check, an apply can leave custom_indexes
-  // rows pointing at a version that no longer defines their index_type
-  // -- catalog corruption. Add a DependentIndexSnapshot list and a
-  // dropped-index-type / dropped-index-profile check before beta.
-  //
-  // TODO(villagesql-general): the storage-length check compares type
-  // descriptors only. A parameterized type runs resolve_params on each
-  // column's parameters (for a fixed-length one, persisted_length -1, that
-  // is what decides the column's length), and the target version can change
-  // that mapping -- or reject parameters existing columns use -- without
-  // changing any descriptor field. Catching that requires snapshotting each
-  // dependent column's type parameters and resolved length, and running the
-  // target's resolve_params against them.
+  // Custom indexes and key parts that currently depend on this extension's
+  // index types and profiles. The dropped-index check fails if any of them
+  // references an index type or profile the target registration lacks, since
+  // the apply moves their rows to the target version.
+  std::vector<DependentIndexSnapshot> dependent_indexes;
+  std::vector<DependentIndexProfileSnapshot> dependent_index_profiles;
 };
 
 struct UpdatePreCheckResult {
@@ -151,8 +163,8 @@ UpdatePreCheckResult RunUpdatePreCheck(const UpdatePreCheckInput &input);
 
 // Populate `input` from the victionary: sets extension_name / current_version
 // / target_version / target_so_path / server_protocol, then walks the
-// type_descriptors, columns, and sp_params committed sets to populate the
-// three dependent snapshots.
+// type_descriptors, columns, sp_params, custom_indexes and
+// custom_index_columns committed sets to populate the dependent snapshots.
 //
 // The caller is responsible for holding the victionary read lock (or a write
 // lock) across the call. The caller resolves the target VEB and constructs

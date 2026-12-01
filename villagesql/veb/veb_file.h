@@ -206,7 +206,9 @@ void run_extension_on_deinit(const vef_registration_t *reg);
 //
 // Used by the version-update pre-check path so it can inspect a target
 // package without populating capabilities into the running server (which
-// would touch process-global state for the wrong reasons).
+// would touch process-global state for the wrong reasons). The pre-check
+// also calls the target's resolve_params VDFs, which therefore run without
+// on_init or services.
 //
 // The full load_vef_extension above is composed from this open plus a
 // populate_capabilities step; use that for the install/startup paths.

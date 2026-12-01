@@ -1,0 +1,24 @@
+Creating extension update_params_test using SDK...
+Created update_params_test-1.0.0.veb
+Creating extension update_params_test using SDK...
+Created update_params_test-1.1.0.veb
+Creating extension update_params_test using SDK...
+Created update_params_test-1.2.0.veb
+INSTALL EXTENSION update_params_test VERSION '1.0.0';
+CREATE TABLE t (id INT PRIMARY KEY, v PTYPE('len=32'));
+INSERT INTO t VALUES (1, 'hello');
+SELECT id, v FROM t;
+id	v
+1	hello
+# The target rejects the column's parameters
+ALTER EXTENSION update_params_test VERSION '1.1.0' AT RESTART;
+ERROR HY000: Cannot update extension 'update_params_test': type 'PTYPE' rejects the parameters of column test.t.v: PTYPE 'len' must be a positive integer <= 16
+# The target resolves the column's parameters to another length
+ALTER EXTENSION update_params_test VERSION '1.2.0' AT RESTART;
+ERROR HY000: Cannot update extension 'update_params_test': type 'PTYPE' resolves the parameters of column test.t.v to 64 bytes instead of 32. Existing stored data would be corrupted.
+DROP TABLE t;
+# A column the target resolves to the same length does not block it
+CREATE TABLE t (id INT PRIMARY KEY, v PTYPE('len=8'));
+ALTER EXTENSION update_params_test VERSION '1.1.0' AT RESTART;
+DROP TABLE t;
+UNINSTALL EXTENSION update_params_test;
