@@ -1,0 +1,26 @@
+Creating extension update_index_test using SDK...
+Created update_index_test-1.0.0.veb
+Creating extension update_index_test using SDK...
+Created update_index_test-1.1.0.veb
+Creating extension update_index_test using SDK...
+Created update_index_test-1.2.0.veb
+INSTALL EXTENSION update_index_test VERSION '1.0.0';
+CREATE TABLE t (id INT PRIMARY KEY, a UPD_VEC, b UPD_VEC,
+INDEX i_l2 (a) USING EXTENDED(upd_index),
+INDEX i_alt (b upd_profile_alt) USING EXTENDED(upd_index));
+# The index type is dropped
+ALTER EXTENSION update_index_test VERSION '1.1.0' AT RESTART;
+ERROR HY000: Cannot update extension 'update_index_test': index type 'upd_index' is being dropped but index test.t.i_alt depends on it
+# A profile is dropped
+ALTER EXTENSION update_index_test VERSION '1.2.0' AT RESTART;
+ERROR HY000: Cannot update extension 'update_index_test': index profile 'upd_profile_alt' is being dropped but index test.t.i_alt depends on it
+# Once no index uses the profile, it may be dropped
+ALTER TABLE t DROP INDEX i_alt;
+ALTER EXTENSION update_index_test VERSION '1.2.0' AT RESTART;
+# After the restart the index resolves its profile in 1.2.0
+# restart
+SELECT COUNT(*) FROM t;
+COUNT(*)
+0
+DROP TABLE t;
+UNINSTALL EXTENSION update_index_test;
