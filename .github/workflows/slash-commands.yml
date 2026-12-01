@@ -142,7 +142,7 @@ jobs:
     uses: ./.github/workflows/full-test-suite.yml
     with:
       ref: ${{ needs.parse.outputs.ref }}
-      build-type: debug
+      build_type: debug
       artifact-prefix: testall
     secrets: inherit
 
