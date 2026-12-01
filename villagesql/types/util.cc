@@ -443,12 +443,27 @@ bool acquire_or_create_type_context_locked(VictionaryClient &vclient,
 }  // namespace
 
 bool ResolveTypeDescriptor(std::string_view extension_name,
-                           std::string_view type_name,
+                           std::string_view type_name, MEM_ROOT &mem_root,
                            const TypeDescriptor *&result) {
   auto &vclient = VictionaryClient::instance();
   auto guard = vclient.get_read_lock();
-  return resolve_type_descriptor_locked(vclient, extension_name, type_name,
-                                        result);
+  if (resolve_type_descriptor_locked(vclient, extension_name, type_name,
+                                     result))
+    return true;
+  if (result == nullptr) return false;
+
+  // The caller uses the descriptor after the lock is released, so take a
+  // reference that UNINSTALL EXTENSION's in-use check sees.
+  const TypeDescriptor *found = result;
+  result = vclient.type_descriptors().acquire(found->key(), mem_root);
+  if (result == nullptr) {
+    if (!current_thd->is_error()) {
+      villagesql_error("Failed to acquire type '%s'", MYF(0),
+                       found->qualified_base_name().c_str());
+    }
+    return true;
+  }
+  return false;
 }
 
 bool AcquireOrCreateTypeContext(const TypeDescriptor *descriptor,
@@ -2535,11 +2550,12 @@ String *ReadVdfValue(vef_type_id id, Item *arg, String *buffer) {
 // consume. A type the hook named is looked up rather than trusted; an
 // argument the hook stayed silent about keeps the type it already carries.
 //
-// name_store owns the names, and out_expected points into it.
+// name_store owns the names, and out_expected points into it. Each named
+// type's descriptor is referenced on mem_root.
 // Returns true on error (already raised).
 static bool BuildVarargsExpectedTypes(
     const char *func_name, std::string_view extension_name, uint arg_count,
-    Item **args, const std::vector<std::string> &hook_names,
+    Item **args, const std::vector<std::string> &hook_names, MEM_ROOT &mem_root,
     std::vector<std::string> *name_store,
     std::vector<vef_type_t> *out_expected) {
   for (uint i = 0; i < arg_count; i++) {
@@ -2553,7 +2569,8 @@ static bool BuildVarargsExpectedTypes(
 
     // The name is extension-supplied, so look it up rather than trust it.
     const TypeDescriptor *td = nullptr;
-    if (ResolveTypeDescriptor(extension_name, hook_names[i], td)) return true;
+    if (ResolveTypeDescriptor(extension_name, hook_names[i], mem_root, td))
+      return true;
     if (td == nullptr) {
       villagesql_error(
           "Cannot initialize function '%s': bind_and_check_types named unknown "
@@ -2561,8 +2578,6 @@ static bool BuildVarargsExpectedTypes(
           MYF(0), func_name, hook_names[i].c_str(), i + 1);
       return true;
     }
-    // Copy the canonical spelling: the read lock is gone once we return, and
-    // an UNINSTALL EXTENSION could free the registry entry behind it.
     (*name_store)[i] = td->type_name();
   }
 
@@ -2658,8 +2673,8 @@ bool ValidateAndConvertVDFArguments(THD *thd, const char *func_name,
     name_store.resize(arg_count);
     varargs_expected.resize(arg_count);
     if (BuildVarargsExpectedTypes(func_name, extension_name, arg_count, args,
-                                  hook_arg_type_names, &name_store,
-                                  &varargs_expected)) {
+                                  hook_arg_type_names, *thd->mem_root,
+                                  &name_store, &varargs_expected)) {
       return true;
     }
   }

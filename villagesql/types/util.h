@@ -111,9 +111,13 @@ extern void BuildQualifiedParamsString(THD *thd, enum_sp_type sp_type,
 // Looks up just the TypeDescriptor for a (possibly extension-qualified) type
 // name. Returns false on success and true on internal failure.
 // If the type isn't known the function returns false (success) with result
-// nullptr.
+// nullptr. A found descriptor is referenced until mem_root is cleared, so
+// UNINSTALL EXTENSION refuses to remove it while the caller uses it. Pass the
+// MEM_ROOT the caller acquires the type's TypeContext on, so the two
+// references live equally long.
 extern bool ResolveTypeDescriptor(std::string_view extension_name,
                                   std::string_view type_name,
+                                  MEM_ROOT &mem_root,
                                   const TypeDescriptor *&result);
 
 // Acquires (create if necessary) the cached TypeContext for an already
