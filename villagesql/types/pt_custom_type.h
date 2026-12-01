@@ -91,12 +91,13 @@ class PT_custom_type : public PT_type {
   // success, sets descriptor (which may be nullptr if the type was not found)
   // and returns false. Returns true if descriptor resolution itself failed
   // with an error already recorded.
-  static bool resolve_descriptor(const LEX_STRING &extension_name,
+  static bool resolve_descriptor(THD *thd, const LEX_STRING &extension_name,
                                  const LEX_STRING &type_name,
                                  const TypeDescriptor *&descriptor) {
     descriptor = nullptr;
     if (ResolveTypeDescriptor(to_string_view(extension_name),
-                              to_string_view(type_name), descriptor))
+                              to_string_view(type_name), *thd->mem_root,
+                              descriptor))
       return true;
     // Between resolving the descriptor and acquiring its TypeContext.
     DEBUG_SYNC_C("villagesql_after_resolve_type_descriptor");
@@ -247,7 +248,7 @@ class PT_custom_type : public PT_type {
     // Resolve the descriptor first so we can inspect the type's
     // characteristics.
     const TypeDescriptor *descriptor = nullptr;
-    if (resolve_descriptor(extension_name, type_name, descriptor)) {
+    if (resolve_descriptor(thd, extension_name, type_name, descriptor)) {
       return nullptr;
     }
 
@@ -295,7 +296,7 @@ class PT_custom_type : public PT_type {
     assert(length != nullptr);
 
     const TypeDescriptor *descriptor = nullptr;
-    if (resolve_descriptor(extension_name, type_name, descriptor)) {
+    if (resolve_descriptor(thd, extension_name, type_name, descriptor)) {
       return nullptr;
     }
 
@@ -374,7 +375,7 @@ class PT_custom_type : public PT_type {
 
     // Resolve the descriptor first
     const TypeDescriptor *descriptor = nullptr;
-    if (resolve_descriptor(extension_name, type_name, descriptor)) {
+    if (resolve_descriptor(thd, extension_name, type_name, descriptor)) {
       return nullptr;
     }
 

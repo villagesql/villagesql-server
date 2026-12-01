@@ -9,11 +9,9 @@
 # villagesql_after_resolve_type_descriptor sync point parks the statement at
 # the start of that window.
 #
-# Expected: the extension stays installed, the parked statement succeeds, and
-# the object it created then blocks UNINSTALL as usual. The parked UNINSTALL
-# accepts success too, so that if it removes the type the statement resumes
-# into the freed descriptor instead of stopping the test early; the
-# INFORMATION_SCHEMA query records whether the extension survived.
+# Expected: UNINSTALL fails because the parked statement uses the type, the
+# parked statement succeeds, and the object it created then blocks UNINSTALL as
+# usual.
 
 --source include/have_debug_sync.inc
 --source include/count_sessions.inc
@@ -31,9 +29,8 @@ SET DEBUG_SYNC = 'villagesql_after_resolve_type_descriptor SIGNAL resolved WAIT_
 
 connection default;
 SET DEBUG_SYNC = 'now WAIT_FOR resolved';
---error 0,ER_VILLAGESQL_GENERIC_ERROR
+--error ER_VILLAGESQL_GENERIC_ERROR
 UNINSTALL EXTENSION vsql_complex;
-SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'vsql_complex';
 SET DEBUG_SYNC = 'now SIGNAL go';
 
 connection con_parse;
@@ -54,9 +51,8 @@ SET DEBUG_SYNC = 'villagesql_after_resolve_type_descriptor SIGNAL resolved WAIT_
 
 connection default;
 SET DEBUG_SYNC = 'now WAIT_FOR resolved';
---error 0,ER_VILLAGESQL_GENERIC_ERROR
+--error ER_VILLAGESQL_GENERIC_ERROR
 UNINSTALL EXTENSION vsql_complex;
-SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'vsql_complex';
 SET DEBUG_SYNC = 'now SIGNAL go';
 
 connection con_parse;
@@ -77,9 +73,8 @@ SET DEBUG_SYNC = 'villagesql_after_resolve_type_descriptor SIGNAL resolved WAIT_
 
 connection default;
 SET DEBUG_SYNC = 'now WAIT_FOR resolved';
---error 0,ER_VILLAGESQL_GENERIC_ERROR
+--error ER_VILLAGESQL_GENERIC_ERROR
 UNINSTALL EXTENSION vsql_complex;
-SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'vsql_complex';
 SET DEBUG_SYNC = 'now SIGNAL go';
 
 connection con_parse;
@@ -100,9 +95,8 @@ SET DEBUG_SYNC = 'villagesql_after_resolve_type_descriptor SIGNAL resolved WAIT_
 
 connection default;
 SET DEBUG_SYNC = 'now WAIT_FOR resolved';
---error 0,ER_VILLAGESQL_GENERIC_ERROR
+--error ER_VILLAGESQL_GENERIC_ERROR
 UNINSTALL EXTENSION vsql_complex;
-SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'vsql_complex';
 SET DEBUG_SYNC = 'now SIGNAL go';
 
 connection con_parse;
@@ -115,6 +109,29 @@ UNINSTALL EXTENSION vsql_complex;
 DROP PROCEDURE p_arg;
 
 --echo #
+--echo # ALTER TABLE ADD COLUMN with a COMPLEX column
+--echo #
+CREATE TABLE t2 (id INT PRIMARY KEY);
+connection con_parse;
+SET DEBUG_SYNC = 'villagesql_after_resolve_type_descriptor SIGNAL resolved WAIT_FOR go';
+--send ALTER TABLE t2 ADD COLUMN c COMPLEX
+
+connection default;
+SET DEBUG_SYNC = 'now WAIT_FOR resolved';
+--error ER_VILLAGESQL_GENERIC_ERROR
+UNINSTALL EXTENSION vsql_complex;
+SET DEBUG_SYNC = 'now SIGNAL go';
+
+connection con_parse;
+--reap
+SET DEBUG_SYNC = 'RESET';
+
+connection default;
+--error ER_VILLAGESQL_GENERIC_ERROR
+UNINSTALL EXTENSION vsql_complex;
+DROP TABLE t2;
+
+--echo #
 --echo # CREATE FUNCTION with a TVECTOR(3) parameter: resolve_params runs in
 --echo # the window
 --echo #
@@ -124,9 +141,8 @@ SET DEBUG_SYNC = 'villagesql_after_resolve_type_descriptor SIGNAL resolved WAIT_
 
 connection default;
 SET DEBUG_SYNC = 'now WAIT_FOR resolved';
---error 0,ER_VILLAGESQL_GENERIC_ERROR
+--error ER_VILLAGESQL_GENERIC_ERROR
 UNINSTALL EXTENSION vsql_tvector;
-SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'vsql_tvector';
 SET DEBUG_SYNC = 'now SIGNAL go';
 
 connection con_parse;
