@@ -253,6 +253,12 @@ dict_index_t *create_index(trx_t *trx, dict_table_t *table,
                     "InnoDB: Indexing for types with column storage is "
                     "supported only with custom index.");
       }
+      if (Custom_index::is_custom(index) &&
+          Custom_index::has_column_ref(index) && !col->stored_by_extn()) {
+        return fail(index, trx,
+                    "InnoDB: Custom index requires column storage for the "
+                    "key column.");
+      }
     }
 
     index->add_field(name, ifield->m_prefix_len, ifield->m_is_ascending);
