@@ -40,13 +40,15 @@ this program; if not, write to the Free Software Foundation, Inc.,
 @param[in]      dfield1 data field; must have type field set
 @param[in]      dfield2 data field
 @param[in]      field   index field
+@param[in]      index   index of the field, or nullptr if not known
 @return the comparison result of dfield1 and dfield2
 @retval 0 if dfield1 is equal to dfield2
 @retval negative if dfield1 is less than dfield2
 @retval positive if dfield1 is greater than dfield2 */
 static inline int cmp_dfield_dfield(const dfield_t *dfield1,
                                     const dfield_t *dfield2,
-                                    const dict_field_t *field) {
+                                    const dict_field_t *field,
+                                    const dict_index_t *index) {
   const dtype_t *type;
 
   /* The multi-value array data is not expected, however, if it's one
@@ -62,7 +64,7 @@ static inline int cmp_dfield_dfield(const dfield_t *dfield1,
   type = dfield_get_type(dfield1);
 
   auto [custom_column, is_asc] =
-      villagesql::innodb::Custom_column::get_from_field(field);
+      villagesql::innodb::Custom_column::get_from_field(field, index);
 
   return (cmp_data_data(
       type->mtype, type->prtype, is_asc, (const byte *)dfield_get_data(dfield1),

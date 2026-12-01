@@ -1,0 +1,55 @@
+# CREATE INDEX over many rows, with a small DDL buffer and the redo log check
+# forced on every row.
+#
+# The build calls the extension insert once per row. A full buffer makes the
+# builder retry the row (DB_OVERFLOW) after the insert, and the redo log check
+# releases the latches of the scan. A row must be inserted exactly once either
+# way, so the entry count must equal the row count.
+
+--source include/have_debug.inc
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+--disable_query_log
+--disable_result_log
+SELECT vsql_knn_index_test.kvec_reset_counters();
+--enable_result_log
+--enable_query_log
+
+SET SESSION innodb_ddl_threads = 1;
+SET SESSION innodb_ddl_buffer_size = 65536;
+
+CREATE TABLE d (n INT PRIMARY KEY);
+INSERT INTO d VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9);
+
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  v KVECTOR
+);
+INSERT INTO t
+SELECT a.n * 1000 + b.n * 100 + c.n * 10 + e.n,
+       KVECTOR::from_string(CONCAT('[', a.n * 1000 + b.n * 100 + c.n * 10 + e.n, ',0,0,0]'))
+FROM d a, d b, d c, d e;
+SELECT COUNT(*) FROM t;
+
+--echo # --- Redo log check on every row ---
+SET @base = vsql_knn_index_test.kvec_entry_count();
+SET SESSION debug = '+d,ddl_instrument_log_check_flush';
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SET SESSION debug = '-d,ddl_instrument_log_check_flush';
+SELECT vsql_knn_index_test.kvec_entry_count() - @base = COUNT(*) AS every_row_once FROM t;
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[5000,0,0,0]') LIMIT 1;
+ALTER TABLE t DROP INDEX idx_v;
+
+--echo # --- Without the forced check, single thread, small buffer ---
+--disable_query_log
+--disable_result_log
+SELECT vsql_knn_index_test.kvec_reset_counters();
+--enable_result_log
+--enable_query_log
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SELECT vsql_knn_index_test.kvec_insert_count() = COUNT(*) AS every_row_once FROM t;
+
+DROP TABLE t, d;
+UNINSTALL EXTENSION vsql_knn_index_test;

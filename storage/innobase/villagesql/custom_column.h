@@ -116,6 +116,13 @@ class Custom_column {
   // storage, or changes the custom type of a column with extended storage.
   static bool alter_extended_storage(const Alter_inplace_info *ha_alter_info);
 
+  // Returns false if the ALTER can't be done online, because the table has
+  // extended storage columns or the ALTER adds or drops one. Sets the
+  // unsupported reason in that case.
+  static bool supports_online(Alter_inplace_info *ha_alter_info,
+                              const TABLE *table,
+                              const dict_table_t *dict_table);
+
   // Compare two values using the registered compare implementation.
   int compare(const unsigned char *data1, size_t len1,
               const unsigned char *data2, size_t len2) const;
@@ -124,7 +131,8 @@ class Custom_column {
   static Info get_from_position(const dict_index_t *index, size_t position);
 
   // Get custom column descriptor and ascending flag from index field.
-  static Info get_from_field(const dict_field_t *field);
+  static Info get_from_field(const dict_field_t *field,
+                             const dict_index_t *index = nullptr);
 
   // Get the TypeContext for this custom column.
   const TypeContext *type_context() const { return type_context_.get(); }

@@ -110,6 +110,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "ut0new.h"
 #include "ut0stage.h"
 #include "villagesql/custom_column.h"
+#include "villagesql/custom_index.h"
 #include "villagesql/include/error.h"
 
 /* For supporting Native InnoDB Partitioning. */
@@ -1310,10 +1311,15 @@ enum_alter_inplace_result ha_innobase::check_if_supported_inplace_alter(
     online = false;
   }
 
-  // Extended custom column storage holds DML operations during table rebuild.
-  // TODO(villagesql): Enable online row logging for column storage.
-  if (m_prebuilt->table->has_extended_storage) {
-    online = false;
+  if (online) {
+    using villagesql::innodb::Custom_column;
+    online =
+        Custom_column::supports_online(ha_alter_info, table, m_prebuilt->table);
+  }
+
+  if (online) {
+    using villagesql::innodb::Custom_index;
+    online = Custom_index::supports_online(ha_alter_info, m_prebuilt->table);
   }
 
   if (m_prebuilt->table->fts && innobase_fulltext_exist(altered_table)) {
