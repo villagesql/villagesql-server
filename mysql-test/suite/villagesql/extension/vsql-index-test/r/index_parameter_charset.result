@@ -1,0 +1,43 @@
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_index_test;
+SET NAMES utf8mb4;
+CREATE TABLE t (id INT PRIMARY KEY, v dummy_type_vector);
+CREATE INDEX idx ON t (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '漢字', mode = 'café');
+SHOW CREATE TABLE t;
+Table	Create Table
+t	CREATE TABLE `t` (
+  `id` int NOT NULL,
+  `v` vsql_index_test.dummy_type_vector DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx` (`v` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`label` = '漢字', `mode` = 'café')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+DROP INDEX idx ON t;
+CREATE INDEX idx ON t (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '😀');
+ERROR HY000: Cannot convert string '\xF0\x9F\x98\x80' from utf8mb4 to utf8mb3
+ALTER TABLE t ADD INDEX idx (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '𠮷');
+ERROR HY000: Cannot convert string '\xF0\xA0\xAE\xB7' from utf8mb4 to utf8mb3
+CREATE INDEX idx ON t (v) USING EXTENDED(dummy_index_hnsw) WITH (label = 'x\0y');
+ERROR HY000: Invalid custom index parameters: embedded NUL in type parameters
+SET character_set_connection = latin1;
+CREATE INDEX idx ON t (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '😀');
+ERROR HY000: Cannot convert string '\xF0\x9F\x98\x80' from utf8mb4 to utf8mb3
+SET NAMES utf8mb3;
+Warnings:
+Warning	1287	'utf8mb3' is deprecated and will be removed in a future release. Please use utf8mb4 instead
+CREATE INDEX idx ON t (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '日本語');
+FLUSH TABLES;
+SELECT COUNT(*) FROM t;
+COUNT(*)
+0
+SHOW CREATE TABLE t;
+Table	Create Table
+t	CREATE TABLE `t` (
+  `id` int NOT NULL,
+  `v` vsql_index_test.dummy_type_vector DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx` (`v` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`label` = '日本語')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
