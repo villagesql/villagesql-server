@@ -15,11 +15,13 @@
 
 #include "villagesql/services/preview/status_var.h"
 
+#include <cassert>
 #include <list>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "my_dbug.h"
@@ -85,6 +87,42 @@ void keep_registered_status_vars(const void *capability_config,
   g_extensions.emplace(capability_config, std::move(entry));
 }
 
+// Retries unregistering the variables that an earlier load of extension_name
+// left registered. The server accepts duplicate status variable names, so
+// registering the new ones first would list both. They are found by extension
+// name, not capability_config, because a reinstall from a replaced VEB loads a
+// different library. Returns true, with error_message set, if some are still
+// registered.
+bool release_kept_status_vars(const std::string &extension_name,
+                              std::string &error_message) {
+  std::vector<std::pair<const void *, ExtensionStatusVars>> kept;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (auto it = g_extensions.begin(); it != g_extensions.end();) {
+      if (it->second.extension_name == extension_name) {
+        kept.emplace_back(it->first, std::move(it->second));
+        it = g_extensions.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  bool still_registered = false;
+  for (auto &[capability_config, entry] : kept) {
+    unregister_status_vars(entry);
+    if (entry.vars.empty()) continue;
+    keep_registered_status_vars(capability_config, std::move(entry));
+    still_registered = true;
+  }
+  if (!still_registered) return false;
+  error_message = "Status variables of extension '" + extension_name +
+                  "' from an earlier install are still registered. Restart "
+                  "the server to install it again.";
+  LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
+  return true;
+}
+
 }  // namespace
 
 vef_preview_status_var_t *preview_status_var_vtable() {
@@ -115,6 +153,9 @@ bool on_populate_status_var(const PopulateContext &ctx,
 
   ExtensionStatusVars entry;
   entry.extension_name = std::string(ctx.extension_name);
+
+  if (release_kept_status_vars(entry.extension_name, error_message))
+    return true;
 
   for (uint32_t i = 0; i < list->var_count; ++i) {
     const vef_status_var_desc_t *v = list->vars[i];
@@ -165,7 +206,11 @@ bool on_populate_status_var(const PopulateContext &ctx,
   }
 
   std::lock_guard<std::mutex> lock(g_mutex);
-  g_extensions.emplace(ctx.capability_config, std::move(entry));
+  // release_kept_status_vars() above left no entry under this extension's
+  // capability_config, so nothing can stop the new one going in.
+  [[maybe_unused]] const bool inserted =
+      g_extensions.emplace(ctx.capability_config, std::move(entry)).second;
+  assert(inserted);
   return false;
 }
 

@@ -185,24 +185,30 @@ static void vef_sys_var_update_trampoline(MYSQL_THD, SYS_VAR *var,
   on_change(&change);
 }
 
-// Moves every entry registered from capability_config out of g_sys_vars. The
-// caller must keep the returned entries alive until their variables are
-// unregistered. The TYPE_LIB passed to register_variable() lists an enum
-// variable's allowed values. The server keeps a pointer to it, but the
-// variable's RegisteredSysVar owns it. Destroying the RegisteredSysVar first
-// would let a concurrent SET statement on that variable validate against the
-// freed list.
-std::vector<RegisteredSysVar> extract_registered_vars(
-    const void *capability_config) {
+// Moves every entry that matches out of g_sys_vars. The caller must keep the
+// returned entries alive until their variables are unregistered. The TYPE_LIB
+// passed to register_variable() lists an enum variable's allowed values. The
+// server keeps a pointer to it, but the variable's RegisteredSysVar owns it.
+// Destroying the RegisteredSysVar first would let a concurrent SET statement on
+// that variable validate against the freed list.
+template <typename Pred>
+std::vector<RegisteredSysVar> extract_registered_vars_if(Pred matches) {
   std::lock_guard<std::mutex> lock(g_sys_vars_mutex);
   auto it = std::stable_partition(
-      g_sys_vars.begin(), g_sys_vars.end(), [&](const RegisteredSysVar &rv) {
-        return rv.capability_config != capability_config;
-      });
+      g_sys_vars.begin(), g_sys_vars.end(),
+      [&](const RegisteredSysVar &rv) { return !matches(rv); });
   std::vector<RegisteredSysVar> extracted(
       std::make_move_iterator(it), std::make_move_iterator(g_sys_vars.end()));
   g_sys_vars.erase(it, g_sys_vars.end());
   return extracted;
+}
+
+// Moves every entry registered from capability_config out of g_sys_vars.
+std::vector<RegisteredSysVar> extract_registered_vars(
+    const void *capability_config) {
+  return extract_registered_vars_if([&](const RegisteredSysVar &rv) {
+    return rv.capability_config == capability_config;
+  });
 }
 
 // Unregisters the variables of vars, then destroys their entries. Returns the
@@ -227,14 +233,42 @@ std::vector<RegisteredSysVar> unregister_vars(
 
 // Puts back the entries of variables that are still registered, so what they
 // own (an enum variable's enum_typelib) stays valid. A later depopulate, or
-// INSTALL of the same extension, retries unregistering them.
+// INSTALL of the same extension, retries unregistering them. Their on_change is
+// dropped: the extension is uninstalled or never finished loading, so a SET on
+// a kept variable only stores the value and does not call into it.
 void restore_registered_vars(std::vector<RegisteredSysVar> vars) {
   if (vars.empty()) return;
   LogVSQL(WARNING_LEVEL, "Could not unregister %zu system variable(s) of '%s'",
           vars.size(), vars.front().extension_name.c_str());
+  for (RegisteredSysVar &rv : vars) rv.on_change = nullptr;
   std::lock_guard<std::mutex> lock(g_sys_vars_mutex);
   g_sys_vars.insert(g_sys_vars.end(), std::make_move_iterator(vars.begin()),
                     std::make_move_iterator(vars.end()));
+}
+
+// Retries unregistering the variables that an earlier load of extension_name
+// left registered. Registering the new ones under the same names would fail.
+// They are found by extension name, not capability_config, because a reinstall
+// from a replaced VEB loads a different library. Returns true, with
+// error_message set, if some are still registered.
+bool release_kept_vars(SERVICE_TYPE(registry) * registry,
+                       const std::string &extension_name,
+                       std::string &error_message) {
+  std::vector<RegisteredSysVar> kept =
+      extract_registered_vars_if([&](const RegisteredSysVar &rv) {
+        return rv.extension_name == extension_name;
+      });
+  if (kept.empty()) return false;
+
+  std::vector<RegisteredSysVar> still_registered =
+      unregister_vars(registry, std::move(kept));
+  if (still_registered.empty()) return false;
+  restore_registered_vars(std::move(still_registered));
+  error_message = "System variables of extension '" + extension_name +
+                  "' from an earlier install are still registered. Restart "
+                  "the server to install it again.";
+  LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
+  return true;
 }
 
 }  // namespace
@@ -483,6 +517,8 @@ bool on_populate_sys_var(const PopulateContext &ctx,
     return true;
   }
 
+  if (release_kept_vars(registry, extension_name, error_message)) return true;
+
   for (uint32_t i = 0; i < list->var_count; i++) {
     const vef_sys_var_desc_t *v = list->vars[i];
     int flags = PLUGIN_VAR_RQCMDARG;
@@ -603,16 +639,22 @@ bool on_populate_sys_var(const PopulateContext &ctx,
       }
     }
 
-    if (reg_svc->register_variable(extension_name.c_str(), v->name, flags,
+    // villagesql_fail_register_second_sys_var fails the second variable, after
+    // the first one registered.
+    bool inject_failure = false;
+    DBUG_EXECUTE_IF("villagesql_fail_register_second_sys_var",
+                    { inject_failure = (i == 1); });
+    if (inject_failure ||
+        reg_svc->register_variable(extension_name.c_str(), v->name, flags,
                                    v->comment ? v->comment : "", nullptr,
                                    update_fn, check_arg, value_ptr)) {
       // This variable never registered, so drop its entry before the rollback
-      // below, which unregisters by name.
+      // below, which unregisters by name. release_kept_vars() above left no
+      // other entry under this name.
       {
         std::lock_guard<std::mutex> lock(g_sys_vars_mutex);
         std::erase_if(g_sys_vars, [&](const RegisteredSysVar &rv) {
-          return rv.capability_config == ctx.capability_config &&
-                 rv.value_ptr == value_ptr;
+          return rv.extension_name == extension_name && rv.var_name == v->name;
         });
       }
       LogVSQL(ERROR_LEVEL,
@@ -621,7 +663,7 @@ bool on_populate_sys_var(const PopulateContext &ctx,
       error_message = std::string("Failed to register system variable '") +
                       v->name + "' for extension '" + extension_name + "'";
       // Roll back the variables registered so far.
-      // See extract_registered_vars().
+      // See extract_registered_vars_if().
       std::vector<RegisteredSysVar> retired =
           extract_registered_vars(ctx.capability_config);
       // The variables are out of g_sys_vars but stay registered with MySQL
@@ -645,7 +687,7 @@ bool on_populate_sys_var(const PopulateContext &ctx,
 
 bool on_depopulate_sys_var(const DepopulateContext &ctx) {
   // Handed to unregister_vars(), which destroys the entries it unregistered.
-  // See extract_registered_vars().
+  // See extract_registered_vars_if().
   std::vector<RegisteredSysVar> retired =
       extract_registered_vars(ctx.capability_config);
 

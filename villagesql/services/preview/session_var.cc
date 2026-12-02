@@ -154,20 +154,26 @@ char *read_session_var_string(const void *cap, const char *name) {
   return result;
 }
 
-// Moves every entry registered from capability_config out of g_session_vars.
-std::vector<RegisteredSessionVar> extract_registered_vars(
-    const void *capability_config) {
+// Moves every entry that matches out of g_session_vars.
+template <typename Pred>
+std::vector<RegisteredSessionVar> extract_registered_vars_if(Pred matches) {
   std::lock_guard<std::mutex> lock(g_session_vars_mutex);
-  auto it =
-      std::stable_partition(g_session_vars.begin(), g_session_vars.end(),
-                            [&](const RegisteredSessionVar &rv) {
-                              return rv.capability_config != capability_config;
-                            });
+  auto it = std::stable_partition(
+      g_session_vars.begin(), g_session_vars.end(),
+      [&](const RegisteredSessionVar &rv) { return !matches(rv); });
   std::vector<RegisteredSessionVar> extracted(
       std::make_move_iterator(it),
       std::make_move_iterator(g_session_vars.end()));
   g_session_vars.erase(it, g_session_vars.end());
   return extracted;
+}
+
+// Moves every entry registered from capability_config out of g_session_vars.
+std::vector<RegisteredSessionVar> extract_registered_vars(
+    const void *capability_config) {
+  return extract_registered_vars_if([&](const RegisteredSessionVar &rv) {
+    return rv.capability_config == capability_config;
+  });
 }
 
 // Unregisters the variables of vars. Returns the entries whose variables could
@@ -198,6 +204,31 @@ void restore_registered_vars(std::vector<RegisteredSessionVar> vars) {
   g_session_vars.insert(g_session_vars.end(),
                         std::make_move_iterator(vars.begin()),
                         std::make_move_iterator(vars.end()));
+}
+
+// Retries unregistering the variables that an earlier load of extension_name
+// left registered. Registering the new ones under the same names would fail.
+// They are found by extension name, not capability_config, because a reinstall
+// from a replaced VEB loads a different library. Returns true, with
+// error_message set, if some are still registered.
+bool release_kept_vars(SERVICE_TYPE(registry) * registry,
+                       const std::string &extension_name,
+                       std::string &error_message) {
+  std::vector<RegisteredSessionVar> kept =
+      extract_registered_vars_if([&](const RegisteredSessionVar &rv) {
+        return rv.extension_name == extension_name;
+      });
+  if (kept.empty()) return false;
+
+  std::vector<RegisteredSessionVar> still_registered =
+      unregister_vars(registry, std::move(kept));
+  if (still_registered.empty()) return false;
+  restore_registered_vars(std::move(still_registered));
+  error_message = "Session variables of extension '" + extension_name +
+                  "' from an earlier install are still registered. Restart "
+                  "the server to install it again.";
+  LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
+  return true;
 }
 
 }  // namespace
@@ -306,6 +337,8 @@ bool on_populate_session_var(const PopulateContext &ctx,
     LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
     return true;
   }
+
+  if (release_kept_vars(registry, extension_name, error_message)) return true;
 
   for (uint32_t i = 0; i < list->var_count; i++) {
     const vef_session_var_desc_t *v = list->vars[i];

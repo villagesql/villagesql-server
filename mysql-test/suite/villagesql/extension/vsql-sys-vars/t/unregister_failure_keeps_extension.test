@@ -21,6 +21,8 @@
 
 call mtr.add_suppression("Could not unregister .* variable");
 call mtr.add_suppression("loaded until restart: some of its capabilities");
+call mtr.add_suppression("from an earlier install are still registered");
+call mtr.add_suppression("Failed to load VEF extension");
 
 SET PERSIST vsql_allow_preview_extensions = ON;
 

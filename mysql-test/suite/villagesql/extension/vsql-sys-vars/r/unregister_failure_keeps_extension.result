@@ -1,5 +1,7 @@
 call mtr.add_suppression("Could not unregister .* variable");
 call mtr.add_suppression("loaded until restart: some of its capabilities");
+call mtr.add_suppression("from an earlier install are still registered");
+call mtr.add_suppression("Failed to load VEF extension");
 SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_config_vars_test;
 INSTALL EXTENSION vsql_session_var_test;
@@ -84,6 +86,57 @@ VARIABLE_NAME	VARIABLE_VALUE
 vsql_usage_counter.add_calls	1
 vsql_usage_counter.null_calls	0
 SHOW GLOBAL STATUS;
+# Reinstalling while the variables still cannot be unregistered fails
+SET SESSION debug = '+d,villagesql_cannot_unregister_vars';
+INSTALL EXTENSION vsql_config_vars_test;
+ERROR HY000: Failed to load VEF extension 'vsql_config_vars_test': System variables of extension 'vsql_config_vars_test' from an earlier install are still registered. Restart the server to install it again.
+INSTALL EXTENSION vsql_session_var_test;
+ERROR HY000: Failed to load VEF extension 'vsql_session_var_test': Session variables of extension 'vsql_session_var_test' from an earlier install are still registered. Restart the server to install it again.
+INSTALL EXTENSION vsql_usage_counter;
+ERROR HY000: Failed to load VEF extension 'vsql_usage_counter': Status variables of extension 'vsql_usage_counter' from an earlier install are still registered. Restart the server to install it again.
+SET SESSION debug = '-d,villagesql_cannot_unregister_vars';
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS ORDER BY 1;
+EXTENSION_NAME
+SELECT @@global.vsql_config_vars_test.max_items;
+@@global.vsql_config_vars_test.max_items
+7
+SELECT @@global.vsql_session_var_test.session_int_var;
+@@global.vsql_session_var_test.session_int_var
+20
+SHOW GLOBAL STATUS LIKE 'vsql_usage_counter.%';
+Variable_name	Value
+vsql_usage_counter.add_calls	1
+vsql_usage_counter.null_calls	0
+# Once they can be, INSTALL releases them and registers the new ones
+INSTALL EXTENSION vsql_config_vars_test;
+INSTALL EXTENSION vsql_session_var_test;
+INSTALL EXTENSION vsql_usage_counter;
+SELECT @@global.vsql_config_vars_test.max_items;
+@@global.vsql_config_vars_test.max_items
+100
+SELECT @@global.vsql_config_vars_test.mode;
+@@global.vsql_config_vars_test.mode
+grant
+SELECT @@global.vsql_session_var_test.session_int_var;
+@@global.vsql_session_var_test.session_int_var
+20
+SHOW GLOBAL STATUS LIKE 'vsql_usage_counter.%';
+Variable_name	Value
+vsql_usage_counter.add_calls	1
+vsql_usage_counter.null_calls	0
+# on_change did not run for the SET after the uninstall: the last mode it
+# saw is still 2 (sync), not 0 (activate)
+SELECT vsql_config_vars_test.last_mode_change();
+vsql_config_vars_test.last_mode_change()
+2
+UNINSTALL EXTENSION vsql_config_vars_test;
+UNINSTALL EXTENSION vsql_session_var_test;
+UNINSTALL EXTENSION vsql_usage_counter;
+# Nothing is left registered
+SHOW GLOBAL STATUS LIKE 'vsql_usage_counter.%';
+Variable_name	Value
+SELECT @@global.vsql_config_vars_test.label;
+ERROR HY000: Unknown system variable 'vsql_config_vars_test.label'
 # A restart releases the libraries. Nothing reloads them.
 # restart
 SELECT @@global.vsql_config_vars_test.label;
@@ -175,6 +228,57 @@ VARIABLE_NAME	VARIABLE_VALUE
 vsql_usage_counter.add_calls	1
 vsql_usage_counter.null_calls	0
 SHOW GLOBAL STATUS;
+# Reinstalling while the variables still cannot be unregistered fails
+SET SESSION debug = '+d,villagesql_cannot_unregister_vars';
+INSTALL EXTENSION vsql_config_vars_test;
+ERROR HY000: Failed to load VEF extension 'vsql_config_vars_test': System variables of extension 'vsql_config_vars_test' from an earlier install are still registered. Restart the server to install it again.
+INSTALL EXTENSION vsql_session_var_test;
+ERROR HY000: Failed to load VEF extension 'vsql_session_var_test': Session variables of extension 'vsql_session_var_test' from an earlier install are still registered. Restart the server to install it again.
+INSTALL EXTENSION vsql_usage_counter;
+ERROR HY000: Failed to load VEF extension 'vsql_usage_counter': Status variables of extension 'vsql_usage_counter' from an earlier install are still registered. Restart the server to install it again.
+SET SESSION debug = '-d,villagesql_cannot_unregister_vars';
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS ORDER BY 1;
+EXTENSION_NAME
+SELECT @@global.vsql_config_vars_test.max_items;
+@@global.vsql_config_vars_test.max_items
+7
+SELECT @@global.vsql_session_var_test.session_int_var;
+@@global.vsql_session_var_test.session_int_var
+20
+SHOW GLOBAL STATUS LIKE 'vsql_usage_counter.%';
+Variable_name	Value
+vsql_usage_counter.add_calls	1
+vsql_usage_counter.null_calls	0
+# Once they can be, INSTALL releases them and registers the new ones
+INSTALL EXTENSION vsql_config_vars_test;
+INSTALL EXTENSION vsql_session_var_test;
+INSTALL EXTENSION vsql_usage_counter;
+SELECT @@global.vsql_config_vars_test.max_items;
+@@global.vsql_config_vars_test.max_items
+100
+SELECT @@global.vsql_config_vars_test.mode;
+@@global.vsql_config_vars_test.mode
+grant
+SELECT @@global.vsql_session_var_test.session_int_var;
+@@global.vsql_session_var_test.session_int_var
+20
+SHOW GLOBAL STATUS LIKE 'vsql_usage_counter.%';
+Variable_name	Value
+vsql_usage_counter.add_calls	1
+vsql_usage_counter.null_calls	0
+# on_change did not run for the SET after the uninstall: the last mode it
+# saw is still 2 (sync), not 0 (activate)
+SELECT vsql_config_vars_test.last_mode_change();
+vsql_config_vars_test.last_mode_change()
+2
+UNINSTALL EXTENSION vsql_config_vars_test;
+UNINSTALL EXTENSION vsql_session_var_test;
+UNINSTALL EXTENSION vsql_usage_counter;
+# Nothing is left registered
+SHOW GLOBAL STATUS LIKE 'vsql_usage_counter.%';
+Variable_name	Value
+SELECT @@global.vsql_config_vars_test.label;
+ERROR HY000: Unknown system variable 'vsql_config_vars_test.label'
 # A restart releases the libraries. Nothing reloads them.
 # restart
 SELECT @@global.vsql_config_vars_test.label;
