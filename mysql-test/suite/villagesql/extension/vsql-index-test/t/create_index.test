@@ -56,7 +56,7 @@ CREATE INDEX idx ON t (a) USING EXTENDED(vsql_index_test.dummy_index_hnsw) WITH 
 SHOW CREATE TABLE t;
 
 DROP TABLE t;
-CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_vector);
+CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_inline);
 
 # WITH standalone without USING EXTENDED -- exercises PT_index_with_options path directly
 CREATE INDEX idx ON t (a) WITH (M = 16);

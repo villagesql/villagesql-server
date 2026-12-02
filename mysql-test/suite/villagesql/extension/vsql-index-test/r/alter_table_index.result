@@ -33,13 +33,13 @@ t	CREATE TABLE `t` (
   KEY `idx` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`label` = 'l2', `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 DROP TABLE t;
-CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_vector);
+CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_inline);
 ALTER TABLE t ADD INDEX idx (a) WITH (M = 16);
 SHOW CREATE TABLE t;
 Table	Create Table
 t	CREATE TABLE `t` (
   `id` int NOT NULL,
-  `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
+  `a` vsql_index_test.dummy_type_inline DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx` (`a`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci

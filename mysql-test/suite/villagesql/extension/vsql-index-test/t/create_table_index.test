@@ -28,7 +28,7 @@ SHOW CREATE TABLE t3;
 DROP TABLE t3;
 
 # Inline WITH standalone -- exercises PT_index_with_options path in CREATE TABLE context
-CREATE TABLE t4 (id INT PRIMARY KEY, a dummy_type_vector, INDEX idx (a) WITH (M = 16));
+CREATE TABLE t4 (id INT PRIMARY KEY, a dummy_type_inline, INDEX idx (a) WITH (M = 16));
 SHOW CREATE TABLE t4;
 
 DROP TABLE t4;

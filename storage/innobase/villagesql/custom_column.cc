@@ -37,6 +37,7 @@
 #include "storage/innobase/include/dict0dd.h"
 #include "storage/innobase/include/dict0dict.h"
 #include "storage/innobase/include/dict0mem.h"
+#include "storage/innobase/include/fil0fil.h"
 #include "storage/innobase/include/ha_prototypes.h"
 #include "storage/innobase/include/log0chkp.h"
 #include "storage/innobase/include/mem0mem.h"
@@ -721,9 +722,11 @@ dberr_t Custom_column::insert_for_rebuild(const dict_table_t *old_table,
     mtr.set_log_mode(MTR_LOG_NO_REDO);
     mtr.set_flush_observer(observer);
 
+    ut_d(fil_space_inc_redo_skipped_count(new_table->space));
     Custom_column::Ref ref_val = Custom_column::EMPTY_REF;
     auto err = insert_in_column_store(col, &mtr, trx_id, field, ref_val);
     mtr_commit(&mtr);
+    ut_d(fil_space_dec_redo_skipped_count(new_table->space));
 
     if (err != DB_SUCCESS) {
       log_extended_error("Insert", new_table, nullptr, col->ind);
