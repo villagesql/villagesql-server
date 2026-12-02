@@ -1,0 +1,48 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR
+);
+INSERT INTO t VALUES
+(1, '[1,0,0,0]'),
+(2, '[2,0,0,0]'),
+(3, '[4,0,0,0]');
+# --- The build fails on the third row, with a reader on the table ---
+SET SESSION debug = '+d,custom_index_build_insert_fail';
+SET DEBUG_SYNC = 'innodb_inplace_alter_table_enter SIGNAL alter_started WAIT_FOR resume_alter';
+SET DEBUG_SYNC = 'merge_drop_index_after_abort SIGNAL lazy_drop';
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SET DEBUG_SYNC = 'now WAIT_FOR alter_started';
+SELECT COUNT(*) FROM t;
+COUNT(*)
+3
+SET DEBUG_SYNC = 'now SIGNAL resume_alter';
+ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+SET SESSION debug = '-d,custom_index_build_insert_fail';
+# --- The failed index was left in the cache to be dropped later ---
+SET DEBUG_SYNC = 'now WAIT_FOR lazy_drop TIMEOUT 1';
+SET DEBUG_SYNC = 'RESET';
+# --- New rows reuse the pages of the failed index ---
+SELECT COUNT(*) FROM t;
+COUNT(*)
+3072
+# --- Purge of the deleted rows ---
+DELETE FROM t WHERE id > 3;
+SELECT COUNT(*) FROM t;
+COUNT(*)
+3
+CHECK TABLE t;
+Table	Op	Msg_type	Msg_text
+test.t	check	status	OK
+# --- Retry succeeds and indexes every row ---
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SHOW CREATE TABLE t;
+Table	Create Table
+t	CREATE TABLE `t` (
+  `id` int NOT NULL,
+  `v` vsql_knn_index_test.kvector DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_v` (`v` `vsql_knn_index_test`.`kvec_profile_l2`) USING EXTENDED(`vsql_knn_index_test`.`kvec_l2`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
