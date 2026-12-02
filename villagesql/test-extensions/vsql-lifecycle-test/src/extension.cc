@@ -17,8 +17,10 @@
 //
 // The thread is controlled via the auto-registered monitor_enabled sys var.
 // Set vsql_lifecycle_test.monitor_enabled = ON to start the thread.
-// The thread appears in performance_schema.processlist as 'vef_worker'
-// with info 'vsql_lifecycle_test/monitor' while running.
+// The thread appears in performance_schema.processlist with info
+// 'vsql_lifecycle_test/monitor' while running. Its user shows as
+// 'system user': performance_schema.processlist substitutes that for any
+// non-singleton system thread, so the THD's 'vef_worker' user is not shown.
 
 #include <atomic>
 

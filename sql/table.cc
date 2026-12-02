@@ -6051,6 +6051,8 @@ bool TABLE::add_tmp_key(Field_map *key_parts, bool invisible,
   cur_key->name = s->key_names[keyno].name;
   cur_key->actual_flags = cur_key->flags = HA_GENERATED_KEY;
   cur_key->set_in_memory_estimate(IN_MEMORY_ESTIMATE_UNKNOWN);
+  // VillageSQL: the slot may have been vacated and trashed by move_tmp_key().
+  cur_key->custom_index_context = nullptr;
 
   KEY_PART_INFO *key_part_info = base_key_parts + key_part_offs;
 
@@ -6136,7 +6138,14 @@ void TABLE::move_tmp_key(int old_idx, bool modify_share) {
     const int new_idx = s->first_unused_tmp_key++;
     s->key_info[new_idx] = s->key_info[old_idx];
     TRASH(pointer_cast<void *>(s->key_info + old_idx), sizeof(KEY));
-    s->key_names[new_idx] = s->key_names[old_idx];
+    /*
+      Regenerate the key name from the new slot index instead of carrying
+      over the old name. add_tmp_key() names a new key after its slot, so a
+      later query block adding a key at old_idx would otherwise create a
+      duplicate name, which breaks name-based index lookup in the storage
+      engine when the temporary table is instantiated on disk.
+    */
+    sprintf(s->key_names[new_idx].name, "<auto_key%d>", new_idx);
     TRASH(pointer_cast<void *>(s->key_names + old_idx), sizeof(Key_name));
     s->key_info[new_idx].name = s->key_names[new_idx].name;
   }
