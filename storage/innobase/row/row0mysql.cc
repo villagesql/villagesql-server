@@ -4027,13 +4027,21 @@ dberr_t row_drop_table_for_mysql(const char *name, trx_t *trx, bool nonatomic,
   }
 
   using villagesql::innodb::Custom_index;
-  if (!table->is_temporary() && !file_per_table) {
+  if (!table->is_temporary()) {
     dict_sys_mutex_exit();
     for (dict_index_t *index = table->first_index();
          err == DB_SUCCESS && index != nullptr; index = index->next()) {
       if (Custom_index::is_custom(index)) {
+        // For file-per-table tablespaces, B-tree segments need not be freed
+        // because the entire tablespace is being dropped. Custom indexes must
+        // still be dropped, as cleanup may depend on extension-specific logic.
         err = Custom_index::drop(index, trx->id);
-        if (err != DB_SUCCESS || !index->has_mapping_btree()) continue;
+        if (err != DB_SUCCESS || file_per_table ||
+            !index->has_mapping_btree()) {
+          continue;
+        }
+      } else if (file_per_table) {
+        continue;
       }
       err = log_ddl->write_free_tree_log(trx, index, true);
     }
