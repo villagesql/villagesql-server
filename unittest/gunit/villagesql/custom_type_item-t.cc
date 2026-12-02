@@ -100,6 +100,7 @@ TEST_F(CustomTypeItemTest, ImplicitEncodingUpdatesLiteralMetadata) {
   EXPECT_EQ(literal->collation.collation, &my_charset_bin);
   EXPECT_EQ(literal->collation.derivation, DERIVATION_EXPLICIT);
   EXPECT_EQ(literal->collation.repertoire, MY_REPERTOIRE_UNICODE30);
+  EXPECT_EQ(literal->max_length, 2u);
   String buffer;
   String *encoded = literal->val_str(&buffer);
   ASSERT_NE(encoded, nullptr);
@@ -116,6 +117,7 @@ TEST_F(CustomTypeItemTest, ImplicitEncodingUpdatesLiteralMetadata) {
   EXPECT_EQ(invalid->collation.collation, &my_charset_utf8mb4_0900_ai_ci);
   EXPECT_EQ(invalid->collation.derivation, DERIVATION_COERCIBLE);
   EXPECT_EQ(invalid->collation.repertoire, MY_REPERTOIRE_ASCII);
+  EXPECT_EQ(invalid->max_length, 4u);
 }
 
 }  // namespace villagesql_unittest
