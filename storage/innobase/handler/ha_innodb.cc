@@ -2280,7 +2280,8 @@ int convert_error_code_to_mysql(dberr_t error, uint32_t flags, THD *thd) {
     case DB_IO_NO_PUNCH_HOLE_TABLESPACE:
       return HA_ERR_UNSUPPORTED;
     case DB_VILLAGESQL_ERROR:
-      if (thd) {
+      // A specific error was already raised if the THD is in error state.
+      if (thd && !thd->is_error()) {
         villagesql_error(
             "InnoDB: Custom type operation failed. See server"
             " error log for details.",

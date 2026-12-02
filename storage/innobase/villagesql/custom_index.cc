@@ -172,9 +172,8 @@ static void call_profile_binding(const dict_index_t *index, uint32_t key_pos,
   bool ok = call_vdf(binding, tc, args, nargs, &vdf_result);
   if (!ok) {
     error_msg[sizeof(error_msg) - 1] = '\0';
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Custom index function '" << binding.name
-        << "' failed: " << error_msg;
+    Report_error() << "Custom index function '" << binding.name
+                   << "' failed: " << error_msg;
   }
   *static_cast<double *>(result) = vdf_result.real_value;
 }
@@ -371,7 +370,7 @@ static bool vef_index_trx_is_visible_impl(vef_index_ref_t index_ref,
   const auto *index = static_cast<const dict_index_t *>(index_ref);
   const auto *view = static_cast<const ReadView *>(read_view);
   if (view == nullptr) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::DEFAULT, true)
         << "Extension asked for visibility with an uninitialized read view.";
     return true;
   }
@@ -416,9 +415,8 @@ static dberr_t parse_index_options(dict_index_t *index,
   if (intf.parse(param_arr, param_count, parsed, error_msg,
                  sizeof(error_msg))) {
     error_msg[sizeof(error_msg) - 1] = '\0';
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Error parsing custom index options for index " << index->name
-        << ": " << error_msg;
+    Report_error() << "Error parsing custom index options for index "
+                   << index->name << ": " << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
 
@@ -605,9 +603,8 @@ dberr_t Custom_index::attach(dict_index_t *index, const IndexContext *meta,
 
   auto ic = AcquireIndexContextClientManaged(meta);
   if (ic == nullptr) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::DEFAULT, true)
         << "Failed to acquire custom index context for index " << index->name;
-    ut_ad(false);
     return DB_VILLAGESQL_ERROR;
   }
 
@@ -636,6 +633,14 @@ dberr_t Custom_index::attach(dict_index_t *index, const IndexContext *meta,
   return DB_SUCCESS;
 }
 
+// Name of the key_pos'th field of the index, for error messages. The field is
+// already added to the index when its profile is added.
+static std::string key_column_name(const dict_index_t *index,
+                                   uint32_t key_pos) {
+  if (key_pos >= index->n_def) return "<unknown>";
+  return index->get_field(key_pos)->name();
+}
+
 dberr_t Custom_index::add_profile(dict_index_t *index,
                                   const IndexProfileDescriptor *profile,
                                   uint32_t key_pos) {
@@ -643,19 +648,19 @@ dberr_t Custom_index::add_profile(dict_index_t *index,
 
   auto ipd = AcquireIndexProfileDescriptorClientManaged(profile);
   if (ipd == nullptr) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::DEFAULT, true)
         << "Failed to acquire custom index profile for index " << index->name
-        << ", key position " << key_pos;
-    ut_ad(false);
+        << ", key column `" << key_column_name(index, key_pos) << "`";
     return DB_VILLAGESQL_ERROR;
   }
 
   Custom_index *custom_index = index->custom_index;
   ut_ad(key_pos == custom_index->key_profiles_.size());
   if (key_pos != custom_index->key_profiles_.size()) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::DEFAULT, true)
         << "Out-of-order custom index profile for index " << index->name
-        << ", key position " << key_pos << ", expected "
+        << ", key column `" << key_column_name(index, key_pos)
+        << "` at key position " << key_pos << ", expected "
         << custom_index->key_profiles_.size();
     return DB_VILLAGESQL_ERROR;
   }
@@ -754,7 +759,7 @@ dberr_t Custom_index::load_storage(dict_index_t *new_index) {
 
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (failed) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::BACKGROUND)
         << "Error loading custom index storage: " << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
@@ -823,7 +828,6 @@ void Custom_index::load_all(dict_table_t *table, const dd::Table *dd_table,
       LogVSQL(WARNING_LEVEL,
               "Cannot load custom index '%s' for table '%s' during recovery",
               index->name(), table->name.m_name);
-      ut_ad(false);
     }
   }
 }
@@ -851,11 +855,12 @@ dberr_t Custom_index::create(dict_index_t *index, trx_id_t trx_id) {
   // The index keys on column references, which only column storage provides.
   if (has_column_ref(index)) {
     for (uint32_t i = 0; i < index->n_user_defined_cols; i++) {
-      if (!index->get_field(i)->col->stored_by_extn()) {
-        ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-            << "Custom index " << index->name << " of table "
-            << index->table->name << " requires column storage for key"
-            << " column " << i;
+      const dict_col_t *col = index->get_field(i)->col;
+      if (!col->stored_by_extn()) {
+        Report_error() << "Custom index " << index->name << " of table "
+                       << index->table->name
+                       << " requires column storage for key column `"
+                       << index->table->get_col_name(col->ind) << "`";
         return DB_VILLAGESQL_ERROR;
       }
     }
@@ -893,8 +898,7 @@ dberr_t Custom_index::create(dict_index_t *index, trx_id_t trx_id) {
 
   if (failed) {
     error_msg[sizeof(error_msg) - 1] = '\0';
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Error creating custom index storage: " << error_msg;
+    Report_error() << "Error creating custom index storage: " << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
   index->custom_index->set_storage_ctx(storage);
@@ -915,8 +919,7 @@ dberr_t Custom_index::drop(dict_index_t *index, trx_id_t trx_id) {
 
   if (failed) {
     error_msg[sizeof(error_msg) - 1] = '\0';
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Error dropping custom index storage: " << error_msg;
+    Report_error() << "Error dropping custom index storage: " << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
   return DB_SUCCESS;
@@ -1000,8 +1003,7 @@ dberr_t Custom_index::insert(dict_index_t *index, trx_id_t trx_id,
   auto *storage_ctx = custom_index->storage_ctx();
 
   if (!storage_ctx) {
-    ut_ad(false);
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::DEFAULT, true)
         << "Custom index storage context is not initialized.";
     return DB_VILLAGESQL_ERROR;
   }
@@ -1031,8 +1033,8 @@ dberr_t Custom_index::insert(dict_index_t *index, trx_id_t trx_id,
 
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (failed) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Error inserting into custom index storage: " << error_msg;
+    Report_error() << "Error inserting into custom index storage: "
+                   << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
 
@@ -1203,8 +1205,7 @@ dberr_t Custom_index::mark_delete(dict_index_t *index, trx_id_t trx_id,
   auto *storage_ctx = custom_index->storage_ctx();
 
   if (!storage_ctx) {
-    ut_ad(false);
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::DEFAULT, true)
         << "Custom index storage context is not initialized.";
     return DB_VILLAGESQL_ERROR;
   }
@@ -1234,8 +1235,8 @@ dberr_t Custom_index::mark_delete(dict_index_t *index, trx_id_t trx_id,
       pkey_columns.data(), true, error_msg, sizeof(error_msg));
   if (failed) {
     error_msg[sizeof(error_msg) - 1] = '\0';
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Error marking custom index entry as deleted: " << error_msg;
+    Report_error() << "Error marking custom index entry as deleted: "
+                   << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
   return DB_SUCCESS;
@@ -1318,10 +1319,9 @@ dberr_t Custom_index::purge(dict_index_t *index, purge_node_t *node,
   auto *storage_ctx = custom_index->storage_ctx();
 
   if (!storage_ctx) {
-    ut_ad(false);
     uint64_t suppressed = 0;
     if (purge_error_log_allowed(suppressed)) {
-      ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+      Report_error(Err_origin::BACKGROUND)
           << "Custom index storage context is not initialized."
           << purge_error_suppressed_note(suppressed);
     }
@@ -1358,7 +1358,7 @@ dberr_t Custom_index::purge(dict_index_t *index, purge_node_t *node,
     error_msg[sizeof(error_msg) - 1] = '\0';
     uint64_t suppressed = 0;
     if (purge_error_log_allowed(suppressed)) {
-      ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+      Report_error(Err_origin::BACKGROUND)
           << "Error purging custom index entry: " << error_msg
           << purge_error_suppressed_note(suppressed);
     }
@@ -1391,7 +1391,7 @@ dberr_t Custom_index::rollback_missing_entry(const dict_index_t *index,
                                              const dtuple_t *entry) {
   if (!is_custom(index)) return DB_SUCCESS;
 
-  ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+  Report_error(Err_origin::BACKGROUND)
       << "Mapping B-tree record in index " << index->name << " of table "
       << index->table->name << " was not found on rollback: " << *entry;
   return DB_VILLAGESQL_ERROR;
@@ -1407,8 +1407,7 @@ dberr_t Custom_index::rollback(dict_index_t *index, trx_id_t trx_id,
   auto *storage_ctx = custom_index->storage_ctx();
 
   if (!storage_ctx) {
-    ut_ad(false);
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::BACKGROUND)
         << "Custom index storage context is not initialized.";
     return DB_VILLAGESQL_ERROR;
   }
@@ -1459,7 +1458,7 @@ dberr_t Custom_index::rollback(dict_index_t *index, trx_id_t trx_id,
 
   if (failed) {
     error_msg[sizeof(error_msg) - 1] = '\0';
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::BACKGROUND)
         << "Error rolling back custom index entry: " << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
@@ -1474,8 +1473,7 @@ dberr_t Custom_index::fill_profile(const row_prebuilt_t *prebuilt,
                                    page_cur_mode_t) {
   // TODO(villagesql-indexing): Support scans for other types based on mode.
   if (!prebuilt->is_knn_query()) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Custom index scan is supported only for KNN queries.";
+    Report_error() << "Custom index scan is supported only for KNN queries.";
     return DB_VILLAGESQL_ERROR;
   }
 
@@ -1491,10 +1489,9 @@ dberr_t Custom_index::fill_profile(const row_prebuilt_t *prebuilt,
     }
   }
   if (order_fn == nullptr) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Custom index profile '" << profile->extension_name() << "."
-        << profile->profile_name() << "' has no ORDER function " << fn_id
-        << ".";
+    Report_error() << "Custom index profile '" << profile->extension_name()
+                   << "." << profile->profile_name()
+                   << "' has no ORDER function " << fn_id << ".";
     return DB_VILLAGESQL_ERROR;
   }
 
@@ -1870,15 +1867,13 @@ static void fetch_pkey_from_mapping_btree(
 static dberr_t check_row_search_conditions(const row_prebuilt_t *prebuilt,
                                            ulint match_mode, bool is_mvcc) {
   auto unsupported = [](const char *what) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Custom index doesn't support " << what << ".";
+    Report_error() << "Custom index doesn't support " << what << ".";
     return DB_VILLAGESQL_ERROR;
   };
 
   ut_ad(is_mvcc);
   if (!is_mvcc) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Custom index is not supported for intrinsic tables.";
+    Report_error() << "Custom index is not supported for intrinsic tables.";
     return DB_VILLAGESQL_ERROR;
   }
 
@@ -1938,9 +1933,9 @@ dberr_t Custom_index::row_search(byte *buf, page_cur_mode_t mode,
 
   auto failed = [&](const char *op, bool print_mesg = false) {
     error_msg[sizeof(error_msg) - 1] = '\0';
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Custom index fetch operation: " << op << " :failed"
-        << (print_mesg ? ": " : ".") << (print_mesg ? error_msg : "");
+    Report_error() << "Custom index fetch operation: " << op << " :failed"
+                   << (print_mesg ? ": " : ".")
+                   << (print_mesg ? error_msg : "");
     return DB_VILLAGESQL_ERROR;
   };
 
@@ -2160,7 +2155,7 @@ void Custom_index::free_all(dict_index_t *index) {
           intf.unload(custom_index->index_ctx(), custom_index->storage_ctx(),
                       error_msg, sizeof(error_msg))) {
         error_msg[sizeof(error_msg) - 1] = '\0';
-        ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+        Report_error(Err_origin::BACKGROUND)
             << "Error unloading custom index storage: " << error_msg;
       }
     }
