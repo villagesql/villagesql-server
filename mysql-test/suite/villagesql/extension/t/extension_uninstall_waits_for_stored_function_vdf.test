@@ -1,0 +1,56 @@
+# A statement that calls a stored function whose body calls an extension's
+# VDF must wait for an UNINSTALL EXTENSION of that extension, and fail once
+# the UNINSTALL commits.
+#
+# Today the stored function's statements run in prelocked mode, which skips
+# Metadata_modifier::process_calls(), and the outer statement's
+# croutines_list does not include the VDFs in the function body. So the
+# statement takes no extension lock and runs while UNINSTALL holds its X
+# lock. This test pins the desired behavior.
+
+--source include/villagesql/not_implemented.inc
+
+--source include/have_debug.inc
+--source include/have_debug_sync.inc
+--source include/count_sessions.inc
+--source include/villagesql/install_complex_extension.inc
+
+CREATE FUNCTION f_body() RETURNS DOUBLE DETERMINISTIC
+  RETURN complex_abs(COMPLEX::from_string('(3,4)'));
+SELECT f_body() AS a;
+
+connect (con_uninstall,localhost,root,,test);
+connect (con_call,localhost,root,,test);
+
+connection con_uninstall;
+SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
+--send UNINSTALL EXTENSION vsql_complex
+
+connection default;
+SET DEBUG_SYNC = 'now WAIT_FOR checked';
+
+connection con_call;
+--send SELECT f_body() AS a
+
+connection default;
+let $wait_condition =
+  SELECT COUNT(*) = 1 FROM information_schema.processlist
+  WHERE state = 'Waiting for extension metadata lock'
+    AND info LIKE 'SELECT f_body()%';
+--source include/wait_condition.inc
+SET DEBUG_SYNC = 'now SIGNAL go';
+
+connection con_uninstall;
+--reap
+
+connection con_call;
+--replace_regex /custom function '[^']*'/custom function 'FUNCTION'/
+--error ER_VILLAGESQL_GENERIC_ERROR
+--reap
+
+connection default;
+DROP FUNCTION f_body;
+disconnect con_uninstall;
+disconnect con_call;
+SET DEBUG_SYNC = 'RESET';
+--source include/wait_until_count_sessions.inc
