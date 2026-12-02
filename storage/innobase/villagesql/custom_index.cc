@@ -1061,7 +1061,7 @@ dberr_t Custom_index::log_free_check(
 
 bool Custom_index::supports_online(Alter_inplace_info *ha_alter_info,
                                    const dict_table_t *table) {
-  // TODO(villagesql): Enable online DDL for custom index.
+  // TODO(villagesql-indexing): Enable online DDL for custom index.
   bool custom = false;
 
   for (const dict_index_t *index = table->first_index();
@@ -1288,6 +1288,11 @@ bool Custom_index::has_pending_entry(const dict_table_t *table,
        index != nullptr; index = index->next()) {
     if (!is_custom(index) || !index->has_mapping_btree()) continue;
 
+    // Skip an uncommitted index.
+    // TODO(villagesql-indexing): Also check the online status when online
+    // custom index builds are supported.
+    if (!index->is_committed()) continue;
+
     // The mapping record is found by the column reference only if the index
     // stores column references, in its first key column.
     const auto &intf = index->custom_index->interface();
@@ -1302,6 +1307,18 @@ bool Custom_index::has_pending_entry(const dict_table_t *table,
 dberr_t Custom_index::purge(dict_index_t *index, purge_node_t *node,
                             const dtuple_t *entry, bool *skip_index) {
   *skip_index = !index->has_mapping_btree();
+
+  // An index that has not been committed is either being built or its build
+  // failed. In the latter case, it remains in the cache until it can be dropped
+  // after its pages are freed. Such an index has no entries to purge, either
+  // in the extension or in the mapping B-tree.
+  // TODO(villagesql-indexing): Also check the online status under the index
+  // lock, as row_purge_remove_sec_if_poss_leaf does, when online custom index
+  // builds are supported.
+  if (!index->is_committed()) {
+    *skip_index = true;
+    return DB_SUCCESS;
+  }
 
   Custom_index *custom_index = index->custom_index;
   const auto &intf = custom_index->interface();

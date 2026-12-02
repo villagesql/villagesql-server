@@ -1,0 +1,74 @@
+# Purge after a failed CREATE INDEX, with another connection holding a handle
+# on the table.
+#
+# When the table has other open handles, the rollback of the failed build
+# cannot drop the index at once. The index stays in the dictionary cache as an
+# aborted index, while its B-tree pages are already free. New rows reuse those
+# pages. Purge of the rows must not search the mapping B-tree of the aborted
+# index when it decides whether the column data can be freed.
+
+--source include/have_debug.inc
+--source include/have_debug_sync.inc
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  v KVECTOR
+);
+INSERT INTO t VALUES
+  (1, '[1,0,0,0]'),
+  (2, '[2,0,0,0]'),
+  (3, '[4,0,0,0]');
+
+# The build of a custom index takes an exclusive MDL lock while it prepares,
+# which closes the handles of other connections, and then allows readers. A
+# reader that opens the table after that keeps it open during the build.
+--connect (con1, localhost, root,,)
+--connection default
+
+--echo # --- The build fails on the third row, with a reader on the table ---
+SET SESSION debug = '+d,custom_index_build_insert_fail';
+SET DEBUG_SYNC = 'innodb_inplace_alter_table_enter SIGNAL alter_started WAIT_FOR resume_alter';
+SET DEBUG_SYNC = 'merge_drop_index_after_abort SIGNAL lazy_drop';
+--send CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2)
+
+--connection con1
+SET DEBUG_SYNC = 'now WAIT_FOR alter_started';
+SELECT COUNT(*) FROM t;
+SET DEBUG_SYNC = 'now SIGNAL resume_alter';
+
+--connection default
+--error ER_VILLAGESQL_GENERIC_ERROR
+--reap
+SET SESSION debug = '-d,custom_index_build_insert_fail';
+
+--echo # --- The failed index was left in the cache to be dropped later ---
+SET DEBUG_SYNC = 'now WAIT_FOR lazy_drop TIMEOUT 1';
+SET DEBUG_SYNC = 'RESET';
+
+--echo # --- New rows reuse the pages of the failed index ---
+--let $off= 10
+while ($off <= 5120)
+{
+  --disable_query_log
+  --eval INSERT INTO t SELECT id + $off, v FROM t
+  --enable_query_log
+  --let $off= `SELECT $off * 2`
+}
+SELECT COUNT(*) FROM t;
+
+--echo # --- Purge of the deleted rows ---
+DELETE FROM t WHERE id > 3;
+--source include/villagesql/wait_innodb_history_purged.inc
+
+--disconnect con1
+SELECT COUNT(*) FROM t;
+CHECK TABLE t;
+
+--echo # --- Retry succeeds and indexes every row ---
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SHOW CREATE TABLE t;
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
