@@ -207,7 +207,7 @@ void Custom_column::load(dict_table_t *table, dict_col_t *col,
 
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (err) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::BACKGROUND)
         << "Error loading extended column store: " << error_msg;
     col->custom_column->set_storage_ctx(nullptr);
   } else {
@@ -226,7 +226,7 @@ void Custom_column::free_all(dict_table_t *table) {
         if (intf && intf->unload(custom_column->storage_ctx(), error_msg,
                                  sizeof(error_msg))) {
           error_msg[sizeof(error_msg) - 1] = '\0';
-          ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+          Report_error(Err_origin::BACKGROUND)
               << "Error unloading extended column store: " << error_msg;
         }
       }
@@ -342,6 +342,7 @@ void Custom_column::load_all(dict_table_t *table) {
 }
 
 void Custom_column::load_resurrected() {
+  Background_guard background;
   std::vector<dict_table_t *> tables;
   dict_sys_mutex_enter();
   for (auto table : dict_sys->table_LRU.removable()) {
@@ -369,6 +370,25 @@ void Custom_column::load_resurrected() {
   }
 }
 
+static thread_local uint32_t background_depth = 0;
+
+Background_guard::Background_guard() { background_depth++; }
+
+Background_guard::~Background_guard() { background_depth--; }
+
+Report_error::~Report_error() {
+  const std::string msg = m_oss.str();
+  bool raised = false;
+  if (m_origin != Err_origin::BACKGROUND && background_depth == 0 &&
+      current_thd != nullptr) {
+    villagesql_error("%s", MYF(0), msg.c_str());
+    raised = true;
+  }
+  if (!raised || m_force_log) {
+    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE) << msg;
+  }
+}
+
 bool purge_error_log_allowed(uint64_t &suppressed) {
   static ib::Throttler throttler{std::chrono::seconds{60}};
   static std::atomic<uint64_t> n_suppressed{0};
@@ -391,7 +411,8 @@ std::string purge_error_suppressed_note(uint64_t suppressed) {
 }
 
 static void log_extended_error(const char *operation, const dict_table_t *table,
-                               const dict_index_t *index, uint32_t field_num) {
+                               const dict_index_t *index, uint32_t field_num,
+                               Err_origin origin = Err_origin::DEFAULT) {
   if (table == nullptr) {
     ut_a(index);
     dict_field_t *ind_field = index->get_field(field_num);
@@ -406,10 +427,10 @@ static void log_extended_error(const char *operation, const dict_table_t *table,
 
   table->get_table_name(schema_name, table_name);
 
-  ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-      << "Failed custom column store operation: " << operation
-      << ", schema: " << schema_name << ", table: " << table_name
-      << ", column: " << table->get_col_name(field_num);
+  Report_error(origin) << "Failed custom column store operation: " << operation
+                       << ", schema: " << schema_name
+                       << ", table: " << table_name
+                       << ", column: " << table->get_col_name(field_num);
 }
 
 void Custom_column::save_ref(dict_col_t *col, dd::Column *dd_col) {
@@ -420,7 +441,7 @@ void Custom_column::save_ref(dict_col_t *col, dd::Column *dd_col) {
 
   auto &custom_column = col->custom_column;
   if (!custom_column->storage_ctx()) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::BACKGROUND)
         << "dd_write: Uninitialized custom column store";
     return;
   }
@@ -455,8 +476,7 @@ static dberr_t create_column_storage(const dict_col_t *col, mem_heap_t *heap,
 
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (failed) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Error creating custom column store: " << error_msg;
+    Report_error() << "Error creating custom column store: " << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
   custom_column->set_storage_ctx(ctx);
@@ -486,7 +506,7 @@ static dberr_t drop_column_storage(const dict_col_t *col, trx_id_t trx_id) {
 
   auto &custom_column = col->custom_column;
   if (!custom_column->storage_ctx()) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::DEFAULT, /*force_log=*/true)
         << "Drop: Uninitialized custom column store";
     return DB_VILLAGESQL_ERROR;
   }
@@ -500,8 +520,7 @@ static dberr_t drop_column_storage(const dict_col_t *col, trx_id_t trx_id) {
 
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (failed) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Error dropping custom column store: " << error_msg;
+    Report_error() << "Error dropping custom column store: " << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
   return DB_SUCCESS;
@@ -533,14 +552,13 @@ static dberr_t insert_in_column_store(const dict_col_t *col, mtr_t *mtr,
   col_data.length = static_cast<uint32_t>(col_data_len);
 
   if (!col_data.data || col_data.length == 0) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Insert: Invalid custom column data";
+    Report_error() << "Insert: Invalid custom column data";
     return DB_VILLAGESQL_ERROR;
   }
 
   auto &custom_column = col->custom_column;
   if (!custom_column->storage_ctx()) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::DEFAULT, /*force_log=*/true)
         << "Insert: Uninitialized custom column store";
     return DB_VILLAGESQL_ERROR;
   }
@@ -555,8 +573,8 @@ static dberr_t insert_in_column_store(const dict_col_t *col, mtr_t *mtr,
 
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (failed) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Error inserting data into custom column store: " << error_msg;
+    Report_error() << "Error inserting data into custom column store: "
+                   << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
   return DB_SUCCESS;
@@ -700,8 +718,7 @@ dberr_t Custom_column::insert_for_rebuild(const dict_table_t *old_table,
     ulint len = dfield_get_len(field);
     auto err = allocate_fetch(old_table, old_col, data, len, data_heap);
     if (err != DB_SUCCESS) {
-      ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-          << "DDL rebuild: Custom column allocate and fetch failed";
+      Report_error() << "DDL rebuild: Custom column allocate and fetch failed";
       return err;
     }
     dfield_set_data(field, data, len);
@@ -746,7 +763,8 @@ static dberr_t mark_in_column_store(dict_col_t *col, mtr_t *mtr,
                                     bool del_mark) {
   auto &custom_column = col->custom_column;
   if (!custom_column->storage_ctx()) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(del_mark ? Err_origin::DEFAULT : Err_origin::BACKGROUND,
+                 /*force_log=*/true)
         << (del_mark ? "Delete" : "Un-Delete")
         << ": Uninitialized custom column store.";
     return DB_VILLAGESQL_ERROR;
@@ -761,7 +779,7 @@ static dberr_t mark_in_column_store(dict_col_t *col, mtr_t *mtr,
 
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (failed) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(del_mark ? Err_origin::DEFAULT : Err_origin::BACKGROUND)
         << (del_mark ? "Delete" : "Un-Delete")
         << ": Error marking data in custom column store: " << error_msg;
     return DB_VILLAGESQL_ERROR;
@@ -788,7 +806,7 @@ static dberr_t mark_impl(const dict_index_t *index, uint32_t index_field_num,
   Custom_column::Ref ref_val = data_field->get_extended_ref();
 
   if (ref_val == Custom_column::EMPTY_REF) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::DEFAULT, /*force_log=*/true)
         << "Delete: Invalid custom column reference.";
     return DB_VILLAGESQL_ERROR;
   }
@@ -839,7 +857,9 @@ dberr_t Custom_column::mark_delete(const dict_table_t *table, trx_id_t trx_id,
     error = mark_impl(index, index_i, field, trx_id, del_mark);
 
     if (error != DB_SUCCESS) {
-      log_extended_error("Delete", nullptr, index, index_i);
+      log_extended_error(
+          "Delete", nullptr, index, index_i,
+          del_mark ? Err_origin::DEFAULT : Err_origin::BACKGROUND);
       break;
     }
   }
@@ -899,11 +919,10 @@ static dberr_t purge_in_column_store(const dict_col_t *col, mtr_t *mtr,
 
   auto &custom_column = col->custom_column;
   if (!custom_column->storage_ctx()) {
-    ut_ad(false);
     uint64_t suppressed = 0;
     logged = !is_purge || purge_error_log_allowed(suppressed);
     if (logged) {
-      ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+      Report_error(Err_origin::BACKGROUND)
           << "Purge: Uninitialized custom column store."
           << purge_error_suppressed_note(suppressed);
     }
@@ -921,7 +940,7 @@ static dberr_t purge_in_column_store(const dict_col_t *col, mtr_t *mtr,
     uint64_t suppressed = 0;
     logged = !is_purge || purge_error_log_allowed(suppressed);
     if (logged) {
-      ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+      Report_error(Err_origin::BACKGROUND)
           << "Purge: Error freeing data in custom column store: " << error_msg
           << purge_error_suppressed_note(suppressed);
     }
@@ -1011,7 +1030,8 @@ dberr_t Custom_column::purge_updated(const dict_table_t *table, trx_id_t trx_id,
 
     if (error != DB_SUCCESS) {
       if (logged) {
-        log_extended_error("Remove Updated", nullptr, index, index_i);
+        log_extended_error("Remove Updated", nullptr, index, index_i,
+                           Err_origin::BACKGROUND);
       }
       break;
     }
@@ -1101,7 +1121,8 @@ static dberr_t purge_impl(const dict_table_t *table, const upd_t *upd,
     if (error != DB_SUCCESS) {
       mtr_commit(&mtr);
       if (logged) {
-        log_extended_error("Remove", nullptr, index, index_i);
+        log_extended_error("Remove", nullptr, index, index_i,
+                           Err_origin::BACKGROUND);
       }
       break;
     }
@@ -1232,7 +1253,7 @@ dberr_t Custom_column::fetch(const dict_table_t *table, const dict_col_t *col,
 
   auto &custom_column = col->custom_column;
   if (!custom_column->storage_ctx()) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+    Report_error(Err_origin::DEFAULT, /*force_log=*/true)
         << "Fetch: Uninitialized custom column store.";
     memset(dest, 0, dest_len);
     return DB_VILLAGESQL_ERROR;
@@ -1254,16 +1275,15 @@ dberr_t Custom_column::fetch(const dict_table_t *table, const dict_col_t *col,
                    &trx_ref, &delete_trx_ref, error_msg, sizeof(error_msg));
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (!failed && col_data.length != dest_len) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Fetch: Invalid custom data length: " << col_data.length
-        << ", expected length: " << dest_len;
+    Report_error() << "Fetch: Invalid custom data length: " << col_data.length
+                   << ", expected length: " << dest_len;
     failed = true;
   }
 
   if (failed) {
     mtr_commit(&mtr);
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Error fetching data from custom column store: " << error_msg;
+    Report_error() << "Error fetching data from custom column store: "
+                   << error_msg;
     log_extended_error("Fetch", table, nullptr, col->ind);
 
     memset(dest, 0, dest_len);
@@ -1345,8 +1365,7 @@ dberr_t Custom_column::allocate_fetch(const dict_table_t *table,
   auto *new_data = static_cast<byte *>(mem_heap_alloc(heap, new_len));
 
   if (new_data == nullptr) {
-    ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Fetch: Failed to allocate " << new_len << " bytes";
+    Report_error() << "Fetch: Failed to allocate " << new_len << " bytes";
     log_extended_error("Fetch", table, nullptr, col->ind);
     return DB_VILLAGESQL_ERROR;
   }
