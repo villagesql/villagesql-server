@@ -1,0 +1,70 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v  KVECTOR
+);
+CREATE INDEX idx_lp ON t (v kvec_profile_lp)
+USING EXTENDED(vsql_knn_index_test.kvec_lp);
+INSERT INTO t VALUES
+(1, '[3,0,0,0]'),
+(2, '[2,2,0,0]'),
+(3, '[1,1,1,1.5]'),
+(4, '[0,0,0,3.5]');
+SET @begins = vsql_knn_index_test.kvec_scan_begin_count();
+# L2 order: 3, 2, 1, 4
+SELECT id, ROUND(vsql_knn_index_test.kvec_lp_l2_distance(v, '[0,0,0,0]'), 2) AS d
+FROM t ORDER BY vsql_knn_index_test.kvec_lp_l2_distance(v, '[0,0,0,0]')
+LIMIT 4;
+id	d
+3	2.29
+2	2.83
+1	3
+4	3.5
+# L1 order: 1, 4, 2, 3
+SELECT id, ROUND(vsql_knn_index_test.kvec_lp_l1_distance(v, '[0,0,0,0]'), 2) AS d
+FROM t ORDER BY vsql_knn_index_test.kvec_lp_l1_distance(v, '[0,0,0,0]')
+LIMIT 4;
+id	d
+1	3
+4	3.5
+2	4
+3	4.5
+# Both queries were KNN scans of idx_lp
+SELECT vsql_knn_index_test.kvec_scan_begin_count() - @begins AS knn_scans;
+knn_scans
+2
+# A prepared statement ordered by L1, executed twice: 1, 4, 2, 3
+PREPARE p FROM 'SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_lp_l1_distance(v, ?) LIMIT 4';
+SET @q = '[0,0,0,0]';
+SET @begins = vsql_knn_index_test.kvec_scan_begin_count();
+EXECUTE p USING @q;
+id
+1
+4
+2
+3
+EXECUTE p USING @q;
+id
+1
+4
+2
+3
+SELECT vsql_knn_index_test.kvec_scan_begin_count() - @begins AS knn_scans;
+knn_scans
+2
+DEALLOCATE PREPARE p;
+# DELETE ordered by L1 deletes the L1-nearest row, 1 (the L2-nearest is 3)
+SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED;
+SET @begins = vsql_knn_index_test.kvec_scan_begin_count();
+DELETE FROM t
+ORDER BY vsql_knn_index_test.kvec_lp_l1_distance(v, '[0,0,0,0]') LIMIT 1;
+SELECT vsql_knn_index_test.kvec_scan_begin_count() - @begins AS knn_scans;
+knn_scans
+1
+SELECT id FROM t ORDER BY id;
+id
+2
+3
+4
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;

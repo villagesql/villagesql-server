@@ -2922,12 +2922,14 @@ int handler::ha_index_init(uint idx, bool sorted) {
 }
 
 int handler::ha_knn_index_init(uint idx, const uchar *key, uint length,
-                               ha_rows limit, bool limit_is_exact) {
+                               ha_rows limit, bool limit_is_exact,
+                               uint32_t order_fn_id) {
   int result;
   DBUG_TRACE;
   assert(table_share->tmp_table != NO_TMP_TABLE || m_lock_type != F_UNLCK);
   assert(inited == NONE);
-  if (!(result = knn_index_init(idx, key, length, limit, limit_is_exact)))
+  if (!(result = knn_index_init(idx, key, length, limit, limit_is_exact,
+                                order_fn_id)))
     inited = INDEX;
   mrr_have_range = false;
   end_range = nullptr;
