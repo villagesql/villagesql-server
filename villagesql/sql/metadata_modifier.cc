@@ -246,6 +246,20 @@ bool Metadata_modifier::add_indexes(THD *thd [[maybe_unused]], const char *db,
     if (!key->key_create_info.custom_index_type.str) continue;
 
     const KEY_CREATE_INFO &kci = key->key_create_info;
+    if (kci.custom_index_params) {
+      for (const IndexWithParam &param : *kci.custom_index_params) {
+        const char *error = TypeParameters::text_error(
+            std::string_view(param.key.str, param.key.length));
+        if (!error && param.is_string)
+          error = TypeParameters::text_error(
+              std::string_view(param.value.str.str, param.value.str.length));
+        if (error) {
+          villagesql_error("Invalid custom index parameters: %s", MYF(0),
+                           error);
+          return true;
+        }
+      }
+    }
 
     std::string ext_name = kci.custom_index_extension.str
                                ? std::string(kci.custom_index_extension.str,

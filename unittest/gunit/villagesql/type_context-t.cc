@@ -576,7 +576,7 @@ TEST_F(TypeParametersTest, FromJsonRejectsMalformedMetadata) {
 
 // Quotes, backslashes, newlines and Unicode must survive JSON storage.
 TEST_F(TypeParametersTest, JsonRoundTripsEscapedUtf8) {
-  auto original = villagesql::TypeParameters::from_raw("a=É😀\"\\\n");
+  auto original = villagesql::TypeParameters::from_raw("a=É漢字\"\\\n");
   ASSERT_FALSE(original.has_error());
   auto restored = villagesql::TypeParameters::from_json(original.to_json());
   EXPECT_FALSE(restored.has_error());
@@ -603,6 +603,35 @@ TEST_F(TypeParametersTest, RejectsMalformedUtf8AndNulBeforeAbi) {
     EXPECT_EQ(params.key_data(), nullptr);
     EXPECT_EQ(params.value_data(), nullptr);
   }
+}
+
+TEST_F(TypeParametersTest, Utf8mb3NamesAndValuesRoundTrip) {
+  for (const std::string &text :
+       {std::string("ASCII"), std::string("café"), std::string("漢字"),
+        std::string("\xef\xbf\xbf")}) {
+    auto params = villagesql::TypeParameters::from_raw(text + "=" + text);
+    ASSERT_FALSE(params.has_error()) << text;
+    EXPECT_EQ(villagesql::TypeParameters::from_json(params.to_json()), params);
+  }
+}
+
+TEST_F(TypeParametersTest, RejectsSupplementaryNamesAndValues) {
+  for (const std::string &text :
+       {std::string("\xf0\x90\x80\x80"), std::string("😀"), std::string("𠮷"),
+        std::string("\xf4\x8f\xbf\xbf")}) {
+    EXPECT_TRUE(villagesql::TypeParameters::from_raw(text + "=x").has_error());
+    EXPECT_TRUE(villagesql::TypeParameters::from_raw("x=" + text).has_error());
+    EXPECT_TRUE(
+        villagesql::TypeParameters::from_json("{\"" + text + "\":\"x\"}")
+            .has_error());
+    EXPECT_TRUE(
+        villagesql::TypeParameters::from_json("{\"x\":\"" + text + "\"}")
+            .has_error());
+  }
+  EXPECT_TRUE(villagesql::TypeParameters::from_json(R"({"x":"\ud83d\ude00"})")
+                  .has_error());
+  EXPECT_TRUE(villagesql::TypeParameters::from_json(R"({"\ud840\udfb7":"x"})")
+                  .has_error());
 }
 
 // Copying or moving invalid parameters must preserve their error.
@@ -659,9 +688,9 @@ TEST_F(TypeParametersTest, DuplicateKeysUseParameterCollation) {
 // Trimming, lowercasing and sorting must preserve accents and emoji.
 TEST_F(TypeParametersTest, PreservesNormalizationPolicy) {
   auto params =
-      villagesql::TypeParameters::from_raw(" MÉTRIC = COSINE , label = É😀 ");
+      villagesql::TypeParameters::from_raw(" MÉTRIC = COSINE , label = É漢字 ");
   EXPECT_FALSE(params.has_error());
-  EXPECT_EQ(params.str(), "label=é😀,métric=cosine");
+  EXPECT_EQ(params.str(), "label=é漢字,métric=cosine");
 }
 
 // The escaping is JSON's own, so any JSON parser can read the stored form.

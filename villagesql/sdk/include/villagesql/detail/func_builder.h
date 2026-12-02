@@ -1033,7 +1033,7 @@ struct IntrinsicDefaultWithCacheWrapper {
   }
 };
 
-// Require valid UTF-8 without embedded NUL: ABI strings end at the first NUL.
+// Require valid utf8mb3 without embedded NUL: ABI strings end at the first NUL.
 inline bool valid_type_parameter_text(std::string_view text) {
   size_t i = 0;
   while (i < text.size()) {
@@ -1051,10 +1051,6 @@ inline bool valid_type_parameter_text(std::string_view text) {
       remaining = 2;
       codepoint = first & 0x0f;
       minimum = 0x800;
-    } else if (first >= 0xf0 && first <= 0xf4) {
-      remaining = 3;
-      codepoint = first & 0x07;
-      minimum = 0x10000;
     } else {
       return false;
     }
@@ -1064,7 +1060,7 @@ inline bool valid_type_parameter_text(std::string_view text) {
       if ((next & 0xc0) != 0x80) return false;
       codepoint = (codepoint << 6) | (next & 0x3f);
     }
-    if (codepoint < minimum || codepoint > 0x10ffff ||
+    if (codepoint < minimum || codepoint > 0xffff ||
         (codepoint >= 0xd800 && codepoint <= 0xdfff))
       return false;
   }
@@ -1082,7 +1078,7 @@ inline bool serialize_type_params(
   for (const auto &[key, value] : params) {
     if (!valid_type_parameter_text(key) || !valid_type_parameter_text(value)) {
       snprintf(error_msg, VEF_MAX_ERROR_LEN,
-               "%s: type parameters must be valid UTF-8 without embedded NUL",
+               "%s: type parameters must be valid utf8mb3 without embedded NUL",
                op_name);
       return true;
     }

@@ -873,6 +873,7 @@ constexpr auto PVEC =
 //                             real one; used to check the (N) round-trip.
 
 constexpr int64_t kParamTestSize = 4;
+constexpr int64_t kSupplementaryParamLength = 65536;
 
 struct LenParam {
   int64_t length;
@@ -882,6 +883,7 @@ struct LenParam {
   // 0 the serialized form is exactly what it was, so the types sharing
   // LenParam are unaffected.
   int64_t pad_len = 0;
+  std::string label{};
 
   static LenParam parse(const std::map<std::string, std::string> &params) {
     auto it = params.find("length");
@@ -902,6 +904,7 @@ struct LenParam {
       throw std::runtime_error("LenParam.to_strings throw");
     }
     out["length"] = std::to_string(p.length);
+    if (!p.label.empty()) out["label"] = p.label;
     if (p.pad_len > 0) {
       out["pad"] = std::string(static_cast<size_t>(p.pad_len), 'x');
     }
@@ -913,12 +916,15 @@ struct LenParam {
 // intrinsic default and their columns can be created.
 void param_test_encode(vsql::MaybeParams<LenParam> &params,
                        std::string_view from, vsql::CustomResult out) {
-  if (!params.is_known()) params.set(LenParam{kParamTestSize});
+  if (!params.is_known()) {
+    params.set(LenParam{kParamTestSize, 0,
+                        from == "supplementary_params" ? "😀" : ""});
+  }
   auto buf = out.buffer();
   if (buf.size() < static_cast<size_t>(kParamTestSize)) return;
   memset(buf.data(), 0, kParamTestSize);
   unsigned int nn = 0;
-  if (!from.empty()) {
+  if (!from.empty() && from != "supplementary_params") {
     char tmp[64];
     size_t copy = from.size() < sizeof(tmp) - 1 ? from.size() : sizeof(tmp) - 1;
     memcpy(tmp, from.data(), copy);
@@ -982,6 +988,7 @@ bool empty_resolve_params(const std::map<std::string, std::string> &params,
 bool lenient_int_to_params(int64_t value,
                            std::map<std::string, std::string> &params, char *) {
   params["length"] = std::to_string(value);
+  if (value == kSupplementaryParamLength) params["label"] = "😀";
   return false;
 }
 
@@ -1319,6 +1326,7 @@ bool add_resolve_params(std::map<std::string, std::string> &params,
     return true;
   }
   if (params.find("mode") == params.end()) params["mode"] = "fast";
+  if (params["mode"] == "supplementary_params") params["mode"] = "😀";
   result->persisted_length = kParamTestSize;
   result->max_decode_buffer_length = 16;
   return false;
@@ -1513,7 +1521,7 @@ constexpr auto BAD_DECODE_BUF =
 //                              never named, which a variadic call has no
 //                              signature to supply
 //
-// All five are variadic. The last three have to be: the server only offers a
+// These hooks are variadic. The last three have to be: the server only offers a
 // hook the chance to name argument types when there is no signature to take
 // them from.
 //
@@ -1534,6 +1542,17 @@ void bad_bind_return_overflow_impl(vsql::VarArgs,
   auto buf = out.buffer();  // unreachable, as above
   if (!buf.empty()) buf[0] = 0;
   out.set_length(0);
+}
+
+// Binding and inference use the raw parameter buffer, bypassing the
+// resolve_params/int_to_params serializer. The server must validate it too.
+void bad_bind_return_utf8mb3_bind(vsql::BindArgs, vsql::BindResult out) {
+  out.set_return(LenParam{4, 0, "😀"});
+}
+
+void bad_bind_arg_utf8mb3_bind(vsql::BindArgs args, vsql::BindResult out) {
+  if (args.size() != 0)
+    out.set_arg(args.size() - 1, LENIENT_PARAM_TYPE, LenParam{4, 0, "😀"});
 }
 
 void bad_bind_return_overflow_bind(vsql::BindArgs, vsql::BindResult out) {
@@ -1646,6 +1665,17 @@ VEF_GENERATE_ENTRY_POINTS(
                   .returns(LENIENT_PARAM_TYPE)
                   .varargs()
                   .bind_and_check_types<&bad_bind_return_overflow_bind>()
+                  .build())
+        .func(
+            make_func<&bad_bind_return_overflow_impl>("bad_bind_return_utf8mb3")
+                .returns(LENIENT_PARAM_TYPE)
+                .varargs()
+                .bind_and_check_types<&bad_bind_return_utf8mb3_bind>()
+                .build())
+        .func(make_func<&bad_bind_unreachable>("bad_bind_arg_utf8mb3")
+                  .returns(INT)
+                  .varargs()
+                  .bind_and_check_types<&bad_bind_arg_utf8mb3_bind>()
                   .build())
         .func(make_func<&bad_bind_unreachable>("bad_bind_arg_overflow")
                   .returns(INT)
