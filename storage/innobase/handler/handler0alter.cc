@@ -427,10 +427,13 @@ static UNIV_COLD void my_error_innodb(
       my_error(ER_TABLESPACE_EXISTS, MYF(0), table);
       break;
     case DB_VILLAGESQL_ERROR:
-      villagesql_error(
-          "InnoDB: Custom type operation failed. See server"
-          " error log for details.",
-          MYF(0));
+      // A specific error was already raised if the THD is in error state.
+      if (current_thd == nullptr || !current_thd->is_error()) {
+        villagesql_error(
+            "InnoDB: Custom type operation failed. See server"
+            " error log for details.",
+            MYF(0));
+      }
       break;
 #ifdef UNIV_DEBUG
     case DB_SUCCESS:
@@ -5194,7 +5197,7 @@ error_handling:
       if (ctx->trx->error_state == DB_VILLAGESQL_ERROR &&
           *ctx->trx->detailed_error != 0) {
         villagesql_error("%s", MYF(0), ctx->trx->detailed_error);
-      } else {
+      } else if (current_thd == nullptr || !current_thd->is_error()) {
         villagesql_error(
             "InnoDB: Custom type operation failed. See server"
             " error log for details.",
@@ -7338,6 +7341,8 @@ after a successful commit_try_norebuild() call.
       using villagesql::innodb::Custom_index;
       if (Custom_index::is_custom(index)) {
         dict_sys_mutex_exit();
+        // The error is ignored here, so it must not be raised to the client.
+        villagesql::innodb::Background_guard background;
         ut_d(dberr_t err =) Custom_index::drop(index, trx->id);
         ut_ad(err == DB_SUCCESS);
         // The B-tree free log was already written above if the root exists.

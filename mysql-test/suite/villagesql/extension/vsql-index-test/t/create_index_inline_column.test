@@ -34,9 +34,7 @@ CREATE INDEX idx ON t_full (a) USING EXTENDED(dummy_index_hnsw);
 ALTER TABLE t_full ADD INDEX idx (a) USING EXTENDED(dummy_index_hnsw);
 
 --echo # --- CREATE TABLE with the index ---
-# The engine reports a generic error here, as CREATE TABLE has no detailed
-# error path. The reason is in the error log.
---error ER_GET_ERRNO
+--error ER_VILLAGESQL_GENERIC_ERROR
 CREATE TABLE t_create (id INT PRIMARY KEY, a dummy_type_inline,
   INDEX idx (a) USING EXTENDED(dummy_index_hnsw));
 
