@@ -1,0 +1,34 @@
+# Changing the primary key of a table with a column-store (extended storage)
+# column rebuilds the table and the rows are sorted by the new key, so the
+# column store of the new table is filled while no bulk B-tree loader is active
+# on its tablespace.
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_storage_test;
+
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT, k INT) ENGINE=InnoDB;
+INSERT INTO t1 VALUES (1, '111', 30), (2, '222', 20), (3, '333', 10);
+
+--echo # --- Change the primary key, INPLACE ---
+ALTER TABLE t1 DROP PRIMARY KEY, ADD PRIMARY KEY (k), ALGORITHM=INPLACE;
+SELECT id, n, k FROM t1 ORDER BY k;
+CHECK TABLE t1;
+
+--echo # --- Change the primary key back, INPLACE ---
+ALTER TABLE t1 DROP PRIMARY KEY, ADD PRIMARY KEY (id), ALGORITHM=INPLACE;
+SELECT id, n, k FROM t1 ORDER BY id;
+CHECK TABLE t1;
+
+--echo # --- Change the primary key, COPY ---
+ALTER TABLE t1 DROP PRIMARY KEY, ADD PRIMARY KEY (k), ALGORITHM=COPY;
+SELECT id, n, k FROM t1 ORDER BY k;
+
+--echo # DML after the key change
+INSERT INTO t1 VALUES (4, '444', 5);
+SELECT id, n, k FROM t1 ORDER BY k;
+
+DROP TABLE t1;
+
+UNINSTALL EXTENSION vsql_storage_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
