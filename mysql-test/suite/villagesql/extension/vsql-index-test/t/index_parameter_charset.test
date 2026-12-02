@@ -1,0 +1,28 @@
+# Custom index parameters use utf8mb3, independently of the indexed data.
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_index_test;
+SET NAMES utf8mb4;
+CREATE TABLE t (id INT PRIMARY KEY, v dummy_type_vector);
+CREATE INDEX idx ON t (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '漢字', mode = 'café');
+SHOW CREATE TABLE t;
+DROP INDEX idx ON t;
+--error ER_CANNOT_CONVERT_STRING
+CREATE INDEX idx ON t (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '😀');
+--error ER_CANNOT_CONVERT_STRING
+ALTER TABLE t ADD INDEX idx (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '𠮷');
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX idx ON t (v) USING EXTENDED(dummy_index_hnsw) WITH (label = 'x\0y');
+
+# A connection charset change must not replace characters before validation.
+SET character_set_connection = latin1;
+--error ER_CANNOT_CONVERT_STRING
+CREATE INDEX idx ON t (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '😀');
+SET NAMES utf8mb3;
+CREATE INDEX idx ON t (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '日本語');
+FLUSH TABLES;
+SELECT COUNT(*) FROM t;
+SHOW CREATE TABLE t;
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
