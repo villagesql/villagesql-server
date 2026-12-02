@@ -1,0 +1,69 @@
+# ALTER TABLE changing the type of a column that a custom index covers and
+# keeps. Each key column of a custom index is bound to an index profile for
+# the column's type, so changing the column to another type is rejected,
+# unless the same statement drops the index. A custom type column can only
+# be changed to a string type at all; other changes fail before the index
+# is checked.
+#
+# Types used:
+#   vsql_index_test.dummy_type_vector      - an in-row custom type, indexed
+#                                            by dummy_index_hnsw
+#   vsql_ext_index_test.ext_index_wide_blob - a custom type with column
+#                                            storage, indexed by ext_index
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_index_test;
+INSTALL EXTENSION vsql_ext_index_test;
+
+--echo # --- An in-row custom type ---
+CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector, n INT,
+  INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw));
+INSERT INTO t1 VALUES (1, '[1,2,3,4]', 1), (2, NULL, 2);
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t1 MODIFY a VARBINARY(16);
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t1 MODIFY a VARCHAR(64);
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t1 MODIFY a BLOB;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t1 CHANGE a b VARBINARY(16);
+# Not a string type: rejected before the index is checked.
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t1 MODIFY a INT;
+
+--echo # The same type, and a change to another column, keep the index
+ALTER TABLE t1 MODIFY a dummy_type_vector COMMENT 'kept';
+ALTER TABLE t1 MODIFY n BIGINT;
+SHOW CREATE TABLE t1;
+SELECT id, a, n FROM t1 ORDER BY id;
+INSERT INTO t1 VALUES (3, NULL, 3);
+SELECT COUNT(*) FROM t1;
+DROP TABLE t1;
+
+--echo # Dropping the index in the same statement allows another type
+CREATE TABLE t2 (id INT PRIMARY KEY, a dummy_type_vector,
+  INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw));
+INSERT INTO t2 VALUES (1, NULL);
+ALTER TABLE t2 DROP INDEX idx_a, MODIFY a VARBINARY(16);
+SHOW CREATE TABLE t2;
+DROP TABLE t2;
+
+--echo # --- A custom type with column storage ---
+CREATE TABLE t3 (id INT PRIMARY KEY, a ext_index_wide_blob,
+  INDEX idx_a (a ext_index_default) USING EXTENDED(ext_index));
+INSERT INTO t3 (id) VALUES (1), (2);
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t3 MODIFY a VARBINARY(64);
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t3 MODIFY a TEXT;
+SHOW CREATE TABLE t3;
+INSERT INTO t3 (id) VALUES (3);
+SELECT COUNT(*) FROM t3;
+DROP TABLE t3;
+
+UNINSTALL EXTENSION vsql_ext_index_test;
+UNINSTALL EXTENSION vsql_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
