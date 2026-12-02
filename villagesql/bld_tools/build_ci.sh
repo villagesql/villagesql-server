@@ -49,6 +49,9 @@ cd "$BUILD_DIR"
 
 CMAKE_FLAGS=(
     "-DWITH_SSL=system"
+    # MySQL 9.7.4.1 turns WebAuthn on by default; its bundled libfido2 needs
+    # libudev-dev, which the Linux CI runners do not have.
+    "-DWITH_AUTHENTICATION_WEBAUTHN=OFF"
 )
 
 if [[ "$BUILD_TYPE" == "debug" ]]; then

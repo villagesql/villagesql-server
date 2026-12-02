@@ -1,0 +1,2 @@
+# VillageSQL - very slow on x86 workflow runners
+--testcase-timeout=45

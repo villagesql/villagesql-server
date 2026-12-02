@@ -1619,6 +1619,9 @@ The following options may be given as the first argument:
  --veb-dir=name      Directory for VillageSQL Extension Bundle (VEB) files
  -v, --verbose       Used with --help option for detailed help.
  -V, --version       Output version information and exit.
+ --version-with-update 
+ Output version information including the update component
+ and exit.
  --villagesql-allow-unsafe-dev-upgrade 
  Allow upgrading a database initialized with a development
  build (one whose VillageSQL version has a pre-release
