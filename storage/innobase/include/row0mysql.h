@@ -855,6 +855,10 @@ struct row_prebuilt_t {
   // KNN Limit
   ulonglong m_knn_limit;
 
+  /** The id under which the index profile binds the KNN query's ORDER BY
+  function. */
+  uint32_t m_knn_order_fn_id;
+
   /** Set the limit value for a KNN query.
   @param[in]  limit     the KNN result row limit
   @param[in]  is_exact  true if limit is an exact row count, false if it is

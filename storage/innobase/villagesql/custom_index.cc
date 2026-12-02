@@ -1334,17 +1334,20 @@ dberr_t Custom_index::fill_profile(const row_prebuilt_t *prebuilt,
     return DB_VILLAGESQL_ERROR;
   }
 
+  // The scan ranks by the ORDER BY function, which the optimizer matched to
+  // one of the profile's ORDER functions.
   const IndexProfileDescriptor *profile = profile_for_key(0);
+  const uint32_t fn_id = prebuilt->m_knn_order_fn_id;
   const vef_index_profile_fn_binding_t *order_fn = nullptr;
   for (const auto &fn : profile->functions()) {
-    if (fn.kind == VEF_INDEX_PROFILE_FN_KIND_ORDER) {
+    if (fn.kind == VEF_INDEX_PROFILE_FN_KIND_ORDER && fn.fn_id == fn_id) {
       order_fn = &fn;
       break;
     }
   }
   if (order_fn == nullptr) {
     ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Custom index profile has no ORDER function.";
+        << "Custom index profile has no ORDER function " << fn_id << ".";
     return DB_VILLAGESQL_ERROR;
   }
 

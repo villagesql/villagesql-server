@@ -43,11 +43,12 @@ constexpr ha_rows MAX_KNN_LIMIT = std::numeric_limits<uint32_t>::max();
 // in `map` of `table`, subject to the LIMIT `select_limit` (HA_POS_ERROR if
 // none), the isolation level and the binlog format. Does not depend on a JOIN,
 // so it is also used by single-table UPDATE and DELETE. On success, sets
-// `*key_nr` to the index number and `*query_point` to the constant argument
-// of the ordering function, and returns true.
+// `*key_nr` to the index number, `*query_point` to the constant argument
+// of the ordering function and `*order_fn_id` to the id the index profile
+// binds the ordering function under, and returns true.
 bool find_knn_order_key(THD *thd, TABLE *table, const ORDER *order,
                         const Key_map *map, ha_rows select_limit, int *key_nr,
-                        Item **query_point);
+                        Item **query_point, uint32_t *order_fn_id);
 
 // Check whether a KNN-capable index can satisfy the requested `ORDER BY`
 // without requiring filesort. `ref_key` identifies the index currently
