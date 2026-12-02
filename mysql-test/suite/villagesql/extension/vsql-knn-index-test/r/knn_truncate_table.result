@@ -1,0 +1,44 @@
+INSTALL EXTENSION vsql_knn_index_test;
+# --- File-per-table tablespace ---
+SET GLOBAL innodb_file_per_table = ON;
+SET @base = vsql_knn_index_test.kvec_entry_count();
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[4,0,0,0]');
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+entries
+3
+TRUNCATE TABLE t;
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+entries
+0
+# The index is usable after TRUNCATE
+INSERT INTO t VALUES (4, '[1,0,0,0]'), (5, '[3,0,0,0]');
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+entries
+2
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 2;
+id
+4
+5
+DROP TABLE t;
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+entries
+0
+# --- System tablespace ---
+SET GLOBAL innodb_file_per_table = OFF;
+SET @base = vsql_knn_index_test.kvec_entry_count();
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[4,0,0,0]');
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+entries
+3
+TRUNCATE TABLE t;
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+entries
+0
+DROP TABLE t;
+SET GLOBAL innodb_file_per_table = DEFAULT;
+UNINSTALL EXTENSION vsql_knn_index_test;
