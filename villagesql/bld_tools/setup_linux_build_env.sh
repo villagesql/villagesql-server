@@ -27,6 +27,7 @@ $SUDO apt-get "${APT_OPTS[@]}" install -y --no-install-recommends \
     git \
     jq \
     libaio-dev \
+    libcurl4-openssl-dev \
     libdbd-mysql-perl \
     libjson-perl \
     libmecab-dev \
