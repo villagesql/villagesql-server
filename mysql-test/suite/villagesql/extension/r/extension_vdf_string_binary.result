@@ -111,21 +111,6 @@ SELECT vdf_sb.text8_hex(_latin1 0xE9) AS unhooked,
 vdf_sb.text8_hooked(_latin1 0xE9) AS hooked;
 unhooked	hooked
 C3A9000000000000	C3A9000000000000
-# A TEXT8 result holds the hex of all 8 bytes, however short the literal.
-CREATE TABLE text8_widths AS
-SELECT vdf_sb.text8_hex('a') AS ascii, vdf_sb.text8_hex('é') AS accented,
-vdf_sb.text8_hooked('a') AS hooked;
-SHOW CREATE TABLE text8_widths;
-Table	Create Table
-text8_widths	CREATE TABLE `text8_widths` (
-  `ascii` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `accented` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
-  `hooked` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
-SELECT * FROM text8_widths;
-ascii	accented	hooked
-6100000000000000	C3A9000000000000	6100000000000000
-DROP TABLE text8_widths;
 #
 # Test 8: the registration lists BINARY
 #
@@ -208,6 +193,24 @@ HEX(s)
 65
 C3A9
 DROP TABLE materialized_policy, result_policy;
+#
+# Test 9: a TEXT8 hex result is materialized at full width
+#
+# The result holds the hex of all 8 bytes, however short the literal.
+CREATE TABLE text8_widths AS
+SELECT vdf_sb.text8_hex('a') AS ascii, vdf_sb.text8_hex('é') AS accented,
+vdf_sb.text8_hooked('a') AS hooked;
+SHOW CREATE TABLE text8_widths;
+Table	Create Table
+text8_widths	CREATE TABLE `text8_widths` (
+  `ascii` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `accented` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+  `hooked` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT * FROM text8_widths;
+ascii	accented	hooked
+6100000000000000	C3A9000000000000	6100000000000000
+DROP TABLE text8_widths;
 #
 # Cleanup
 #

@@ -108,14 +108,6 @@ SELECT vdf_sb.int_echo(0xFF) AS i;
 SELECT vdf_sb.text8_hex(_latin1 0xE9) AS unhooked,
        vdf_sb.text8_hooked(_latin1 0xE9) AS hooked;
 
---echo # A TEXT8 result holds the hex of all 8 bytes, however short the literal.
-CREATE TABLE text8_widths AS
-SELECT vdf_sb.text8_hex('a') AS ascii, vdf_sb.text8_hex('é') AS accented,
-       vdf_sb.text8_hooked('a') AS hooked;
-SHOW CREATE TABLE text8_widths;
-SELECT * FROM text8_widths;
-DROP TABLE text8_widths;
-
 --echo #
 --echo # Test 8: the registration lists BINARY
 --echo #
@@ -163,6 +155,18 @@ CREATE TABLE materialized_policy AS SELECT vdf_sb.str_echo(s) AS s FROM result_p
 SELECT DISTINCT CHARSET(s), COLLATION(s), COERCIBILITY(s) FROM materialized_policy;
 SELECT HEX(s) FROM materialized_policy ORDER BY HEX(s);
 DROP TABLE materialized_policy, result_policy;
+
+--echo #
+--echo # Test 9: a TEXT8 hex result is materialized at full width
+--echo #
+--echo # The result holds the hex of all 8 bytes, however short the literal.
+
+CREATE TABLE text8_widths AS
+SELECT vdf_sb.text8_hex('a') AS ascii, vdf_sb.text8_hex('é') AS accented,
+       vdf_sb.text8_hooked('a') AS hooked;
+SHOW CREATE TABLE text8_widths;
+SELECT * FROM text8_widths;
+DROP TABLE text8_widths;
 
 --echo #
 --echo # Cleanup
