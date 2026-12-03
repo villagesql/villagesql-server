@@ -166,9 +166,8 @@ class Metadata_modifier {
   }
 
   // True when any to_* list other than to_call_ has entries to stage in the
-  // victionary. This is the one list of the staging lists: update it when
-  // adding one (a list missing here is never staged by statements that stage
-  // only that list).
+  // victionary. Update it when adding a staging list: a list missing here is
+  // never staged when it is the statement's only change.
   bool has_staged_modifications() const {
     return !to_remove_.empty() || !to_rename_.empty() || !to_add_.empty() ||
            !to_remove_index_columns_.empty() || !to_remove_indexes_.empty() ||
