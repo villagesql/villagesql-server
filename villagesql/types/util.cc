@@ -489,12 +489,7 @@ bool AcquireOrCreateTypeContext(const TypeDescriptor *descriptor,
                                                mem_root, result);
 }
 
-// Fills *result with a TypeContext based on the type_name given. If
-// extension_name is non-empty, filters results to match that extension
-// (for qualified names like extension_name.type_name).
-// Returns false on success and true on failure. If the type isn't known the
-// function will return false (success), but the result will be nullptr. The
-// mem_root is used to scope the cleanup of the TypeContext.
+// Documented in util.h.
 bool ResolveTypeToContext(std::string_view extension_name,
                           std::string_view type_name,
                           const TypeParameters &parameters, MEM_ROOT &mem_root,
@@ -505,10 +500,8 @@ bool ResolveTypeToContext(std::string_view extension_name,
   const TypeDescriptor *type_descriptor = nullptr;
 
   // Hot path (read lock): a TypeContext is created once per (type, parameters)
-  // and afterwards only looked up, so the common case needs no write lock.
-  // Taking the write lock here serialized every statement that binds an
-  // extension function or typed argument (same read-first pattern as
-  // InjectCustomSpParams).
+  // and afterwards only looked up, so the common case needs no write lock
+  // (same read-first pattern as InjectCustomSpParams).
   {
     auto read_guard = vclient.get_read_lock();
     if (resolve_type_descriptor_locked(vclient, extension_name, type_name,
