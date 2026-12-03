@@ -450,8 +450,8 @@ bool on_populate_thread_worker(const PopulateContext &ctx,
   return false;
 }
 
-void on_depopulate_thread_worker(const DepopulateContext &ctx) {
-  if (ctx.capability_config == nullptr) return;
+bool on_depopulate_thread_worker(const DepopulateContext &ctx) {
+  if (ctx.capability_config == nullptr) return false;
 
   auto *desc = static_cast<const vef_thread_worker_descriptor_t *>(
       ctx.capability_config);
@@ -460,7 +460,7 @@ void on_depopulate_thread_worker(const DepopulateContext &ctx) {
   {
     std::lock_guard<std::mutex> lock(g_mu);
     auto it = g_workers.find(desc);
-    if (it == g_workers.end()) return;
+    if (it == g_workers.end()) return false;
     state = it->second.get();
   }
 
@@ -475,10 +475,14 @@ void on_depopulate_thread_worker(const DepopulateContext &ctx) {
 
   worker_stop(state);
 
-  unregister_one_sys_var(state->extension_name, state->enabled_var_name);
+  // The enabled variable's value lives in state, so keep state while the
+  // variable is still registered. A later depopulate retries it.
+  if (unregister_one_sys_var(state->extension_name, state->enabled_var_name))
+    return true;
 
   std::lock_guard<std::mutex> lock(g_mu);
   g_workers.erase(desc);
+  return false;
 }
 
 namespace {
