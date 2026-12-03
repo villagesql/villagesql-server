@@ -23,16 +23,16 @@
 #   /Users/me/src/vsql-ai my-feature-branch
 #
 # Comments and blank lines are ignored.
-https://github.com/villagesql/vsql-ai main abi=dev
+https://github.com/villagesql/vsql-ai main
 https://github.com/villagesql/vsql-boolean main
-https://github.com/villagesql/vsql-crypto main abi=dev
+https://github.com/villagesql/vsql-crypto main
 https://github.com/villagesql/vsql-currency main build=cargo abi=stable bundle=false
 https://github.com/villagesql/vsql-fuzzystrmatch main
 https://github.com/villagesql/vsql-trgm main
 https://github.com/villagesql/vsql-cube main
 https://github.com/villagesql/vsql-http main
 https://github.com/villagesql/vsql-network-address main
-https://github.com/villagesql/vsql-oauth2 main abi=dev
+https://github.com/villagesql/vsql-oauth2 main
 # TODO(villagesql-rebase): Back to main once this branch has villagesql-server
 # #1674. vsql-rest main expects a sys_var value longer than 1024 bytes to be
 # read in full (vsql-rest#33); 0.0.11 is what shipped with 0.0.8.
