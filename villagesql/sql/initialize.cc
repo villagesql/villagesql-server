@@ -23,6 +23,7 @@
 #include <mysql/components/my_service.h>
 #include <mysql/components/services/dynamic_privilege.h>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "scope_guard.h"
@@ -369,6 +370,10 @@ void run_extension_init_hooks() {
   for (const vef_registration_t *reg : targets) veb::run_extension_on_init(reg);
 }
 
+// Extensions whose capabilities phase 1 could not fully release. Phase 2 leaves
+// them loaded. Only touched during single-threaded shutdown.
+static std::unordered_set<const vef_registration_t *> g_unreleased_extensions;
+
 void depopulate_extension_capabilities() {
   VictionaryClient &vclient = VictionaryClient::instance();
   if (!vclient.is_initialized()) {
@@ -437,8 +442,15 @@ void depopulate_extension_capabilities() {
     // The extension's unload hook runs first so it still has its capabilities.
     // Phase 2 only dlcloses, which is too late for a hook to do anything.
     veb::run_extension_on_deinit(target.registration);
-    services::depopulate_capabilities(
-        {.reason = services::UnloadReason::kShutdown}, target.registration);
+    if (services::depopulate_capabilities(
+            {.reason = services::UnloadReason::kShutdown},
+            target.registration)) {
+      LogVSQL(WARNING_LEVEL,
+              "Keeping extension '%s' loaded: some of its capabilities could "
+              "not be released",
+              target.name.c_str());
+      g_unreleased_extensions.insert(target.registration);
+    }
   }
 }
 
@@ -458,6 +470,9 @@ void destroy_extension_state() {
       // As in phase 1, a committed descriptor always has an open dlhandle;
       // skip defensively in release if that invariant is ever broken.
       if (should_assert_if_null(reg.dlhandle)) continue;
+      // Phase 1 could not release everything for this one, and the server may
+      // still reference it; see depopulate_capabilities().
+      if (g_unreleased_extensions.contains(reg.registration)) continue;
       LogVSQL(INFORMATION_LEVEL, "Unloading extension '%s' version '%s'",
               desc->extension_name().c_str(),
               desc->extension_version().c_str());

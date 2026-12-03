@@ -105,8 +105,8 @@ bool on_populate_mysql_services(const PopulateContext &ctx,
   return false;
 }
 
-void on_depopulate_mysql_services(const DepopulateContext &ctx) {
-  if (ctx.capability_config == nullptr) return;
+bool on_depopulate_mysql_services(const DepopulateContext &ctx) {
+  if (ctx.capability_config == nullptr) return false;
   const auto *cfg =
       static_cast<const vef_preview_mysql_services_t *>(ctx.capability_config);
 
@@ -114,11 +114,12 @@ void on_depopulate_mysql_services(const DepopulateContext &ctx) {
   {
     std::lock_guard<std::mutex> lock(g_mu);
     auto it = g_states.find(cfg);
-    if (it == g_states.end()) return;
+    if (it == g_states.end()) return false;
     state = std::move(it->second);
     g_states.erase(it);
   }
   depopulate(state);
+  return false;
 }
 
 }  // namespace villagesql::services
