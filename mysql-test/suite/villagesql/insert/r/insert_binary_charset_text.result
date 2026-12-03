@@ -71,6 +71,13 @@ SHOW WARNINGS;
 Level	Code	Message
 Error	1525	Incorrect TVECTOR value: '0x0000C03F0000004000005040'
 Note	3219	To give the binary form of a TVECTOR value, use TVECTOR::from_binary()
+# A hex literal inside an expression is a string expression, which is not
+# converted implicitly
+INSERT INTO t (id, v) VALUES (14, IF(1, 0x0000C03F0000004000005040, NULL));
+ERROR HY000: Incorrect TVECTOR value: cannot implicitly cast string expression. Use explicit conversion for column 'v' at row 1
+SHOW WARNINGS;
+Level	Code	Message
+Error	3219	Incorrect TVECTOR value: cannot implicitly cast string expression. Use explicit conversion for column 'v' at row 1
 # COMPLEX has no binary form, so a hex literal is an error
 INSERT INTO t (id, z) VALUES (11, 0x28332C3429);
 ERROR HY000: Type 'vsql_complex.COMPLEX' has no binary form; pass the value as a character string

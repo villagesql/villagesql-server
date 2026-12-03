@@ -64,6 +64,12 @@ SHOW WARNINGS;
 SELECT id FROM t WHERE v = _binary 0x0000C03F0000004000005040;
 SHOW WARNINGS;
 
+--echo # A hex literal inside an expression is a string expression, which is not
+--echo # converted implicitly
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO t (id, v) VALUES (14, IF(1, 0x0000C03F0000004000005040, NULL));
+SHOW WARNINGS;
+
 --echo # COMPLEX has no binary form, so a hex literal is an error
 --error ER_VILLAGESQL_GENERIC_ERROR
 INSERT INTO t (id, z) VALUES (11, 0x28332C3429);
