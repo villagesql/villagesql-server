@@ -148,7 +148,14 @@ void VictionaryClient::commit_all_tables(THD *thd) {
 
   // Every transaction commit reaches this point. Without pending operations
   // there is nothing to apply, so do not take the global write lock.
-  if (!has_uncommitted_operations()) return;
+  if (!has_uncommitted_operations()) {
+#ifndef NDEBUG
+    auto guard = get_read_lock();
+    for_each_table(
+        [&](const auto &table) { assert(!table.has_uncommitted(thd)); });
+#endif
+    return;
+  }
 
   auto guard = get_write_lock();
 
@@ -179,6 +186,9 @@ void VictionaryClient::rollback_all_tables(THD *thd) {
   if (!m_initialized.load() || !thd) return;
 
   // See commit_all_tables(): nothing pending means nothing to discard.
+  // TODO(villagesql-general): Look into an assert_lock_not_held() before the
+  // early returns here and in commit_all_tables(); they hide a caller that
+  // holds the victionary lock unless something is pending.
   if (!has_uncommitted_operations()) return;
 
   auto guard = get_write_lock();

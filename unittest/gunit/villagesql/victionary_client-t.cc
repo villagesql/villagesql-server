@@ -2453,7 +2453,7 @@ TEST_F(VictionaryClientTest, SpParamOnlyHasUncommittedOnSpParams) {
 
 // How long a transaction-end call may take before the test decides it is
 // blocked on the write lock.
-static const std::chrono::seconds kNoLockWaitLimit{5};
+static constexpr std::chrono::seconds kNoLockWaitLimit{5};
 
 // The pending-operation count follows mark / commit / rollback / clear.
 TEST_F(VictionaryClientTest, UncommittedOperationCount) {
@@ -2499,6 +2499,44 @@ TEST_F(VictionaryClientTest, UncommittedOperationCount) {
   EXPECT_TRUE(has_uncommitted_operations());
   client_->clear_all_tables();
   EXPECT_FALSE(has_uncommitted_operations());
+}
+
+// rollback_all_tables_to() keeps the count in step: it removes only the
+// operations marked after the savepoint, and the earlier one still commits.
+TEST_F(VictionaryClientTest, UncommittedOperationCountRollbackTo) {
+  THD *fake_thd = reinterpret_cast<THD *>(0x9a30);
+
+  VictionaryClient::Savepoint savepoint{};
+  {
+    auto guard = client_->get_write_lock();
+    ColumnEntry entry1(ColumnKey("testdb", "savepointtable", "col1"));
+    client_->columns().MarkForInsertion(*fake_thd, std::move(entry1));
+    savepoint = client_->savepoint_all_tables(fake_thd);
+    ColumnEntry entry2(ColumnKey("testdb", "savepointtable", "col2"));
+    ColumnEntry entry3(ColumnKey("testdb", "savepointtable", "col3"));
+    client_->columns().MarkForInsertion(*fake_thd, std::move(entry2));
+    client_->columns().MarkForInsertion(*fake_thd, std::move(entry3));
+  }
+  EXPECT_EQ(client_->columns().uncommitted_entry_count(), 3u);
+
+  {
+    auto guard = client_->get_write_lock();
+    client_->rollback_all_tables_to(fake_thd, savepoint);
+  }
+  EXPECT_EQ(client_->columns().uncommitted_entry_count(), 1u);
+  EXPECT_TRUE(has_uncommitted_operations());
+
+  client_->commit_all_tables(fake_thd);
+  EXPECT_EQ(client_->columns().uncommitted_entry_count(), 0u);
+  EXPECT_FALSE(has_uncommitted_operations());
+  {
+    auto guard = client_->get_read_lock();
+    EXPECT_EQ(
+        client_->columns()
+            .get_prefix_committed(ColumnKeyPrefix("testdb", "savepointtable"))
+            .size(),
+        1u);
+  }
 }
 
 // With nothing pending, commit and rollback must not take the write lock:

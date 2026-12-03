@@ -435,7 +435,7 @@ class SystemTableMap {
       return;  // No uncommitted operations
     }
 
-    m_uncommitted_entry_count.fetch_sub(thd_it->second.size());
+    decrease_uncommitted_entry_count(thd_it->second.size());
 
     // Apply all pending operations to committed map in order
     for (PendingOperation<EntryType> &op : thd_it->second) {
@@ -472,7 +472,7 @@ class SystemTableMap {
 
     auto thd_it = m_uncommitted.find(thd);
     if (thd_it == m_uncommitted.end()) return;
-    m_uncommitted_entry_count.fetch_sub(thd_it->second.size());
+    decrease_uncommitted_entry_count(thd_it->second.size());
     m_uncommitted.erase(thd_it);
   }
 
@@ -516,7 +516,7 @@ class SystemTableMap {
       rollback(thd);
       return;
     }
-    m_uncommitted_entry_count.fetch_sub(list.size() - savepoint.elements);
+    decrease_uncommitted_entry_count(list.size() - savepoint.elements);
     list.erase(list.begin() + savepoint.elements, list.end());
   }
 
@@ -751,6 +751,15 @@ class SystemTableMap {
   // Modified only under the write lock; read lock-free by
   // uncommitted_entry_count().
   std::atomic<uint64_t> m_uncommitted_entry_count{0};
+
+  // Lowers m_uncommitted_entry_count by n; every commit, rollback and
+  // rollback_to goes through it. Debug builds also check that the count held
+  // at least n, so an undercount is caught where it happens.
+  void decrease_uncommitted_entry_count(uint64_t n) {
+    [[maybe_unused]] const uint64_t old_count =
+        m_uncommitted_entry_count.fetch_sub(n);
+    assert(old_count >= n);
+  }
 
   // Per-map statistics
   mutable std::atomic<uint64_t> m_hits{0};
@@ -1051,10 +1060,10 @@ class VictionaryClient {
     return any;
   }
 
-  // Calls fn(table) for every table map, in a fixed order. This is the one
-  // list of all maps: commit, rollback, clear and the pending check use it,
-  // so a map added here is covered by all of them. Update it when a map is
-  // added.
+  // Calls fn(table) for every table map, in a fixed order. Commit, rollback,
+  // clear and the pending check use it. Update it when a map is added.
+  // TODO(villagesql-general): Use it for savepoint, rollback_to, write and
+  // reload too.
   template <typename Fn>
   void for_each_table(Fn &&fn) {
     for_each_table_of(*this, fn);
