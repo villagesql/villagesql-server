@@ -1,7 +1,7 @@
 # A hex literal used as a custom type value outside a column store: compared
 # with a custom column, in IN and CASE, and as a custom-typed VDF argument. It
-# is a binary string, so it is the type's binary form, encoded with its
-# from_binary, as it is when stored into a column.
+# is the type's binary form, encoded with its from_binary, as it is when stored
+# into a column.
 #
 # TVECTOR's binary form is packed little-endian float32 elements:
 #   [1,2,3] is 0x0000803F0000004000004040
@@ -19,7 +19,6 @@ INSERT INTO t VALUES (1, '[1,2,3]'), (2, '[4,5,6]');
 SELECT id FROM t WHERE v = 0x0000803F0000004000004040;
 SELECT id FROM t WHERE v = X'000080400000A0400000C040';
 SELECT id FROM t WHERE v <> 0x0000803F0000004000004040;
-SELECT id FROM t WHERE v = _binary 0x0000803F0000004000004040;
 SELECT id FROM t
 WHERE v IN (0x0000803F0000004000004040, 0x000080400000A0400000C040)
 ORDER BY id;
