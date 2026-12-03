@@ -1,0 +1,59 @@
+# A text literal that fails to encode into a custom-type field must fail the
+# same way at every execution. Expect each EXECUTE and CALL below to raise the
+# same error or warning as the first one, and no row to hold the literal's
+# raw text as a COMPLEX value.
+
+INSTALL EXTENSION vsql_complex;
+
+CREATE TABLE t_c (id INT AUTO_INCREMENT PRIMARY KEY, c COMPLEX);
+
+--disable_abort_on_error
+
+--echo #
+--echo # Prepared INSERT of a bad literal, strict mode.
+--echo #
+PREPARE s FROM 'INSERT INTO t_c (c) VALUES (''garbage-strict'')';
+EXECUTE s;
+EXECUTE s;
+EXECUTE s;
+DEALLOCATE PREPARE s;
+SELECT id, HEX(c), LENGTH(c) FROM t_c ORDER BY id;
+SELECT id, c FROM t_c ORDER BY id;
+DELETE FROM t_c;
+
+--echo #
+--echo # Prepared INSERT of a bad literal, non-strict mode.
+--echo #
+SET @old_sql_mode = @@sql_mode;
+SET sql_mode = '';
+PREPARE s FROM 'INSERT INTO t_c (c) VALUES (''garbage-lax'')';
+EXECUTE s;
+EXECUTE s;
+EXECUTE s;
+DEALLOCATE PREPARE s;
+SET sql_mode = @old_sql_mode;
+SELECT id, HEX(c), LENGTH(c) FROM t_c ORDER BY id;
+SELECT id, c FROM t_c ORDER BY id;
+DELETE FROM t_c;
+
+--echo #
+--echo # Stored procedure, COMPLEX variable with a bad DEFAULT literal.
+--echo #
+delimiter //;
+CREATE PROCEDURE p_bad()
+BEGIN
+  DECLARE c COMPLEX DEFAULT 'garbage-sp';
+  INSERT INTO t_c (c) VALUES (c);
+END//
+delimiter ;//
+CALL p_bad();
+CALL p_bad();
+CALL p_bad();
+SELECT id, HEX(c), LENGTH(c) FROM t_c ORDER BY id;
+SELECT id, c FROM t_c ORDER BY id;
+
+--enable_abort_on_error
+
+DROP PROCEDURE p_bad;
+DROP TABLE t_c;
+UNINSTALL EXTENSION vsql_complex;

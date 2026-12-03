@@ -7103,10 +7103,6 @@ type_conversion_status Item_string::save_in_field_inner(Field *field,
                                                         bool no_conversions) {
   assert(fixed);
   if (!has_type_context() && field->has_type_context()) {
-    // Treat this Item as if it were a custom type.
-    auto *tc = field->get_type_context();
-    this->set_type_context(tc);
-
     // Encode str_value into a new representation, based on the type.
     villagesql::EncodeStatus status = villagesql::EncodeStatus::kBadValue;
     String *encoded =
@@ -7126,6 +7122,10 @@ type_conversion_status Item_string::save_in_field_inner(Field *field,
     collation.set(&my_charset_bin, collation.derivation,
                   my_charset_repertoire(&my_charset_bin));
     max_length = static_cast<uint32>(encoded->length());
+    // Treat this Item as a custom type only now: has_type_context() skips the
+    // encode at the next execution, so it must not be set when the encode or
+    // the copy failed and str_value still holds the original text.
+    this->set_type_context(field->get_type_context());
   }
   String *result = val_str(&str_value);
   return save_str_value_in_field(field, result);
