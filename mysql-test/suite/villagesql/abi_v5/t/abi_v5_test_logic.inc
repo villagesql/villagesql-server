@@ -151,10 +151,10 @@ INSERT INTO t_bytes VALUES (4, 'too long!');
 INSERT INTO t_bytes VALUES (5, 0x010203040506070809);
 DROP TABLE t_bytes;
 
---echo # A type without from_binary rejects a value in the binary charset
+--echo # A type without from_binary rejects a hex literal, its binary form
 CREATE TABLE t_blob (v FAULT_BLOB);
 --error ER_VILLAGESQL_GENERIC_ERROR
-INSERT INTO t_blob VALUES (_binary 'OK binary');
+INSERT INTO t_blob VALUES (0x4F4B2062696E617279);
 DROP TABLE t_blob;
 
 --echo # A variable-length type stores each value at its own length

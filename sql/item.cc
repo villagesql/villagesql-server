@@ -7893,10 +7893,10 @@ my_decimal *Item_hex_string::val_decimal(my_decimal *decimal_value) {
 type_conversion_status Item_hex_string::save_in_field_inner(Field *field,
                                                             bool) {
   field->set_notnull();
-  // VillageSQL: a hex or bit literal is a binary string, encoded for the
-  // custom type as any binary value is, unless it is already encoded.
+  // VillageSQL: a hex or bit literal is the custom type's binary form, unless
+  // it is already encoded.
   if (field->has_type_context() && !has_type_context()) {
-    return villagesql::EncodeAndStoreStringToCustomField(str_value, field);
+    return villagesql::EncodeAndStoreBinaryFormToCustomField(str_value, field);
   }
   if (field->result_type() == STRING_RESULT)
     return field->store(str_value.ptr(), str_value.length(),

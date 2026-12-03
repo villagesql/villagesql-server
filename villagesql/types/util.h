@@ -224,9 +224,9 @@ enum class EncodeStatus {
 };
 
 // Encodes a string for storage in a custom type field, with error reporting.
-// A string in the binary charset is the type's binary form, and an error for a
-// type without an encode from it; any other is its text form, converted to
-// utf8mb4. The TypeContext and field name are taken from the field itself.
+// The string is the value's text form, converted to utf8mb4; in the binary
+// charset it must already be valid UTF-8. The TypeContext and field name are
+// taken from the field itself.
 // Returns the encoded String*, or nullptr with status saying why. On kBadValue
 // a warning has been pushed, so the caller only has to decide whether to
 // promote it to an error.
@@ -432,10 +432,10 @@ extern FieldCopyFunc *GetCopyFunc(const Field *from, const Field *to);
 extern type_conversion_status TryEncodeStringFieldToCustom(Field *from_field,
                                                            Field *to_field);
 
-// Encode and store a string value into a custom type field, from its binary
-// form or its text form as EncodeByForm() decides. Returns appropriate
-// type_conversion_status for the result.
-extern type_conversion_status EncodeAndStoreStringToCustomField(
+// Encode and store a hex or bit literal's value into a custom type field, as
+// the type's binary form: an error for a type without an encode from it.
+// Returns appropriate type_conversion_status for the result.
+extern type_conversion_status EncodeAndStoreBinaryFormToCustomField(
     const String &value, Field *field);
 
 // Encode and store a string value into a custom type field during EXECUTE,

@@ -1,6 +1,5 @@
-# A hex or bit literal stored into a custom column is a binary string, so it
-# is the type's binary form, encoded with its from_binary, as the same bytes
-# written with _binary are.
+# A hex or bit literal stored into a custom column is the type's binary form,
+# encoded with its from_binary.
 #
 # TVECTOR's binary form is packed little-endian float32 elements:
 #   [1,2,3] is 0x0000803F0000004000004040
@@ -11,7 +10,7 @@
 CREATE TABLE t (id INT PRIMARY KEY, v TVECTOR(3));
 INSERT INTO t VALUES (1, 0x0000803F0000004000004040);
 INSERT INTO t VALUES (2, X'000080400000A0400000C040');
-INSERT INTO t VALUES (3, _binary 0x0000803F0000004000004040);
+INSERT INTO t VALUES (3, X'0000803F0000004000004040');
 SELECT id, v FROM t ORDER BY id;
 
 # Two elements where the column has three: rejected, and under IGNORE a

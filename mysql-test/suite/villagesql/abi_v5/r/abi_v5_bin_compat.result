@@ -174,9 +174,9 @@ ERROR HY000: BYTES8: value longer than 8 bytes
 INSERT INTO t_bytes VALUES (5, 0x010203040506070809);
 ERROR HY000: BYTES8: value longer than 8 bytes
 DROP TABLE t_bytes;
-# A type without from_binary rejects a value in the binary charset
+# A type without from_binary rejects a hex literal, its binary form
 CREATE TABLE t_blob (v FAULT_BLOB);
-INSERT INTO t_blob VALUES (_binary 'OK binary');
+INSERT INTO t_blob VALUES (0x4F4B2062696E617279);
 ERROR HY000: Type 'abi_v5_test.FAULT_BLOB' has no binary form; pass the value as a character string
 DROP TABLE t_blob;
 # A variable-length type stores each value at its own length
