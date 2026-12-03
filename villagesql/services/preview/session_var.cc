@@ -19,11 +19,13 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <new>
 #include <string>
 #include <vector>
 
+#include "my_dbug.h"
 #include "my_sys.h"
 #include "mysql/components/my_service.h"
 #include "mysql/components/services/component_sys_var_service.h"
@@ -152,28 +154,81 @@ char *read_session_var_string(const void *cap, const char *name) {
   return result;
 }
 
-// Unregisters and forgets every variable registered so far for the given
-// capability_config. Used to roll back a partially completed on_populate.
-void rollback_registered_vars(SERVICE_TYPE(registry) * registry,
-                              const std::string &extension_name,
-                              const void *capability_config) {
-  std::vector<std::string> to_unreg;
-  {
-    std::lock_guard<std::mutex> lock(g_session_vars_mutex);
-    std::erase_if(g_session_vars, [&](const RegisteredSessionVar &rv) {
-      if (rv.capability_config == capability_config) {
-        to_unreg.push_back(rv.var_name);
-        return true;
-      }
-      return false;
-    });
-  }
+// Moves every entry that matches out of g_session_vars.
+template <typename Pred>
+std::vector<RegisteredSessionVar> extract_registered_vars_if(Pred matches) {
+  std::lock_guard<std::mutex> lock(g_session_vars_mutex);
+  auto it = std::stable_partition(
+      g_session_vars.begin(), g_session_vars.end(),
+      [&](const RegisteredSessionVar &rv) { return !matches(rv); });
+  std::vector<RegisteredSessionVar> extracted(
+      std::make_move_iterator(it),
+      std::make_move_iterator(g_session_vars.end()));
+  g_session_vars.erase(it, g_session_vars.end());
+  return extracted;
+}
+
+// Moves every entry registered from capability_config out of g_session_vars.
+std::vector<RegisteredSessionVar> extract_registered_vars(
+    const void *capability_config) {
+  return extract_registered_vars_if([&](const RegisteredSessionVar &rv) {
+    return rv.capability_config == capability_config;
+  });
+}
+
+// Unregisters the variables of vars. Returns the entries whose variables could
+// not be unregistered. As in sys_var.cc, any failure counts as still
+// registered.
+std::vector<RegisteredSessionVar> unregister_vars(
+    SERVICE_TYPE(registry) * registry, std::vector<RegisteredSessionVar> vars) {
+  DBUG_EXECUTE_IF("villagesql_cannot_unregister_vars", return vars;);
   my_service<SERVICE_TYPE(component_sys_variable_unregister)> unreg_svc(
       "component_sys_variable_unregister", registry);
-  if (unreg_svc.is_valid()) {
-    for (const auto &name : to_unreg)
-      unreg_svc->unregister_variable(extension_name.c_str(), name.c_str());
+  if (!unreg_svc.is_valid()) return vars;
+  std::vector<RegisteredSessionVar> still_registered;
+  for (RegisteredSessionVar &rv : vars) {
+    if (unreg_svc->unregister_variable(rv.extension_name.c_str(),
+                                       rv.var_name.c_str()))
+      still_registered.push_back(std::move(rv));
   }
+  return still_registered;
+}
+
+// Puts back the entries of variables that are still registered, so a later
+// depopulate, or INSTALL of the same extension, retries unregistering them.
+void restore_registered_vars(std::vector<RegisteredSessionVar> vars) {
+  if (vars.empty()) return;
+  LogVSQL(WARNING_LEVEL, "Could not unregister %zu session variable(s) of '%s'",
+          vars.size(), vars.front().extension_name.c_str());
+  std::lock_guard<std::mutex> lock(g_session_vars_mutex);
+  g_session_vars.insert(g_session_vars.end(),
+                        std::make_move_iterator(vars.begin()),
+                        std::make_move_iterator(vars.end()));
+}
+
+// Retries unregistering the variables that an earlier load of extension_name
+// left registered. Registering the new ones under the same names would fail.
+// They are found by extension name, not capability_config, because a reinstall
+// from a replaced VEB loads a different library. Returns true, with
+// error_message set, if some are still registered.
+bool release_kept_vars(SERVICE_TYPE(registry) * registry,
+                       const std::string &extension_name,
+                       std::string &error_message) {
+  std::vector<RegisteredSessionVar> kept =
+      extract_registered_vars_if([&](const RegisteredSessionVar &rv) {
+        return rv.extension_name == extension_name;
+      });
+  if (kept.empty()) return false;
+
+  std::vector<RegisteredSessionVar> still_registered =
+      unregister_vars(registry, std::move(kept));
+  if (still_registered.empty()) return false;
+  restore_registered_vars(std::move(still_registered));
+  error_message = "Session variables of extension '" + extension_name +
+                  "' from an earlier install are still registered. Restart "
+                  "the server to install it again.";
+  LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
+  return true;
 }
 
 }  // namespace
@@ -283,6 +338,8 @@ bool on_populate_session_var(const PopulateContext &ctx,
     return true;
   }
 
+  if (release_kept_vars(registry, extension_name, error_message)) return true;
+
   for (uint32_t i = 0; i < list->var_count; i++) {
     const vef_session_var_desc_t *v = list->vars[i];
     // PLUGIN_VAR_THDLOCAL makes this a per-session variable; the server
@@ -322,7 +379,11 @@ bool on_populate_session_var(const PopulateContext &ctx,
               v->name, extension_name.c_str());
       error_message = std::string("Failed to register session variable '") +
                       v->name + "' for extension '" + extension_name + "'";
-      rollback_registered_vars(registry, extension_name, ctx.capability_config);
+      // Roll back the variables registered so far. Any left registered go back
+      // to g_session_vars, where the depopulate that follows this failed
+      // populate retries them.
+      restore_registered_vars(unregister_vars(
+          registry, extract_registered_vars(ctx.capability_config)));
       return true;
     }
 
@@ -340,32 +401,24 @@ bool on_populate_session_var(const PopulateContext &ctx,
   return false;
 }
 
-void on_depopulate_session_var(const DepopulateContext &ctx) {
-  std::vector<std::string> var_names;
-  std::string extension_name;
-  {
-    std::lock_guard<std::mutex> lock(g_session_vars_mutex);
-    std::erase_if(g_session_vars, [&](const RegisteredSessionVar &v) {
-      if (v.capability_config == ctx.capability_config) {
-        if (extension_name.empty()) extension_name = v.extension_name;
-        var_names.push_back(v.var_name);
-        return true;
-      }
-      return false;
-    });
-  }
-
-  if (var_names.empty()) return;
+bool on_depopulate_session_var(const DepopulateContext &ctx) {
+  std::vector<RegisteredSessionVar> retired =
+      extract_registered_vars(ctx.capability_config);
+  if (retired.empty()) return false;
 
   PluginRegistry registry;
-  if (!registry.is_valid()) return;
-
-  my_service<SERVICE_TYPE(component_sys_variable_unregister)> unreg_svc(
-      "component_sys_variable_unregister", registry);
-  if (unreg_svc.is_valid()) {
-    for (const auto &name : var_names)
-      unreg_svc->unregister_variable(extension_name.c_str(), name.c_str());
+  // villagesql_depopulate_no_registry takes the branch for a registry that is
+  // not available.
+  if (!registry.is_valid() ||
+      DBUG_EVALUATE_IF("villagesql_depopulate_no_registry", true, false)) {
+    restore_registered_vars(std::move(retired));
+    return true;
   }
+  std::vector<RegisteredSessionVar> still_registered =
+      unregister_vars(registry, std::move(retired));
+  const bool unreleased = !still_registered.empty();
+  restore_registered_vars(std::move(still_registered));
+  return unreleased;
 }
 
 }  // namespace villagesql::services

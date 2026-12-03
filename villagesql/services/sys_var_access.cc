@@ -19,11 +19,13 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "my_dbug.h"
 #include "my_sys.h"
 #include "my_thread.h"
 #include "mysql/components/my_service.h"
@@ -227,25 +229,40 @@ bool register_one_sys_var(std::string_view extension_name,
   return false;
 }
 
-void unregister_one_sys_var(std::string_view extension_name,
+bool unregister_one_sys_var(std::string_view extension_name,
                             const char *var_name) {
   const std::string ext_name(extension_name);
+  std::vector<OneVarEntry> removed;
   {
     std::lock_guard<std::mutex> lock(g_one_vars_mutex);
-    auto &vec = g_one_vars;
-    std::erase_if(vec, [&](const OneVarEntry &e) {
-      return e.extension_name == ext_name && e.var_name == var_name;
+    std::erase_if(g_one_vars, [&](OneVarEntry &e) {
+      if (e.extension_name != ext_name || e.var_name != var_name) return false;
+      removed.push_back(std::move(e));
+      return true;
     });
   }
 
+  bool still_registered = true;
   PluginRegistry registry;
-  if (!registry.is_valid()) return;
-
-  my_service<SERVICE_TYPE(component_sys_variable_unregister)> unreg_svc(
-      "component_sys_variable_unregister", registry);
-  if (unreg_svc.is_valid()) {
-    unreg_svc->unregister_variable(ext_name.c_str(), var_name);
+  if (registry.is_valid() &&
+      !DBUG_EVALUATE_IF("villagesql_cannot_unregister_vars", true, false)) {
+    my_service<SERVICE_TYPE(component_sys_variable_unregister)> unreg_svc(
+        "component_sys_variable_unregister", registry);
+    still_registered = !unreg_svc.is_valid() || unreg_svc->unregister_variable(
+                                                    ext_name.c_str(), var_name);
   }
+
+  // A variable that is still registered keeps its entry, so its on_change
+  // callback keeps working.
+  if (still_registered) {
+    LogVSQL(WARNING_LEVEL, "Could not unregister system variable '%s' of '%s'",
+            var_name, ext_name.c_str());
+    std::lock_guard<std::mutex> lock(g_one_vars_mutex);
+    g_one_vars.insert(g_one_vars.end(),
+                      std::make_move_iterator(removed.begin()),
+                      std::make_move_iterator(removed.end()));
+  }
+  return still_registered;
 }
 
 }  // namespace villagesql::services

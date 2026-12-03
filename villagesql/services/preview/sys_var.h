@@ -38,7 +38,8 @@ bool on_populate_sys_var(const PopulateContext &ctx,
 // When ctx.reason is kUninstall (explicit UNINSTALL EXTENSION), also removes
 // persisted values from mysqld-auto.cnf using ctx.thd. On kShutdown, persisted
 // values are intentionally left intact to survive a shutdown/restart cycle.
-void on_depopulate_sys_var(const DepopulateContext &ctx);
+// Returns true if any variable could not be unregistered.
+bool on_depopulate_sys_var(const DepopulateContext &ctx);
 
 }  // namespace villagesql::services
 

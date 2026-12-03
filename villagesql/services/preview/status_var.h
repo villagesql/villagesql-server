@@ -34,7 +34,8 @@ bool on_populate_status_var(const PopulateContext &ctx,
                             std::string &error_message);
 
 // on_depopulate callback: unregisters status variables for this extension.
-void on_depopulate_status_var(const DepopulateContext &ctx);
+// Returns true if any variable could not be unregistered.
+bool on_depopulate_status_var(const DepopulateContext &ctx);
 
 }  // namespace villagesql::services
 
