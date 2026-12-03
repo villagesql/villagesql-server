@@ -693,9 +693,9 @@ static const String *ConvertToUtf8mb4(const String &from, String *converted,
   return converted;
 }
 
-// Whether from is a value's binary form: bytes in the binary charset. A value
-// in any other charset is its text form.
-static bool IsBinaryForm(const String &from) {
+// Whether from is in the binary charset. That alone does not make it a value's
+// binary form (ValueForm): clients send text in the binary charset too.
+static bool InBinaryCharset(const String &from) {
   return from.charset() == &my_charset_bin;
 }
 
@@ -716,11 +716,12 @@ static void ReportNoBinaryForm(const TypeContext &tc) {
       MYF(0), tc.qualified_name().c_str());
 }
 
-// How an error message shows a value: its binary form as the hex literal that
-// writes it, so it cannot be mistaken for text; any other value as MySQL shows
-// a string. As in MySQL's own messages, a long value shows only its start.
+// How an error message shows a value: a value in the binary charset as the hex
+// literal that writes it, so it cannot be mistaken for text; any other value as
+// MySQL shows a string. As in MySQL's own messages, a long value shows only its
+// start.
 static ErrConvString ErrValue(const String &value) {
-  if (!IsBinaryForm(value)) return ErrConvString(&value);
+  if (!InBinaryCharset(value)) return ErrConvString(&value);
   constexpr size_t kMaxBytes = 16;
   char hex[2 + kMaxBytes * 2 + 4] = "0x";
   const size_t len = std::min<size_t>(value.length(), kMaxBytes);
@@ -729,25 +730,53 @@ static ErrConvString ErrValue(const String &value) {
   return ErrConvString(hex, n);
 }
 
-// Encode from for owner's custom type, an Item or a Field: the binary form
-// (IsBinaryForm()) with the type's encode from it when the type reads that form
-// (ReadsBinaryForm()), any other value converted to utf8mb4 first. Returns
-// the encoded String*, or nullptr with status saying why, and outcome how the
-// encode itself ended. *given is set to the value the type was given, held in
-// from or *converted, so an error message can quote the value as the user
-// wrote it.
+// Which of a type's encodes reads a value. Only a hex or bit literal
+// (Item::HEX_BIN_ITEM) is a value's binary form, since its syntax writes the
+// bytes themselves; a value is read from its binary form otherwise only through
+// TYPE::from_binary(). Any other value is text, also in the binary charset: a
+// _binary string, a literal under SET NAMES binary, a parameter bound as a BLOB
+// and a VARBINARY column all carry text from clients that send it so.
+enum class ValueForm { kText, kBinary };
+
+// After the warning or error for a bad value of tc's type, push a note naming
+// TYPE::from_binary() when the value was text in the binary charset that is not
+// valid UTF-8, and the type has a binary form. Such a value was most likely
+// meant as the binary form, which is read only from a hex or bit literal or
+// through TYPE::from_binary().
+static void NoteBinaryFormHint(const TypeContext &tc, const String &value,
+                               ValueForm form) {
+  if (form != ValueForm::kText || !InBinaryCharset(value) ||
+      !ReadsBinaryForm(tc) || !tc.from_binary_op().has_value()) {
+    return;
+  }
+  push_warning_printf(current_thd, Sql_condition::SL_NOTE,
+                      ER_VILLAGESQL_GENERIC_ERROR,
+                      "To give the binary form of a %s value, use "
+                      "%s::from_binary()",
+                      tc.type_name().c_str(), tc.type_name().c_str());
+}
+
+// Encode from for owner's custom type, an Item or a Field, in the given form:
+// the binary form with the type's encode from it when the type reads that form
+// (ReadsBinaryForm()), any other value converted to utf8mb4 first. Text in the
+// binary charset must be valid UTF-8, and is never read as the binary form.
+// Returns the encoded String*, or nullptr with status saying why, and outcome
+// how the encode itself ended. *given is set to the value the type was given,
+// held in from or *converted, so an error message can quote the value as the
+// user wrote it.
 template <typename Owner>
-static String *EncodeByForm(Owner *owner, const String &from, String *converted,
-                            const String **given, EncodeOutcome &outcome,
-                            EncodeStatus &status) {
+static String *EncodeByForm(Owner *owner, const String &from, ValueForm form,
+                            String *converted, const String **given,
+                            EncodeOutcome &outcome, EncodeStatus &status) {
   *given = &from;
   TypeEncoder *encoder = GetTypeEncoderFor(owner);
   if (encoder == nullptr) {
     status = EncodeStatus::kOom;  // my_error already called
     return nullptr;
   }
+  const bool reads_binary_form = ReadsBinaryForm(*owner->get_type_context());
   String *encoded;
-  if (IsBinaryForm(from) && ReadsBinaryForm(*owner->get_type_context())) {
+  if (form == ValueForm::kBinary && reads_binary_form) {
     if (!encoder->has_binary_encode()) {
       ReportNoBinaryForm(*owner->get_type_context());
       status = EncodeStatus::kErrorRaised;
@@ -755,10 +784,23 @@ static String *EncodeByForm(Owner *owner, const String &from, String *converted,
     }
     encoded = encoder->encode_binary(from, outcome);
   } else {
-    const String *value = ConvertToUtf8mb4(from, converted, status);
-    if (value == nullptr) {
-      if (status == EncodeStatus::kBadValue) *given = converted;
-      return nullptr;
+    const String *value;
+    if (InBinaryCharset(from) && reads_binary_form) {
+      // Converting from binary would read each byte as its own character, so
+      // the bytes must already be UTF-8. Relabelled so an error message shows
+      // them as text.
+      if (!from.is_valid_string(&my_charset_utf8mb4_bin)) {
+        status = EncodeStatus::kBadValue;
+        return nullptr;
+      }
+      converted->set(from.ptr(), from.length(), &my_charset_utf8mb4_bin);
+      value = converted;
+    } else {
+      value = ConvertToUtf8mb4(from, converted, status);
+      if (value == nullptr) {
+        if (status == EncodeStatus::kBadValue) *given = converted;
+        return nullptr;
+      }
     }
     *given = value;
     encoded = encoder->encode(*value, outcome);
@@ -768,10 +810,11 @@ static String *EncodeByForm(Owner *owner, const String &from, String *converted,
 }
 
 // Encode from for item's custom type, as EncodeByForm() does.
-static String *EncodeForItem(Item *item, const String &from, String *converted,
-                             const String **given, EncodeStatus &status) {
+static String *EncodeForItem(Item *item, const String &from, ValueForm form,
+                             String *converted, const String **given,
+                             EncodeStatus &status) {
   EncodeOutcome outcome;
-  return EncodeByForm(item, from, converted, given, outcome, status);
+  return EncodeByForm(item, from, form, converted, given, outcome, status);
 }
 
 // Push the warning for a value the type would not accept. Consistent with
@@ -789,15 +832,17 @@ static void ReportBadCustomFieldValue(const Field *field, const String &value) {
       errmsg.ptr(), field->field_name, da->current_row_for_condition());
 }
 
-String *EncodeStringForField(Field *field, const String &from,
-                             EncodeStatus &status) {
+// Encode from in the given form for field's custom type, as
+// EncodeStringForField() does.
+static String *EncodeForField(Field *field, const String &from, ValueForm form,
+                              EncodeStatus &status) {
   assert(field->has_type_context());
 
   EncodeOutcome outcome;
   String converted;
   const String *given = nullptr;
   String *encoded =
-      EncodeByForm(field, from, &converted, &given, outcome, status);
+      EncodeByForm(field, from, form, &converted, &given, outcome, status);
   if (encoded != nullptr) return encoded;
   if (status == EncodeStatus::kOom || status == EncodeStatus::kErrorRaised) {
     return nullptr;
@@ -823,8 +868,14 @@ String *EncodeStringForField(Field *field, const String &from,
   // here; only the standard ER_TRUNCATED_WRONG_VALUE_FOR_FIELD (1366) reaches
   // the user.
   ReportBadCustomFieldValue(field, *given);
+  NoteBinaryFormHint(*field->get_type_context(), *given, form);
   status = EncodeStatus::kBadValue;
   return nullptr;
+}
+
+String *EncodeStringForField(Field *field, const String &from,
+                             EncodeStatus &status) {
+  return EncodeForField(field, from, ValueForm::kText, status);
 }
 
 // Lazily allocate a TypeDecoder for field, reused for all subsequent decodes.
@@ -1036,11 +1087,15 @@ bool InjectAndEncodeCustomType(Item *item, const TypeContext &tc) {
   EncodeStatus status = EncodeStatus::kBadValue;
   String converted;
   const String *given = nullptr;
-  String *encoded = EncodeForItem(item, *str_val, &converted, &given, status);
+  const ValueForm form = item->type() == Item::HEX_BIN_ITEM ? ValueForm::kBinary
+                                                            : ValueForm::kText;
+  String *encoded =
+      EncodeForItem(item, *str_val, form, &converted, &given, status);
   if (encoded == nullptr) {
     if (status == EncodeStatus::kBadValue) {
       const ErrConvString errmsg = ErrValue(*given);
       my_error(ER_WRONG_VALUE, MYF(0), tc.type_name().c_str(), errmsg.ptr());
+      NoteBinaryFormHint(tc, *given, form);
     }
     return true;
   }
@@ -1505,21 +1560,28 @@ static const String ParamValueInItsCharset(const Item_param *param,
   return String(str_value.ptr(), str_value.length(), cs);
 }
 
-type_conversion_status EncodeAndStoreStringToCustomField(const String &value,
-                                                         Field *field) {
+// Encode value in the given form and store it in field, a custom type field.
+static type_conversion_status EncodeAndStoreToCustomField(const String &value,
+                                                          ValueForm form,
+                                                          Field *field) {
   EncodeStatus status = EncodeStatus::kBadValue;
-  String *encoded = EncodeStringForField(field, value, status);
+  String *encoded = EncodeForField(field, value, form, status);
   if (encoded == nullptr) {
     return HandleFailedEncode(field, status, false);
   }
   return field->store(encoded->ptr(), encoded->length(), &my_charset_bin);
 }
 
+type_conversion_status EncodeAndStoreBinaryFormToCustomField(
+    const String &value, Field *field) {
+  return EncodeAndStoreToCustomField(value, ValueForm::kBinary, field);
+}
+
 type_conversion_status ParamEncodeAndStoreCustomField(const Item_param *param,
                                                       const String &str_value,
                                                       Field *field) {
-  return EncodeAndStoreStringToCustomField(
-      ParamValueInItsCharset(param, str_value), field);
+  return EncodeAndStoreToCustomField(ParamValueInItsCharset(param, str_value),
+                                     ValueForm::kText, field);
 }
 
 String *EncodeStringForCustomParam(Item_param *param, const String &str_value,
@@ -1528,7 +1590,8 @@ String *EncodeStringForCustomParam(Item_param *param, const String &str_value,
   EncodeStatus status = EncodeStatus::kBadValue;
   String converted;
   const String *given = nullptr;
-  String *encoded = EncodeForItem(param, value, &converted, &given, status);
+  String *encoded =
+      EncodeForItem(param, value, ValueForm::kText, &converted, &given, status);
   if (encoded == nullptr) {
     if (status == EncodeStatus::kBadValue) {
       // Invalid value for custom type
@@ -1537,6 +1600,7 @@ String *EncodeStringForCustomParam(Item_param *param, const String &str_value,
       villagesql_error("Incorrect %s value: '%s' for parameter '%s'", MYF(0),
                        tc->qualified_name().c_str(), errmsg.ptr(),
                        param->item_name.ptr());
+      NoteBinaryFormHint(*tc, *given, ValueForm::kText);
     }
     // kErrorRaised has already raised its own diagnostic.
     // Signal "no string" to val_str() the usual way.

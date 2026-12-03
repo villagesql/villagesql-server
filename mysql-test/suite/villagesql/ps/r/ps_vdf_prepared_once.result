@@ -280,7 +280,8 @@ reprepares
 DEALLOCATE PREPARE s;
 #
 # A ? as a VDF argument, bound with text and with binary in turn.
-# COMPLEX has no from_binary, so a binary value is rejected.
+# A value in the binary charset is text, as clients such as
+# Connector/ODBC send it.
 #
 PREPARE s FROM 'SELECT complex_real(?) AS r';
 SET @c = '(7.0,8.0)';
@@ -289,14 +290,16 @@ r
 7
 SET @c = CAST('(9.0,1.0)' AS BINARY);
 EXECUTE s USING @c;
-ERROR HY000: Type 'vsql_complex.COMPLEX' has no binary form; pass the value as a character string
+r
+9
 SET @c = '(2.0,3.0)';
 EXECUTE s USING @c;
 r
 2
 SET @c = X'28362E302C312E3029';
 EXECUTE s USING @c;
-ERROR HY000: Type 'vsql_complex.COMPLEX' has no binary form; pass the value as a character string
+r
+6
 reprepares
 0
 DEALLOCATE PREPARE s;
@@ -306,13 +309,13 @@ SET @id = 1, @c = '(1.0,1.0)';
 EXECUTE s USING @id, @c;
 SET @id = 2, @c = CAST('(2.0,2.0)' AS BINARY);
 EXECUTE s USING @id, @c;
-ERROR HY000: Type 'vsql_complex.COMPLEX' has no binary form; pass the value as a character string
 SET @id = 3, @c = '(3.0,3.0)';
 EXECUTE s USING @id, @c;
 DEALLOCATE PREPARE s;
 SELECT id, complex_real(val) AS r, complex_imag(val) AS i FROM tb ORDER BY id;
 id	r	i
 1	1	1
+2	2	2
 3	3	3
 DROP TABLE tb;
 #
