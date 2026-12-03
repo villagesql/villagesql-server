@@ -68,11 +68,12 @@ constant argument. The server uses it for a hex or bit literal that becomes a
 value of the type (`0x0102`, `X'0102'`, `b'1010'`), since that syntax writes
 the bytes themselves. Any other value is text, converted to utf8mb4 for the
 encode from text, also when it is in the binary charset: a `_binary` string
-(`_binary 0x0102` included), a literal under `SET NAMES binary`, a parameter bound as a BLOB, or a `VARBINARY` column. Clients send
-text in the binary charset (Connector/ODBC binds a wide-character string as a
-BLOB, and mydumper restores with `SET NAMES binary`), so such a value must be
-valid UTF-8 and is never read as the binary form. To build a value from the
-binary form of a non-literal, call `TYPE::from_binary` on it. For a type
+(`_binary 0x0102` included), a literal under `SET NAMES binary`, a parameter
+bound as a BLOB, or a `VARBINARY` column. Clients send text in the binary
+charset (Connector/ODBC binds a wide-character string as a BLOB, and mydumper
+restores with `SET NAMES binary`), so such a value must be valid UTF-8 and is
+never read as the binary form. To build a value from the binary form of a
+non-literal, call `TYPE::from_binary` on it. For a type
 without `from_binary`, a hex or bit literal is an error rather than being read
 as text, so adding `from_binary` later never changes what existing input means.
 This applies to the types of an extension built against protocol >= 5. A type

@@ -665,6 +665,24 @@ static ErrConvString ErrValue(const String &value) {
 // and a VARBINARY column all carry text from clients that send it so.
 enum class ValueForm { kText, kBinary };
 
+// After the warning or error for a bad value of tc's type, push a note naming
+// TYPE::from_binary() when the value was text in the binary charset that is not
+// valid UTF-8, and the type has a binary form. Such a value was most likely
+// meant as the binary form, which is read only from a hex or bit literal or
+// through TYPE::from_binary().
+static void NoteBinaryFormHint(const TypeContext &tc, const String &value,
+                               ValueForm form) {
+  if (form != ValueForm::kText || !InBinaryCharset(value) ||
+      !ReadsBinaryForm(tc) || !tc.from_binary_op().has_value()) {
+    return;
+  }
+  push_warning_printf(current_thd, Sql_condition::SL_NOTE,
+                      ER_VILLAGESQL_GENERIC_ERROR,
+                      "To give the binary form of a %s value, use "
+                      "%s::from_binary()",
+                      tc.type_name().c_str(), tc.type_name().c_str());
+}
+
 // Encode from for owner's custom type, an Item or a Field, in the given form:
 // the binary form with the type's encode from it when the type reads that form
 // (ReadsBinaryForm()), any other value converted to utf8mb4 first. Text in the
@@ -695,8 +713,9 @@ static String *EncodeByForm(Owner *owner, const String &from, ValueForm form,
   } else {
     const String *value;
     if (InBinaryCharset(from) && reads_binary_form) {
-      // Text in the binary charset. Its bytes are not converted, so they must
-      // already be utf8mb4; relabelled so an error message shows them as text.
+      // Converting from binary would read each byte as its own character, so
+      // the bytes must already be UTF-8. Relabelled so an error message shows
+      // them as text.
       if (!from.is_valid_string(&my_charset_utf8mb4_bin)) {
         status = EncodeStatus::kBadValue;
         return nullptr;
@@ -776,6 +795,7 @@ static String *EncodeForField(Field *field, const String &from, ValueForm form,
   // here; only the standard ER_TRUNCATED_WRONG_VALUE_FOR_FIELD (1366) reaches
   // the user.
   ReportBadCustomFieldValue(field, *given);
+  NoteBinaryFormHint(*field->get_type_context(), *given, form);
   status = EncodeStatus::kBadValue;
   return nullptr;
 }
@@ -1002,6 +1022,7 @@ bool InjectAndEncodeCustomType(Item *item, const TypeContext &tc) {
     if (status == EncodeStatus::kBadValue) {
       const ErrConvString errmsg = ErrValue(*given);
       my_error(ER_WRONG_VALUE, MYF(0), tc.type_name().c_str(), errmsg.ptr());
+      NoteBinaryFormHint(tc, *given, form);
     }
     return true;
   }
@@ -1543,6 +1564,7 @@ String *EncodeStringForCustomParam(Item_param *param, const String &str_value,
       villagesql_error("Incorrect %s value: '%s' for parameter '%s'", MYF(0),
                        tc->qualified_name().c_str(), errmsg.ptr(),
                        param->item_name.ptr());
+      NoteBinaryFormHint(*tc, *given, ValueForm::kText);
     }
     // kErrorRaised has already raised its own diagnostic.
     // Signal "no string" to val_str() the usual way.

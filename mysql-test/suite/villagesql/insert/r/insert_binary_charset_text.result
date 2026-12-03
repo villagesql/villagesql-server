@@ -37,14 +37,22 @@ id
 SELECT complex_real(_binary '(3,4)') AS r;
 r
 3
-# Bytes that are not UTF-8 are a bad value, never read as the binary form
+# Bytes that are not UTF-8 are a bad value, never read as the binary form.
+# For TVECTOR, which has a binary form, a note names TVECTOR::from_binary().
 PREPARE s FROM 'INSERT INTO t (id, v, z) VALUES (?, ?, ?)';
 SET @id = 7, @v = 0x0000C03F0000004000005040, @z = NULL;
 EXECUTE s USING @id, @v, @z;
 ERROR HY000: Incorrect TVECTOR value: '0x0000C03F0000004000005040' for column 'v' at row 1
+SHOW WARNINGS;
+Level	Code	Message
+Error	1366	Incorrect TVECTOR value: '0x0000C03F0000004000005040' for column 'v' at row 1
+Note	3219	To give the binary form of a TVECTOR value, use TVECTOR::from_binary()
 SET @id = 7, @v = NULL, @z = X'FF';
 EXECUTE s USING @id, @v, @z;
 ERROR HY000: Incorrect COMPLEX value: '0xFF' for column 'z' at row 1
+SHOW WARNINGS;
+Level	Code	Message
+Error	1366	Incorrect COMPLEX value: '0xFF' for column 'z' at row 1
 DEALLOCATE PREPARE s;
 # The binary form, given as a hex literal or through from_binary
 INSERT INTO t (id, v) VALUES (8, 0x0000C03F0000004000005040);
@@ -53,13 +61,32 @@ VALUES (10, TVECTOR::from_binary(0x0000C03F0000004000005040));
 # With _binary, hex digits are a string in the binary charset, so text
 INSERT INTO t (id, v) VALUES (9, _binary 0x0000C03F0000004000005040);
 ERROR HY000: Incorrect TVECTOR value: '0x0000C03F0000004000005040' for column 'v' at row 1
+SHOW WARNINGS;
+Level	Code	Message
+Error	1366	Incorrect TVECTOR value: '0x0000C03F0000004000005040' for column 'v' at row 1
+Note	3219	To give the binary form of a TVECTOR value, use TVECTOR::from_binary()
 SELECT id FROM t WHERE v = _binary 0x0000C03F0000004000005040;
 ERROR HY000: Incorrect TVECTOR value: '0x0000C03F0000004000005040'
+SHOW WARNINGS;
+Level	Code	Message
+Error	1525	Incorrect TVECTOR value: '0x0000C03F0000004000005040'
+Note	3219	To give the binary form of a TVECTOR value, use TVECTOR::from_binary()
 # COMPLEX has no binary form, so a hex literal is an error
 INSERT INTO t (id, z) VALUES (11, 0x28332C3429);
 ERROR HY000: Type 'vsql_complex.COMPLEX' has no binary form; pass the value as a character string
+# LOAD DATA ... CHARACTER SET binary, as a dump file is loaded, of text
+LOAD DATA INFILE 'MYSQLTEST_VARDIR/tmp/insert_binary_charset_text.dat' INTO TABLE t CHARACTER SET binary (id, v, z);
+# LOAD DATA ... CHARACTER SET binary of bytes that are not UTF-8
+SELECT 13, 0x0000C03F0000004000005040, NULL INTO OUTFILE 'MYSQLTEST_VARDIR/tmp/insert_binary_charset_text_bad.dat';
+LOAD DATA INFILE 'MYSQLTEST_VARDIR/tmp/insert_binary_charset_text_bad.dat' INTO TABLE t CHARACTER SET binary (id, v, z);
+ERROR HY000: Incorrect TVECTOR value: '0x0000C03F0000004000005040' for column 'v' at row 1
+SHOW WARNINGS;
+Level	Code	Message
+Error	1366	Incorrect TVECTOR value: '0x0000C03F0000004000005040' for column 'v' at row 1
+Note	3219	To give the binary form of a TVECTOR value, use TVECTOR::from_binary()
 SELECT id, v, z FROM t WHERE id >= 7 ORDER BY id;
 id	v	z
 8	[1.5,2,3.25]	NULL
 10	[1.5,2,3.25]	NULL
+12	[1.5,2,3.25]	(3,4)
 DROP TABLE t;

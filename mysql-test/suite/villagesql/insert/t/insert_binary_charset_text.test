@@ -38,14 +38,17 @@ SELECT id, v, z FROM t ORDER BY id;
 SELECT id FROM t WHERE v = _binary '[1.5,2,3.25]' ORDER BY id;
 SELECT complex_real(_binary '(3,4)') AS r;
 
---echo # Bytes that are not UTF-8 are a bad value, never read as the binary form
+--echo # Bytes that are not UTF-8 are a bad value, never read as the binary form.
+--echo # For TVECTOR, which has a binary form, a note names TVECTOR::from_binary().
 PREPARE s FROM 'INSERT INTO t (id, v, z) VALUES (?, ?, ?)';
 SET @id = 7, @v = 0x0000C03F0000004000005040, @z = NULL;
 --error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
 EXECUTE s USING @id, @v, @z;
+SHOW WARNINGS;
 SET @id = 7, @v = NULL, @z = X'FF';
 --error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
 EXECUTE s USING @id, @v, @z;
+SHOW WARNINGS;
 DEALLOCATE PREPARE s;
 
 --echo # The binary form, given as a hex literal or through from_binary
@@ -56,12 +59,31 @@ INSERT INTO t (id, v)
 --echo # With _binary, hex digits are a string in the binary charset, so text
 --error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
 INSERT INTO t (id, v) VALUES (9, _binary 0x0000C03F0000004000005040);
+SHOW WARNINGS;
 --error ER_WRONG_VALUE
 SELECT id FROM t WHERE v = _binary 0x0000C03F0000004000005040;
+SHOW WARNINGS;
 
 --echo # COMPLEX has no binary form, so a hex literal is an error
 --error ER_VILLAGESQL_GENERIC_ERROR
 INSERT INTO t (id, z) VALUES (11, 0x28332C3429);
+
+--echo # LOAD DATA ... CHARACTER SET binary, as a dump file is loaded, of text
+--write_file $MYSQLTEST_VARDIR/tmp/insert_binary_charset_text.dat
+12	[1.5,2,3.25]	(3,4)
+EOF
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--eval LOAD DATA INFILE '$MYSQLTEST_VARDIR/tmp/insert_binary_charset_text.dat' INTO TABLE t CHARACTER SET binary (id, v, z)
+--remove_file $MYSQLTEST_VARDIR/tmp/insert_binary_charset_text.dat
+
+--echo # LOAD DATA ... CHARACTER SET binary of bytes that are not UTF-8
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--eval SELECT 13, 0x0000C03F0000004000005040, NULL INTO OUTFILE '$MYSQLTEST_VARDIR/tmp/insert_binary_charset_text_bad.dat'
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+--eval LOAD DATA INFILE '$MYSQLTEST_VARDIR/tmp/insert_binary_charset_text_bad.dat' INTO TABLE t CHARACTER SET binary (id, v, z)
+SHOW WARNINGS;
+--remove_file $MYSQLTEST_VARDIR/tmp/insert_binary_charset_text_bad.dat
 
 SELECT id, v, z FROM t WHERE id >= 7 ORDER BY id;
 
