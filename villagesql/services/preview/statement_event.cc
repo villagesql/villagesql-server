@@ -123,8 +123,8 @@ bool on_populate_statement_event(const PopulateContext &ctx,
   return false;
 }
 
-void on_depopulate_statement_event(const DepopulateContext &ctx) {
-  if (ctx.capability_config == nullptr) return;
+bool on_depopulate_statement_event(const DepopulateContext &ctx) {
+  if (ctx.capability_config == nullptr) return false;
   const auto *cc =
       static_cast<const vef_statement_event_cc_t *>(ctx.capability_config);
 
@@ -138,6 +138,7 @@ void on_depopulate_statement_event(const DepopulateContext &ctx) {
   }
   while (g_inflight.load(std::memory_order_acquire) > 0)
     std::this_thread::yield();
+  return false;
 }
 
 void on_statement_postexecute(THD *thd) {

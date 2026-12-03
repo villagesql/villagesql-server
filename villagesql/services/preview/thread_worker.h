@@ -53,7 +53,7 @@ bool on_populate_thread_worker(const PopulateContext &ctx,
 
 // Called at extension unload time to stop any running thread and remove the
 // worker state for the given descriptor.
-void on_depopulate_thread_worker(const DepopulateContext &ctx);
+bool on_depopulate_thread_worker(const DepopulateContext &ctx);
 
 // Returns the server-side vtable for the "vsql::thread_worker" capability.
 vef_preview_thread_worker_t *preview_thread_worker_vtable();

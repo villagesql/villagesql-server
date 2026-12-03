@@ -1,0 +1,57 @@
+call mtr.add_suppression("Could not unregister .* variable");
+call mtr.add_suppression("loaded until restart: some of its capabilities");
+call mtr.add_suppression("Failed to register system variable");
+call mtr.add_suppression("Failed to load VEF extension");
+call mtr.add_suppression("Keeping extension .* loaded: some of its capabilities");
+SET PERSIST vsql_allow_preview_extensions = ON;
+# A failed INSTALL whose variables cannot be unregistered
+SET SESSION debug = '+d,villagesql_fail_register_second_sys_var';
+SET SESSION debug = '+d,villagesql_cannot_unregister_vars';
+INSTALL EXTENSION vsql_config_vars_test;
+ERROR HY000: Failed to load VEF extension 'vsql_config_vars_test': Failed to register system variable 'label' for extension 'vsql_config_vars_test'
+SET SESSION debug = '-d,villagesql_cannot_unregister_vars';
+SET SESSION debug = '-d,villagesql_fail_register_second_sys_var';
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS ORDER BY 1;
+EXTENSION_NAME
+# max_items registered before the failure, and still works
+SELECT @@global.vsql_config_vars_test.max_items;
+@@global.vsql_config_vars_test.max_items
+100
+SET GLOBAL vsql_config_vars_test.max_items = 7;
+SELECT @@global.vsql_config_vars_test.max_items;
+@@global.vsql_config_vars_test.max_items
+7
+# label failed to register
+SELECT @@global.vsql_config_vars_test.label;
+ERROR HY000: Unknown system variable 'vsql_config_vars_test.label'
+# A later INSTALL releases max_items and installs normally
+INSTALL EXTENSION vsql_config_vars_test;
+SELECT @@global.vsql_config_vars_test.max_items;
+@@global.vsql_config_vars_test.max_items
+100
+SELECT @@global.vsql_config_vars_test.label;
+@@global.vsql_config_vars_test.label
+default_label
+# Shutdown with variables that cannot be unregistered
+INSTALL EXTENSION vsql_session_var_test;
+INSTALL EXTENSION vsql_usage_counter;
+SET GLOBAL debug = '+d,villagesql_cannot_unregister_vars';
+# restart
+include/assert_grep.inc [Shutdown kept each extension with unreleased variables loaded]
+# The restarted server loads the extensions as usual
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS ORDER BY 1;
+EXTENSION_NAME
+vsql_config_vars_test
+vsql_session_var_test
+vsql_usage_counter
+SELECT @@global.vsql_config_vars_test.max_items;
+@@global.vsql_config_vars_test.max_items
+100
+SELECT @@global.vsql_session_var_test.session_int_var;
+@@global.vsql_session_var_test.session_int_var
+20
+UNINSTALL EXTENSION vsql_config_vars_test;
+UNINSTALL EXTENSION vsql_session_var_test;
+UNINSTALL EXTENSION vsql_usage_counter;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;

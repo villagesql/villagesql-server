@@ -32,7 +32,7 @@ bool on_populate_statement_event(const PopulateContext &ctx,
 
 // Called at extension unload time to remove the hook with this capability
 // config from the global dispatch list.
-void on_depopulate_statement_event(const DepopulateContext &ctx);
+bool on_depopulate_statement_event(const DepopulateContext &ctx);
 
 // Returns the server-side vtable for the "vsql::preview::statement_event"
 // capability.

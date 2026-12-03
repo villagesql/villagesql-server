@@ -429,8 +429,8 @@ bool on_populate_auth(const PopulateContext &ctx, std::string &error_message) {
   return false;
 }
 
-void on_depopulate_auth(const DepopulateContext &ctx) {
-  if (ctx.capability_config == nullptr) return;
+bool on_depopulate_auth(const DepopulateContext &ctx) {
+  if (ctx.capability_config == nullptr) return false;
   const auto *cc = static_cast<const vef_auth_cc_t *>(ctx.capability_config);
 
   {
@@ -443,6 +443,7 @@ void on_depopulate_auth(const DepopulateContext &ctx) {
   // finish before returning, so the extension .so is safe to dlclose.
   while (g_inflight.load(std::memory_order_acquire) > 0)
     std::this_thread::yield();
+  return false;
 }
 
 const vef_auth_cc_t *find_auth_method(std::string_view method_name) {
