@@ -1,0 +1,84 @@
+# A locking read through a secondary index meets a record that a committing
+# transaction delete-marked.
+#
+# The commit removes the transaction from trx_sys->rw_trx_ids, then from the
+# active_rw_trxs of its shard. A purge view cloned in between sees the
+# transaction as committed, so the undo of the delete counts as missing
+# history and no older version of the record is built. trx_rw_is_active()
+# still finds the transaction, and the assertion in row_vers_find_matching()
+# fails.
+#
+# Table t is plain InnoDB. Table s has an external column store and gives
+# purge a record to stop on, after it cloned its view. con3 keeps an older
+# transaction open, so the implicit lock check does not end early. It has no
+# read view, so the purge view still sees the commit.
+
+--source include/have_debug.inc
+--source include/have_debug_sync.inc
+
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (id INT PRIMARY KEY, g INT, KEY k_g (g));
+INSERT INTO t VALUES (1, 1), (2, 2), (3, 3);
+CREATE TABLE s (id INT PRIMARY KEY, v KVECTOR);
+INSERT INTO s VALUES (1, '[1,0,0,0]');
+--source include/villagesql/wait_innodb_history_purged.inc
+
+--echo # Work for purge
+SET GLOBAL innodb_purge_stop_now = ON;
+DELETE FROM s WHERE id = 1;
+
+--echo # An older transaction stays open
+--connect (con3, localhost, root,,)
+START TRANSACTION;
+INSERT INTO t VALUES (10, 10);
+
+--echo # The commit stops between rw_trx_ids and active_rw_trxs
+--connect (con1, localhost, root,,)
+START TRANSACTION;
+DELETE FROM t WHERE id = 2;
+SET DEBUG_SYNC = 'trx_commit_before_shard_erase SIGNAL erased WAIT_FOR erased_go';
+--send COMMIT
+
+--connection default
+SET DEBUG_SYNC = 'now WAIT_FOR erased';
+
+--echo # Purge clones its view and stops on the record of s
+SET GLOBAL debug = '+d,villagesql_purge_clust_before_check';
+SET GLOBAL innodb_purge_run_now = ON;
+SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_check';
+SET GLOBAL debug = '-d,villagesql_purge_clust_before_check';
+
+--echo # Locking read of the delete-marked record
+--connect (con2, localhost, root,,)
+--send SELECT id FROM t FORCE INDEX (k_g) WHERE g = 2 FOR UPDATE
+
+--connection default
+let $wait_condition = SELECT COUNT(*) = 1
+  FROM performance_schema.data_lock_waits w
+  JOIN performance_schema.data_locks l
+    ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+  WHERE l.OBJECT_NAME = 't';
+--source include/wait_condition.inc
+SET DEBUG_SYNC = 'now SIGNAL erased_go';
+SET DEBUG_SYNC = 'now SIGNAL purge_clust_check_go';
+
+--connection con1
+--reap
+--disconnect con1
+
+--connection con2
+--reap
+--disconnect con2
+
+--connection con3
+COMMIT;
+--disconnect con3
+
+--connection default
+--source include/villagesql/wait_innodb_history_purged.inc
+SET DEBUG_SYNC = 'RESET';
+
+SELECT id, g FROM t ORDER BY id;
+
+DROP TABLE t, s;
+UNINSTALL EXTENSION vsql_knn_index_test;

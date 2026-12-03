@@ -1893,6 +1893,9 @@ static void trx_release_impl_and_expl_locks(trx_t *trx, bool serialised) {
     trx_sys_mutex_exit();
   }
 
+  // VillageSQL: The trx is out of rw_trx_ids but still in active_rw_trxs.
+  DEBUG_SYNC_C("trx_commit_before_shard_erase");
+
   auto state_transition = [&]() {
     trx_mutex_enter(trx);
     /* Please consider this particular point in time as the moment the trx's
