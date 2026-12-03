@@ -157,6 +157,18 @@ SELECT HEX(s) FROM materialized_policy ORDER BY HEX(s);
 DROP TABLE materialized_policy, result_policy;
 
 --echo #
+--echo # Test 9: a TEXT8 hex result is materialized at full width
+--echo #
+--echo # The result holds the hex of all 8 bytes, however short the literal.
+
+CREATE TABLE text8_widths AS
+SELECT vdf_sb.text8_hex('a') AS ascii, vdf_sb.text8_hex('é') AS accented,
+       vdf_sb.text8_hooked('a') AS hooked;
+SHOW CREATE TABLE text8_widths;
+SELECT * FROM text8_widths;
+DROP TABLE text8_widths;
+
+--echo #
 --echo # Cleanup
 --echo #
 
