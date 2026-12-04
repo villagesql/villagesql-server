@@ -78,8 +78,7 @@ int CompareOp::invoke(const unsigned char *data1, size_t len1,
     return fn_(data1, len1, data2, len2);
   }
 
-  TypeParameterSlice tp(params_.count(), params_.key_data(),
-                        params_.value_data());
+  const TypeParameterSlice tp(params_.abi_params());
   SpecialVdfCall<IntResult, CustomArg, CustomArg> call(vdf_);
   call.init(NoInitData{}, tp, tp);
   auto result = call.invoke(BinarySlice{data1, len1}, BinarySlice{data2, len2});
@@ -100,9 +99,7 @@ size_t HashOp::invoke(const unsigned char *data, size_t len) const {
   }
 
   SpecialVdfCall<IntResult, CustomArg> call(vdf_);
-  call.init(NoInitData{},
-            TypeParameterSlice(params_.count(), params_.key_data(),
-                               params_.value_data()));
+  call.init(NoInitData{}, TypeParameterSlice(params_.abi_params()));
   auto result = call.invoke(BinarySlice{data, len});
   if (!result) {
     report_vdf_error(hash_error_throttle, "hash", call.name(),

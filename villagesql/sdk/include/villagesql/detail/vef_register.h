@@ -29,6 +29,7 @@
 #include <villagesql/detail/capability_base.h>
 #include <villagesql/detail/capability_traits.h>
 #include <villagesql/sdk_version.h>
+#include <villagesql/vsql/type_params.h>
 
 namespace vsql {
 
@@ -344,6 +345,10 @@ vef_registration_t *vef_register_impl(
     vef_required_capability_t *required_capability_reqs,
     vef_register_arg_t *arg, const Ext &ext) {
   if (initialized) return &reg;
+
+  // A server at an older protocol does not fill vef_type_params_t::token.
+  ::vsql::detail::server_passes_type_params_token =
+      arg->protocol >= VEF_PROTOCOL_6;
 
   if (arg->protocol < ext.min_protocol()) {
     static char error_buf[128];
