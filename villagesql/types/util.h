@@ -137,6 +137,47 @@ class CustomSpParamsCache {
   uint64_t m_generation{0};
 };
 
+// The variable table a stored routine keeps between calls, so that a call
+// does not create and destroy it (sp_rcontext::init_var_table). The table
+// lives on the cache's own MEM_ROOT, as long as the routine (sp_head). It is
+// reused only while the victionary generation (VictionaryGeneration()) is the
+// one read when it was created, since custom-type fields keep TypeContext and
+// encoder pointers, and never by two executions at once. Every variable is
+// assigned before it is read (DECLARE assigns its DEFAULT or NULL; parameters
+// are bound by the caller), so a reused table only needs its NULL flags reset
+// and its blob buffers freed. Not thread safe: one instance per routine and
+// context, used by one thread at a time.
+class SpVarTableCache {
+ public:
+  SpVarTableCache() = default;
+  SpVarTableCache(const SpVarTableCache &) = delete;
+  SpVarTableCache &operator=(const SpVarTableCache &) = delete;
+  ~SpVarTableCache();  // drops the kept table
+
+  // Returns the cache in *slot, creating it on first use; nullptr if slot is
+  // nullptr (a context that keeps no table).
+  static SpVarTableCache *Get(std::unique_ptr<SpVarTableCache> *slot);
+
+  // Returns the variable table for ctx: the kept one if it is free and
+  // current; else a new one, kept on the cache's root (or, if the kept table
+  // is in use, a plain one on thd->mem_root). nullptr on error.
+  TABLE *Acquire(THD *thd, const sp_pcontext *ctx);
+
+  // Takes back a table this cache handed out (a stale one is dropped).
+  // Returns false if the table is not the kept one; the caller then destroys
+  // it as before.
+  bool Release(TABLE *table);
+
+ private:
+  TABLE *Create(THD *thd, const sp_pcontext *ctx, bool keep);
+  void Drop();
+
+  TABLE *m_table{nullptr};
+  std::unique_ptr<MEM_ROOT> m_root;
+  uint64_t m_generation{0};
+  bool m_in_use{false};
+};
+
 // Builds a parameter string with fully qualified custom type names for all
 // parameters in root_ctx. If any parameter has a custom type, writes the result
 // into *out using thd->strmake for the backing memory. Leaves *out unchanged if

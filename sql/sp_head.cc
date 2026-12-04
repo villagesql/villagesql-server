@@ -2804,8 +2804,8 @@ bool sp_head::execute_function(THD *thd, Item **argp, uint argcount,
 
   thd->swap_query_arena(call_arena, &backup_arena);
 
-  sp_rcontext *func_runtime_ctx =
-      sp_rcontext::create(thd, m_root_parsing_ctx, return_value_fld);
+  sp_rcontext *func_runtime_ctx = sp_rcontext::create(
+      thd, m_root_parsing_ctx, return_value_fld, vsql_var_table_cache(0));
 
   if (!func_runtime_ctx) {
     thd->swap_query_arena(backup_arena, &call_arena);
@@ -3019,8 +3019,8 @@ bool sp_head::execute_procedure(THD *thd, mem_root_deque<Item *> *args) {
 
   if (!parent_sp_runtime_ctx) {
     // Create a temporary old context. We need it to pass OUT-parameter values.
-    parent_sp_runtime_ctx =
-        sp_rcontext::create(thd, m_root_parsing_ctx, nullptr);
+    parent_sp_runtime_ctx = sp_rcontext::create(
+        thd, m_root_parsing_ctx, nullptr, vsql_var_table_cache(1));
 
     if (!parent_sp_runtime_ctx) return true;
 
@@ -3031,8 +3031,8 @@ bool sp_head::execute_procedure(THD *thd, mem_root_deque<Item *> *args) {
     thd->sp_runtime_ctx->callers_arena = thd;
   }
 
-  sp_rcontext *proc_runtime_ctx =
-      sp_rcontext::create(thd, m_root_parsing_ctx, nullptr);
+  sp_rcontext *proc_runtime_ctx = sp_rcontext::create(
+      thd, m_root_parsing_ctx, nullptr, vsql_var_table_cache(0));
 
   if (proc_runtime_ctx == nullptr) {
     thd->sp_runtime_ctx = sp_runtime_ctx_saved;
