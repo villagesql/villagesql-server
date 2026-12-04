@@ -125,7 +125,7 @@ typedef vef_sql_result_t *(*vef_sql_for_each_row_fn)(vef_sql_session_t *session,
 
 // Fetch the next row. Returns true when a row was fetched; row_out and
 // lengths_out are then valid until the next fetch_row or close_result call.
-// NULL entries in row_out indicate SQL NULL column values. Text cells are
+// nullptr entries in row_out indicate SQL NULL column values. Text cells are
 // UTF-8; binary cells retain their original bytes. Lengths count returned
 // bytes, including embedded NUL. Numeric values retain their ASCII text
 // representation. These rules also apply to for_each_row. An empty cell is
