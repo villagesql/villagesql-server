@@ -831,17 +831,14 @@ rm -f %{buildroot}%{_datadir}/percona-server/audit_log_filter_win_install.sql
 rm -rf %{buildroot}%{_bindir}/mysql_embedded
 rm -rf %{buildroot}/usr/cmake/coredumper-relwithdebinfo.cmake
 rm -rf %{buildroot}/usr/cmake/coredumper.cmake
-rm -rf %{buildroot}/usr/include/kmip.h
-rm -rf %{buildroot}/usr/include/kmippp.h
-rm -rf %{buildroot}/usr/lib/libkmip.a
-rm -rf %{buildroot}/usr/lib/libkmippp.a
-# libkmip PR #30 (PS-10970, picked up via the extra/libkmip submodule
-# bump) restructured the library into kmipclient + kmipcore, which
-# install libkmipclient.a / libkmipcore.a instead of the old
-# libkmip.a / libkmippp.a. These static libs are build-only; drop them
-# so they don't trip the unpackaged-files check.
-rm -rf %{buildroot}/usr/lib/libkmipclient.a
-rm -rf %{buildroot}/usr/lib/libkmipcore.a
+%ifarch aarch64
+# libcoredumper is not shipped in ARM packages
+rm -rf %{buildroot}%{_includedir}/coredumper
+rm -f %{buildroot}/usr/lib/libcoredumper.a
+%endif
+# extra/libkmip (kmipcore, kmipclient, kmiputil) installs nothing here:
+# vendored with add_subdirectory(), its KMIPCLIENT_INSTALL defaults to OFF,
+# and component_keyring_kmip.so links it statically.
 %if 0%{?tokudb}
   rm -f %{buildroot}%{_prefix}/README.md
   rm -f %{buildroot}%{_prefix}/COPYING.AGPLv3
@@ -1293,6 +1290,7 @@ fi
 %endif
 %attr(755, root, root) %{_libdir}/mysql/plugin/component_test_server_telemetry_metrics.so
 %attr(755, root, root) %{_libdir}/mysql/plugin/component_keyring_file.so
+%attr(755, root, root) %{_libdir}/mysql/plugin/component_percona_keyring_encrypted_file.so
 %attr(755, root, root) %{_libdir}/mysql/plugin/component_test_execute_prepared_statement.so
 %attr(755, root, root) %{_libdir}/mysql/plugin/component_test_execute_regular_statement.so
 %attr(755, root, root) %{_libdir}/mysql/plugin/component_test_mysql_signal_handler.so
@@ -1347,6 +1345,7 @@ fi
 %attr(755, root, root) %{_libdir}/mysql/plugin/debug/component_test_server_telemetry_logs_export.so
 %attr(755, root, root) %{_libdir}/mysql/plugin/debug/component_audit_log_filter.so
 %attr(755, root, root) %{_libdir}/mysql/plugin/debug/component_keyring_file.so
+%attr(755, root, root) %{_libdir}/mysql/plugin/debug/component_percona_keyring_encrypted_file.so
 %if 0%{?rhel} >= 8 || 0%{?amzn} >= 2023
 %attr(755, root, root) %{_libdir}/mysql/plugin/debug/authentication_webauthn_client.so
 %endif
@@ -1509,9 +1508,11 @@ fi
 %dir %attr(755, root, root) %{_libdir}/mysql
 %attr(644, root, root) %{_sysconfdir}/ld.so.conf.d/mysql-%{_arch}.conf
 %{_libdir}/mysql/lib%{shared_lib_pri_name}.so.24*
-#coredumper
+#coredumper (not shipped in ARM packages)
+%ifnarch aarch64
 %attr(755, root, root) %{_includedir}/coredumper/coredumper.h
 %attr(755, root, root) /usr/lib/libcoredumper.a
+%endif
 
 %ifarch x86_64
 %if 0%{?compatlib}
