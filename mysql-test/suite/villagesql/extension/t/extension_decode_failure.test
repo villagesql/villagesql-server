@@ -113,6 +113,9 @@ SELECT id, val FROM t1 ORDER BY id;
 --echo # Verify the failure was logged
 --source include/villagesql/decode_failure_log_print.inc
 
+--echo # index created in background: no client error, only log/stderr
+CREATE INDEX idx_compare_throw ON t1 (val, id);
+
 --echo # Clean up
 DROP TABLE t1;
 
