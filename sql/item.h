@@ -1442,6 +1442,14 @@ class Item : public Parse_tree_node {
     save_in_field_inner(field, no_conversions);
   }
 
+  // VillageSQL: like save_in_field_no_error_check(), but returns the status
+  // from storing the value, so a caller can report a cut VDF result.
+  type_conversion_status save_in_field_return_status(Field *field,
+                                                     bool no_conversions) {
+    assert(!field->is_field_for_functional_index());
+    return save_in_field_inner(field, no_conversions);
+  }
+
   virtual void save_org_in_field(Field *field) { save_in_field(field, true); }
 
   virtual bool send(Protocol *protocol, String *str);

@@ -1,0 +1,209 @@
+call mtr.add_suppression("Orphaned expansion directory found but not removed");
+# restart: --veb-dir=MYSQLTEST_VARDIR/veb
+Creating extension rlen_ext using SDK...
+Created rlen_ext.veb
+Creating extension agg_vdf_ext using SDK...
+Created agg_vdf_ext.veb
+INSTALL EXTENSION rlen_ext;
+INSTALL EXTENSION agg_vdf_ext;
+CREATE TABLE t (id INT);
+INSERT INTO t VALUES (1), (2);
+CREATE TABLE ct AS SELECT rlen_ext.unbounded_str(1) AS s;
+SHOW CREATE TABLE ct;
+Table	Create Table
+ct	CREATE TABLE `ct` (
+  `s` varchar(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+DROP TABLE ct;
+# Strict mode (the default)
+include/assert.inc [The session is in strict mode]
+# Not affected: a plain SELECT streams the full value.
+SELECT LENGTH(rlen_ext.unbounded_str(100)) AS len;
+len
+100
+# Not affected: the value fits the column.
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(1) r) x;
+len
+1
+# Not affected: bounded_str declares max_result_length(1000).
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.bounded_str(100) r) x;
+len
+100
+# A derived table or CTE of constants is filled once, while the query is
+# optimized.
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(100) r) x;
+ERROR 22001: Data too long for column 'r' at row 1
+WITH c AS (SELECT rlen_ext.unbounded_str(100) r) SELECT LENGTH(r) AS len FROM c;
+ERROR 22001: Data too long for column 'r' at row 1
+SELECT LENGTH(r) AS len
+FROM (SELECT rlen_ext.unbounded_str(100) r UNION SELECT 'a') y;
+ERROR 22001: Data too long for column 'r' at row 1
+# A derived table over a real table is filled row by row, when it is not
+# merged into the outer query. unbounded_str(id * 100) is not a constant.
+SELECT /*+ NO_MERGE(x) */ LENGTH(r) AS len
+FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t) x;
+ERROR 22001: Data too long for column 'r' at row 1
+SELECT LENGTH(r) AS len
+FROM (SELECT DISTINCT rlen_ext.unbounded_str(id * 100) r FROM t) y;
+ERROR 22001: Data too long for column 'r' at row 1
+SELECT LENGTH(r) AS len
+FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t UNION SELECT 'a') y;
+ERROR 22001: Data too long for column 'r' at row 1
+WITH c AS (SELECT rlen_ext.unbounded_str(id * 100) r FROM t)
+SELECT /*+ NO_MERGE(c) */ LENGTH(r) AS len FROM c;
+ERROR 22001: Data too long for column 'r' at row 1
+# A recursive CTE: its column is sized from the first part, 2 characters
+# for unbounded_str(1), and the recursive part's 100 characters do not
+# fit. In strict mode a recursive CTE turns reporting on itself, so MySQL
+# reports the cut, as it does for a built-in function.
+WITH RECURSIVE c (n, r) AS (
+SELECT 1, rlen_ext.unbounded_str(1)
+UNION ALL
+SELECT n + 1, rlen_ext.unbounded_str(100) FROM c WHERE n < 2)
+SELECT n, LENGTH(r) AS len FROM c;
+ERROR 22001: Data too long for column 'r' at row 1
+# short_str declares max_result_length(5) but returns 100 characters. Its
+# column holds 5, so the cut is reported too.
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.short_str(100) r) x;
+ERROR 22001: Data too long for column 'r' at row 1
+# Within its declaration it fits.
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.short_str(5) r) x;
+len
+5
+# Merged into the outer query, there is no temporary table: full value.
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t) x;
+len
+100
+200
+# A built-in function sized from the VDF result
+SELECT LENGTH(r) AS len FROM (SELECT UPPER(rlen_ext.unbounded_str(100)) r) x;
+ERROR 22001: Data too long for column 'r' at row 1
+# INSERT ... SELECT stores nothing, although the target column is TEXT.
+CREATE TABLE w (s TEXT);
+INSERT INTO w SELECT r FROM (SELECT rlen_ext.unbounded_str(100) r) x;
+ERROR 22001: Data too long for column 'r' at row 1
+SELECT COUNT(*) AS stored_rows FROM w;
+stored_rows
+0
+# INSERT IGNORE ... SELECT stores the cut value, with a warning.
+INSERT IGNORE INTO w SELECT r FROM (SELECT rlen_ext.unbounded_str(100) r) x;
+Warnings:
+Warning	1265	Data truncated for column 'r' at row 1
+SELECT LENGTH(s) AS len FROM w;
+len
+4
+DROP TABLE w;
+# GROUP BY and a window function over a constant VDF call: the call is
+# computed once and its value is not written to a temporary table, so
+# LENGTH() sees all 100 characters.
+SELECT LENGTH(rlen_ext.unbounded_str(100)) AS len
+FROM t GROUP BY rlen_ext.unbounded_str(100);
+len
+100
+SELECT LENGTH(rlen_ext.unbounded_str(100)) AS len, ROW_NUMBER() OVER () AS rn
+FROM t;
+len	rn
+100	1
+100	2
+# Comparing a column with a long VDF value is not a store: no error.
+CREATE TABLE k (s VARCHAR(4));
+INSERT INTO k VALUES ('yyyy');
+SELECT COUNT(*) AS matches FROM k WHERE s = rlen_ext.unbounded_str(100);
+matches
+0
+SELECT COUNT(*) AS matches
+FROM (SELECT s FROM k) d WHERE d.s = rlen_ext.unbounded_str(100);
+matches
+0
+DROP TABLE k;
+# An aggregate VDF in a derived table. vdf_concat declares no length, so
+# its result type is sized from its argument, VARCHAR(10): the argument's
+# 40 bytes (10 characters of up to 4 bytes) are used as 40 characters.
+# Joining the five 10-character values with commas gives 54 characters,
+# which do not fit.
+CREATE TABLE g (s VARCHAR(10));
+INSERT INTO g VALUES
+(REPEAT('a', 10)), (REPEAT('b', 10)), (REPEAT('c', 10)), (REPEAT('d', 10)),
+(REPEAT('e', 10));
+SELECT LENGTH(c) AS len FROM (SELECT agg_vdf_ext.vdf_concat(s) c FROM g) x;
+ERROR 22001: Data too long for column 'c' at row 1
+# A classic UDF and a VDF in the same expression. is_const() comes from
+# udf_example. For a constant argument it returns the string 'const',
+# which is 5 characters long.
+# MySQL returns a UDF's string result as a binary string (raw
+# bytes, like VARBINARY). CONVERT(... USING utf8mb4) turns it into text.
+CREATE FUNCTION is_const RETURNS STRING SONAME "UDF_EXAMPLE_LIB";
+# Alone, the UDF value is cut silently, as in MySQL: the derived table
+# column is as wide as the argument 1 allows, 2 characters (one extra
+# for a minus sign), so 'const' is stored as 'co'. With no VDF in the
+# expression, nothing is reported.
+SELECT r FROM (SELECT CONVERT(is_const(1) USING utf8mb4) r) x;
+r
+co
+# Only the UDF part does not fit, but the expression contains a VDF, so
+# the cut is reported. No query written for MySQL contains a VDF, so none
+# relies on the silent cut.
+SELECT r
+FROM (SELECT CONCAT(CONVERT(is_const(1) USING utf8mb4),
+rlen_ext.unbounded_str(1)) r) x;
+ERROR 22001: Data too long for column 'r' at row 1
+# Here the VDF part is too long by itself as well: MySQL allows
+# unbounded_str(100) 4 characters, but it returns 100. The cut is
+# reported.
+SELECT LENGTH(r) AS len
+FROM (SELECT CONCAT(CONVERT(is_const(1) USING utf8mb4),
+rlen_ext.unbounded_str(100)) r) x;
+ERROR 22001: Data too long for column 'r' at row 1
+DROP FUNCTION is_const;
+# Non-strict mode: the value is cut, with a warning.
+SET @saved_sql_mode = @@sql_mode;
+SET @@sql_mode = '';
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(100) r) x;
+len
+4
+Warnings:
+Warning	1265	Data truncated for column 'r' at row 1
+WITH c AS (SELECT rlen_ext.unbounded_str(100) r) SELECT LENGTH(r) AS len FROM c;
+len
+4
+Warnings:
+Warning	1265	Data truncated for column 'r' at row 1
+SELECT LENGTH(r) AS len FROM (SELECT UPPER(rlen_ext.unbounded_str(100)) r) x;
+len
+4
+Warnings:
+Warning	1265	Data truncated for column 'r' at row 1
+SELECT /*+ NO_MERGE(x) */ LENGTH(r) AS len
+FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t) x;
+len
+14
+14
+Warnings:
+Warning	1265	Data truncated for column 'r' at row 1
+Warning	1265	Data truncated for column 'r' at row 1
+# The recursive CTE from the strict section: here reporting is off, so
+# the value is cut with a warning.
+WITH RECURSIVE c (n, r) AS (
+SELECT 1, rlen_ext.unbounded_str(1)
+UNION ALL
+SELECT n + 1, rlen_ext.unbounded_str(100) FROM c WHERE n < 2)
+SELECT n, LENGTH(r) AS len FROM c;
+n	len
+1	1
+2	2
+Warnings:
+Warning	1265	Data truncated for column 'r' at row 1
+# Not affected: the value fits, so there is no warning.
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(1) r) x;
+len
+1
+SELECT LENGTH(c) AS len FROM (SELECT agg_vdf_ext.vdf_concat(s) c FROM g) x;
+len
+40
+Warnings:
+Warning	1265	Data truncated for column 'c' at row 1
+SET @@sql_mode = @saved_sql_mode;
+DROP TABLE g;
+DROP TABLE t;
+UNINSTALL EXTENSION agg_vdf_ext;
+UNINSTALL EXTENSION rlen_ext;
