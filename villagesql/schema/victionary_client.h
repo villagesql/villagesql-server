@@ -67,7 +67,8 @@ namespace villagesql {
 // applies staged operations to any committed map, and on clear() and reload.
 // Code that keeps something derived from committed entries past the lock that
 // read them records the generation it read under the lock and uses what it
-// kept only while the generation is unchanged. Read without any victionary lock.
+// kept only while the generation is unchanged. Read without any victionary
+// lock.
 inline std::atomic<uint64_t> g_victionary_generation{1};
 
 inline uint64_t VictionaryGeneration() {

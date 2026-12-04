@@ -114,14 +114,14 @@ class CustomSpParamsCache {
   // them to type_refs. Returns true, with nothing attached or appended, if the
   // cache is empty or stale or a TypeContext no longer exists; the caller then
   // calls Inject().
-  bool Reattach(Field **fields, Bounds_checked_array<Item *> var_items,
-                std::vector<std::shared_ptr<const TypeContext>> &type_refs) const;
+  bool Reattach(
+      Field **fields, Bounds_checked_array<Item *> var_items,
+      std::vector<std::shared_ptr<const TypeContext>> &type_refs) const;
 
   // Runs InjectCustomSpParams and refills the cache from what it attached.
   // Same arguments and result as InjectCustomSpParams.
-  bool Inject(const char *db_name, const char *sp_name,
-              const sp_pcontext *pctx, Field **fields,
-              Bounds_checked_array<Item *> var_items,
+  bool Inject(const char *db_name, const char *sp_name, const sp_pcontext *pctx,
+              Field **fields, Bounds_checked_array<Item *> var_items,
               std::vector<std::shared_ptr<const TypeContext>> &type_refs,
               bool *had_custom_params);
 
