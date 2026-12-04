@@ -46,13 +46,8 @@ int CompareOp::invoke(const unsigned char *data1, size_t len1,
   call.init(NoInitData{}, tp, tp);
   auto result = call.invoke(BinarySlice{data1, len1}, BinarySlice{data2, len2});
   if (!result) {
-    if (nullptr != current_thd && !current_thd->is_error()) {
-      villagesql_error("compare VDF '%s' returned error: %s", MYF(0),
-                       call.name(), call.error_msg());
-    } else {
-      LogVSQL(ERROR_LEVEL, "compare VDF '%s' returned error: %s", call.name(),
-              call.error_msg());
-    }
+    report_vdf_error(compare_error_throttle, "compare", call.name(),
+                     call.error_msg());
     return 0;
   }
   return static_cast<int>(*result);
