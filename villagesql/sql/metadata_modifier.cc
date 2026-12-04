@@ -1696,9 +1696,6 @@ bool Metadata_modifier::process_calls(
 // the descriptors, while the routine's references keep the TypeContexts and
 // their keys alive. The check is on identity, as an INSTALL of the same version
 // can commit between the UNINSTALL and the lock.
-// TODO(villagesql-crash): a TypeContext created while UNINSTALL runs is not
-// marked for deletion, so it survives the commit with a freed descriptor and
-// passes this check.
 // TODO(villagesql-general): record the types at parse and resolve them after
 // the extension lock, as MySQL does for tables and routines. UNINSTALL's in-use
 // check would then cover routine DDL, and this check would not be needed.
