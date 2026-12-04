@@ -1,0 +1,44 @@
+# At shutdown, an extension whose variables cannot be unregistered is not
+# unloaded. install_failure_keeps_extension.test and
+# unregister_failure_keeps_extension.test cover the other paths.
+#
+# The variables stay registered, so the shutdown deliberately never frees them,
+# which valgrind reports as a leak.
+
+--source include/have_debug.inc
+--source include/not_valgrind.inc
+--source include/count_sessions.inc
+
+call mtr.add_suppression("Could not unregister .* variable");
+call mtr.add_suppression("Keeping extension .* loaded: some of its capabilities");
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+
+--echo # Shutdown with variables that cannot be unregistered
+INSTALL EXTENSION vsql_config_vars_test;
+INSTALL EXTENSION vsql_session_var_test;
+INSTALL EXTENSION vsql_usage_counter;
+SET GLOBAL debug = '+d,villagesql_cannot_unregister_vars';
+--source include/restart_mysqld.inc
+# vsql_config_vars_test's on_deinit hook writes this on every unload
+--remove_file $MYSQL_TMP_DIR/vsql_config_vars_test.marker
+
+--let $assert_text = Shutdown kept each extension with unreleased variables loaded
+--let $assert_file = $MYSQLTEST_VARDIR/log/mysqld.1.err
+--let $assert_select = Keeping extension '(vsql_config_vars_test|vsql_session_var_test|vsql_usage_counter)' loaded: some of its capabilities could not be released
+--let $assert_count = 3
+--source include/assert_grep.inc
+
+--echo # The restarted server loads the extensions as usual
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS ORDER BY 1;
+SELECT @@global.vsql_config_vars_test.max_items;
+SELECT @@global.vsql_session_var_test.session_int_var;
+
+UNINSTALL EXTENSION vsql_config_vars_test;
+UNINSTALL EXTENSION vsql_session_var_test;
+UNINSTALL EXTENSION vsql_usage_counter;
+--remove_file $MYSQL_TMP_DIR/vsql_config_vars_test.marker
+
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
+--source include/wait_until_count_sessions.inc
