@@ -1,5 +1,3 @@
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
 #
 # CREATE FUNCTION with a COMPLEX parameter waits for the UNINSTALL and
 # fails once it commits
@@ -20,8 +18,6 @@ installed
 0
 SET DEBUG_SYNC = 'RESET';
 INSTALL EXTENSION vsql_complex;
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
 #
 # PREPARE of a statement calling vsql_complex VDFs waits for the
 # UNINSTALL and fails once it commits
@@ -40,8 +36,6 @@ installed
 0
 SET DEBUG_SYNC = 'RESET';
 INSTALL EXTENSION vsql_complex;
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
 #
 # CREATE FUNCTION RETURNS COMPLEX, CREATE PROCEDURE with a COMPLEX
 # variable and a call under LOCK TABLES wait for the UNINSTALL and fail
@@ -67,8 +61,6 @@ routines
 0
 SET DEBUG_SYNC = 'RESET';
 INSTALL EXTENSION vsql_complex;
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
 #
 # An INSTALL of the same version queued behind the UNINSTALL gets its X
 # lock before the waiting CREATE FUNCTION gets its S lock. The CREATE
@@ -81,8 +73,6 @@ SET DEBUG_SYNC = 'now WAIT_FOR checked';
 CREATE FUNCTION f_arg(x COMPLEX) RETURNS INT DETERMINISTIC RETURN 1;
 INSTALL EXTENSION vsql_complex;
 SET DEBUG_SYNC = 'now SIGNAL go';
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
 ERROR HY000: Custom type 'COMPLEX' from extension 'vsql_complex' version 'VERSION' not found
 SELECT COUNT(*) AS routines FROM INFORMATION_SCHEMA.ROUTINES
 WHERE ROUTINE_SCHEMA = 'test' AND ROUTINE_NAME = 'f_arg';

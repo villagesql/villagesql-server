@@ -18,10 +18,6 @@
 --source include/have_debug_sync.inc
 --source include/count_sessions.inc
 --source include/villagesql/install_complex_extension.inc
-# Creates the COMPLEX TypeContext before UNINSTALL marks the extension's
-# entries, so statements parsed during an UNINSTALL use that one.
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
 
 connect (con_uninstall,localhost,root,,test);
 connect (con_ddl,localhost,root,,test);
@@ -65,8 +61,6 @@ SELECT COUNT(*) AS installed FROM INFORMATION_SCHEMA.EXTENSIONS
   WHERE EXTENSION_NAME = 'vsql_complex';
 SET DEBUG_SYNC = 'RESET';
 INSTALL EXTENSION vsql_complex;
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
 
 --echo #
 --echo # PREPARE of a statement calling vsql_complex VDFs waits for the
@@ -105,8 +99,6 @@ SELECT COUNT(*) AS installed FROM INFORMATION_SCHEMA.EXTENSIONS
   WHERE EXTENSION_NAME = 'vsql_complex';
 SET DEBUG_SYNC = 'RESET';
 INSTALL EXTENSION vsql_complex;
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
 
 --echo #
 --echo # CREATE FUNCTION RETURNS COMPLEX, CREATE PROCEDURE with a COMPLEX
@@ -164,8 +156,6 @@ SELECT COUNT(*) AS routines FROM INFORMATION_SCHEMA.ROUTINES
   WHERE ROUTINE_SCHEMA = 'test' AND ROUTINE_NAME IN ('f_ret', 'p_decl');
 SET DEBUG_SYNC = 'RESET';
 INSTALL EXTENSION vsql_complex;
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
 
 --echo #
 --echo # An INSTALL of the same version queued behind the UNINSTALL gets its X
@@ -206,8 +196,6 @@ connection con_uninstall;
 
 connection con_lock;
 --reap
-CREATE TABLE t_tc (c COMPLEX);
-DROP TABLE t_tc;
 
 connection con_ddl;
 --replace_regex /version '[^']*'/version 'VERSION'/
