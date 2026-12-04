@@ -2586,7 +2586,6 @@ TEST_F(VictionaryClientTest, TransactionEndStillAppliesPendingOperations) {
 // write lock and wait until the other thread let go.
 TEST_F(VictionaryClientTest, ResolveExistingTypeContextUnderReadLock) {
   THD *fake_thd = reinterpret_cast<THD *>(0x9d10);
-  constexpr auto kNoLockWaitLimit = std::chrono::seconds(10);
 
   villagesql::TypeDescriptor desc(
       villagesql::TypeDescriptorKey("READLOCK_TYPE", "readlock_ext", "1.0"),
