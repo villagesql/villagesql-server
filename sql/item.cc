@@ -7121,10 +7121,6 @@ type_conversion_status Item_string::save_in_field_inner(Field *field,
                                                         bool no_conversions) {
   assert(fixed);
   if (!has_type_context() && field->has_type_context()) {
-    // Treat this Item as if it were a custom type.
-    auto *tc = field->get_type_context();
-    this->set_type_context(tc);
-
     // Encode str_value into a new representation, based on the type.
     villagesql::EncodeStatus status = villagesql::EncodeStatus::kBadValue;
     String *encoded =
@@ -7135,9 +7131,19 @@ type_conversion_status Item_string::save_in_field_inner(Field *field,
 
     // Now re-cache the new version. The repertoire must match the encoded
     // bytes, not the original literal.
-    fixed = false;
-    init(encoded->ptr(), encoded->length(), &my_charset_bin,
-         collation.derivation, my_charset_repertoire(&my_charset_bin));
+    // The encoded bytes are in the field's TypeEncoder buffer, which lives on
+    // the field's table and can be freed before this Item: e.g. a stored
+    // routine's DEFAULT literal outlives the variable table of the CALL that
+    // encoded it. Keep a private copy. The literal's name is left unchanged.
+    if (str_value.copy(encoded->ptr(), encoded->length(), &my_charset_bin))
+      return TYPE_ERR_OOM;
+    collation.set(&my_charset_bin, collation.derivation,
+                  my_charset_repertoire(&my_charset_bin));
+    max_length = static_cast<uint32>(encoded->length());
+    // Treat this Item as a custom type only now: has_type_context() skips the
+    // encode at the next execution, so it must not be set when the encode or
+    // the copy failed and str_value still holds the original text.
+    this->set_type_context(field->get_type_context());
   }
   String *result = val_str(&str_value);
   return save_str_value_in_field(field, result);
