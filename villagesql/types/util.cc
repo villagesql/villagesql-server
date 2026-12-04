@@ -52,6 +52,7 @@
 #include "sql/table.h"
 #include "sql/visible_fields.h"
 #include "template_utils.h"
+#include "villagesql/include/bounded_message.h"
 #include "villagesql/include/error.h"
 #include "villagesql/schema/descriptor/index_context.h"
 #include "villagesql/schema/descriptor/index_profile_descriptor.h"
@@ -374,23 +375,18 @@ bool resolve_type_descriptor_locked(VictionaryClient &vclient,
   // extension registers a type with that name. That is a user error.
   if (results.size() > 1) {
     if (!current_thd->is_error()) {
-      // Adjust for ", ". Safe from underflow since results.size() > 1.
-      size_t total_size = 2 * (results.size() - 1);
-      for (size_t i = 0; i < results.size(); ++i) {
-        total_size += results[i]->extension_name().size();
+      std::vector<std::string> extensions;
+      extensions.reserve(results.size());
+      for (const auto *descriptor : results) {
+        extensions.emplace_back(descriptor->extension_name());
       }
-      std::string extensions;
-      extensions.reserve(total_size);
-      extensions.append(results[0]->extension_name());
-      for (size_t i = 1; i < results.size(); ++i) {
-        extensions.append(", ");
-        extensions.append(results[i]->extension_name());
-      }
+      const std::string head = "Ambiguous type '" + std::string(type_name) +
+                               "' - provided by multiple extensions: ";
       villagesql_error(
-          "Ambiguous type '%.*s' - provided by multiple extensions: %s. "
-          "Use qualified name (extension.type).",
-          MYF(0), static_cast<int>(type_name.size()), type_name.data(),
-          extensions.c_str());
+          "%s", MYF(0),
+          bounded_list_message(head, extensions,
+                               ". Use qualified name (extension.type).")
+              .c_str());
     }
     return true;
   }
