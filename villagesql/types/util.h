@@ -83,6 +83,8 @@ extern bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field);
 extern bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
                                    bool use_alter_target = false);
 
+class CustomSpParamsCache;
+
 // Injects custom TypeContexts into SP variable fields for a stored procedure
 // by looking up villagesql.custom_sp_params. Restores custom type information
 // that was lost when MySQL normalized SP variable types (e.g. COMPLEX ->
@@ -92,13 +94,48 @@ extern bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
 // var_items is the Item wrapper array. type_refs receives a shared_ptr for each
 // injected TypeContext and must remain alive as long as the fields reference
 // it. had_custom_params is set to true when the SP has at least one
-// custom-typed param, false when it has none. Returns false on success, true
-// on error.
+// custom-typed param, false when it has none. cache keeps what was injected
+// for CustomSpParamsCache::Reattach on later calls of the same SP; it is
+// created only for an SP with custom-typed params. Returns false on success,
+// true on error.
 extern bool InjectCustomSpParams(
     const char *db_name, const char *sp_name, const sp_pcontext *pctx,
     Field **fields, Bounds_checked_array<Item *> var_items,
     std::vector<std::shared_ptr<const TypeContext>> &type_refs,
-    bool *had_custom_params);
+    bool *had_custom_params, std::unique_ptr<CustomSpParamsCache> &cache);
+
+// The TypeContexts InjectCustomSpParams attached to an SP's variables, kept so
+// that later calls of the same SP re-attach them without the victionary lock,
+// the custom_sp_params lookup, the name matching or parsing the type
+// parameters. The references are weak: they keep no TypeContext alive, so
+// UNINSTALL EXTENSION sees the same uses as before. The cache is used only
+// while the victionary generation (VictionaryGeneration()) is the one read
+// when it was filled. Not thread safe: one instance per SP, used by one
+// thread at a time.
+class CustomSpParamsCache {
+ public:
+  // Re-attaches the kept TypeContexts to fields and var_items and appends
+  // them to type_refs. Returns true, with nothing attached or appended, if the
+  // cache is empty or stale or a TypeContext no longer exists; the caller then
+  // calls InjectCustomSpParams().
+  bool Reattach(
+      Field **fields, Bounds_checked_array<Item *> var_items,
+      std::vector<std::shared_ptr<const TypeContext>> &type_refs) const;
+
+ private:
+  friend bool InjectCustomSpParams(
+      const char *db_name, const char *sp_name, const sp_pcontext *pctx,
+      Field **fields, Bounds_checked_array<Item *> var_items,
+      std::vector<std::shared_ptr<const TypeContext>> &type_refs,
+      bool *had_custom_params, std::unique_ptr<CustomSpParamsCache> &cache);
+
+  struct Ref {
+    uint field_idx;
+    std::weak_ptr<const TypeContext> type_context;
+  };
+  std::vector<Ref> m_refs;
+  uint64_t m_generation{0};
+};
 
 // Builds a parameter string with fully qualified custom type names for all
 // parameters in root_ctx. If any parameter has a custom type, writes the result
