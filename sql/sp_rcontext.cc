@@ -48,6 +48,7 @@
 #include "sql/sql_list.h"
 #include "sql/sql_tmp_table.h"  // create_tmp_table_from_fields
 #include "template_utils.h"     // delete_container_pointers
+#include "villagesql/schema/victionary_client.h"
 #include "villagesql/types/util.h"
 
 class Query_expression;
