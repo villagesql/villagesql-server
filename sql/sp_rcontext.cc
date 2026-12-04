@@ -68,7 +68,8 @@ sp_rcontext::sp_rcontext(const sp_pcontext *root_parsing_ctx,
       m_ccount(0) {}
 
 sp_rcontext::~sp_rcontext() {
-  if (m_var_table != nullptr) {
+  if (m_var_table != nullptr && (m_var_table_cache == nullptr ||
+                                 !m_var_table_cache->Release(m_var_table))) {
     free_blobs(m_var_table);
     ::destroy_at(m_var_table);
   }
@@ -81,12 +82,14 @@ sp_rcontext::~sp_rcontext() {
   // They are allocated in mem roots and will be freed accordingly.
 }
 
-sp_rcontext *sp_rcontext::create(THD *thd, const sp_pcontext *root_parsing_ctx,
-                                 Field *return_value_fld) {
+sp_rcontext *sp_rcontext::create(
+    THD *thd, const sp_pcontext *root_parsing_ctx, Field *return_value_fld,
+    std::unique_ptr<villagesql::SpVarTableCache> *var_table_cache) {
   sp_rcontext *ctx = new (thd->mem_root)
       sp_rcontext(root_parsing_ctx, return_value_fld, thd->in_sub_stmt);
 
   if (!ctx) return nullptr;
+  ctx->m_var_table_cache = villagesql::SpVarTableCache::Get(var_table_cache);
 
   if (ctx->alloc_arrays(thd) || ctx->init_var_table(thd) ||
       ctx->init_var_items(thd)) {
@@ -118,6 +121,12 @@ bool sp_rcontext::init_var_table(THD *thd) {
   List<Create_field> field_def_lst;
 
   if (!m_root_parsing_ctx->max_var_index()) return false;
+
+  // VillageSQL: the variable table the routine kept from its last call.
+  if (m_var_table_cache != nullptr) {
+    m_var_table = m_var_table_cache->Acquire(thd, m_root_parsing_ctx);
+    return m_var_table == nullptr;
+  }
 
   m_root_parsing_ctx->retrieve_field_definitions(&field_def_lst);
 

@@ -62,6 +62,7 @@ struct CHARSET_INFO;
 struct MY_BITMAP;
 namespace villagesql {
 class CustomSpParamsCache;
+class SpVarTableCache;
 class TypeContext;
 }  // namespace villagesql
 
@@ -449,6 +450,17 @@ class sp_head {
   // (see villagesql::CustomSpParamsCache); null until an SP with custom-typed
   // params is called. Not shared across threads.
   std::unique_ptr<villagesql::CustomSpParamsCache> m_vsql_custom_params_cache;
+
+  // VillageSQL: the variable tables this routine keeps between calls (see
+  // villagesql::SpVarTableCache): [0] its own context, [1] the placeholder
+  // caller context of a top-level CALL. Only for a routine known to have
+  // custom-typed params (so from its second call on); not for triggers.
+  std::unique_ptr<villagesql::SpVarTableCache> m_vsql_var_table_caches[2];
+  std::unique_ptr<villagesql::SpVarTableCache> *vsql_var_table_cache(int i) {
+    return m_vsql_custom_params_state == VSQL_SP_PARAMS_HAS_CUSTOM
+               ? &m_vsql_var_table_caches[i]
+               : nullptr;
+  }
 
   /**
     Instrumentation interface for SP.

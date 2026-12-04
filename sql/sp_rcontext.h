@@ -51,6 +51,9 @@ class sp_pcontext;
 class sp_variable;
 template <class T>
 class List;
+namespace villagesql {
+class SpVarTableCache;
+}  // namespace villagesql
 
 ///////////////////////////////////////////////////////////////////////////
 // sp_rcontext declaration.
@@ -87,8 +90,9 @@ class sp_rcontext {
   ///                         (for stored functions only).
   ///
   /// @return valid sp_rcontext object or NULL in case of OOM-error.
-  static sp_rcontext *create(THD *thd, const sp_pcontext *root_parsing_ctx,
-                             Field *return_value_fld);
+  static sp_rcontext *create(
+      THD *thd, const sp_pcontext *root_parsing_ctx, Field *return_value_fld,
+      std::unique_ptr<villagesql::SpVarTableCache> *var_table_cache = nullptr);
 
   ~sp_rcontext();
 
@@ -367,6 +371,9 @@ class sp_rcontext {
 
   /// Virtual table for storing SP-variables.
   TABLE *m_var_table;
+
+  /// VillageSQL: the routine's cache that m_var_table comes from, if any.
+  villagesql::SpVarTableCache *m_var_table_cache{nullptr};
 
   /// Collection of Item_field proxies, each of them points to the
   /// corresponding field in m_var_table.
