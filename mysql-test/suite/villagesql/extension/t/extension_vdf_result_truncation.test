@@ -1,0 +1,212 @@
+# A STRING-returning VDF that declares no max_result_length gets a result
+# column sized from its arguments. A longer value does not fit that column
+# when it is stored into an internal temporary table (derived table, CTE,
+# UNION, DISTINCT). A SELECT stores into such a table with truncation reporting
+# off, so the value used to be cut with no error and no warning. (In strict
+# mode a recursive CTE turns reporting on, so there its cuts were already
+# reported.)
+#
+# The cut is now reported the way a store into a real table reports it:
+# ER_DATA_TOO_LONG in strict mode, and a WARN_DATA_TRUNCATED warning with the
+# value cut otherwise. A plain SELECT still streams the full value. A VDF that
+# declares max_result_length gets a column of that size, so it is affected only
+# when it returns more than it declared.
+
+--let $veb_dir = $MYSQLTEST_VARDIR/veb
+--exec mkdir -p $veb_dir
+
+call mtr.add_suppression("Orphaned expansion directory found but not removed");
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--let $restart_parameters = restart: --veb-dir=$veb_dir
+--source include/restart_mysqld.inc
+--source include/have_udf.inc
+
+--let $extension_name = rlen_ext
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/vdf_result_length.cc
+--source include/villagesql/create_extension_sdk.inc
+
+--let $extension_name = agg_vdf_ext
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/aggregate_vdf.cc
+--source include/villagesql/create_extension_sdk.inc
+
+INSTALL EXTENSION rlen_ext;
+INSTALL EXTENSION agg_vdf_ext;
+
+CREATE TABLE t (id INT);
+INSERT INTO t VALUES (1), (2);
+
+# unbounded_str(n) returns n characters but declares no max_result_length, so
+# its result type is only as wide as its argument: the literal 100 is 4
+# characters wide. A temporary table that stores unbounded_str(100) gets a
+# 4-character column for a 100-character value.
+CREATE TABLE ct AS SELECT rlen_ext.unbounded_str(1) AS s;
+SHOW CREATE TABLE ct;
+DROP TABLE ct;
+
+--echo # Strict mode (the default)
+--let $assert_text = The session is in strict mode
+--let $assert_cond = [SELECT @@SESSION.sql_mode REGEXP "STRICT_TRANS_TABLES|STRICT_ALL_TABLES" AS s, s, 1] = 1
+--source include/assert.inc
+
+--echo # Not affected: a plain SELECT streams the full value.
+SELECT LENGTH(rlen_ext.unbounded_str(100)) AS len;
+
+--echo # Not affected: the value fits the column.
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(1) r) x;
+
+--echo # Not affected: bounded_str declares max_result_length(1000).
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.bounded_str(100) r) x;
+
+--echo # A derived table or CTE of constants is filled once, while the query is
+--echo # optimized.
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(100) r) x;
+--error ER_DATA_TOO_LONG
+WITH c AS (SELECT rlen_ext.unbounded_str(100) r) SELECT LENGTH(r) AS len FROM c;
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(r) AS len
+FROM (SELECT rlen_ext.unbounded_str(100) r UNION SELECT 'a') y;
+
+--echo # A derived table over a real table is filled row by row, when it is not
+--echo # merged into the outer query. unbounded_str(id * 100) is not a constant.
+--error ER_DATA_TOO_LONG
+SELECT /*+ NO_MERGE(x) */ LENGTH(r) AS len
+FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t) x;
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(r) AS len
+FROM (SELECT DISTINCT rlen_ext.unbounded_str(id * 100) r FROM t) y;
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(r) AS len
+FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t UNION SELECT 'a') y;
+--error ER_DATA_TOO_LONG
+WITH c AS (SELECT rlen_ext.unbounded_str(id * 100) r FROM t)
+SELECT /*+ NO_MERGE(c) */ LENGTH(r) AS len FROM c;
+
+--echo # A recursive CTE: its column is sized from the first part, 2 characters
+--echo # for unbounded_str(1), and the recursive part's 100 characters do not
+--echo # fit. In strict mode a recursive CTE turns reporting on itself, so MySQL
+--echo # reports the cut, as it does for a built-in function.
+--error ER_DATA_TOO_LONG
+WITH RECURSIVE c (n, r) AS (
+  SELECT 1, rlen_ext.unbounded_str(1)
+  UNION ALL
+  SELECT n + 1, rlen_ext.unbounded_str(100) FROM c WHERE n < 2)
+SELECT n, LENGTH(r) AS len FROM c;
+
+--echo # short_str declares max_result_length(5) but returns 100 characters. Its
+--echo # column holds 5, so the cut is reported too.
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.short_str(100) r) x;
+--echo # Within its declaration it fits.
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.short_str(5) r) x;
+
+--echo # Merged into the outer query, there is no temporary table: full value.
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t) x;
+
+--echo # A built-in function sized from the VDF result
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(r) AS len FROM (SELECT UPPER(rlen_ext.unbounded_str(100)) r) x;
+
+--echo # INSERT ... SELECT stores nothing, although the target column is TEXT.
+CREATE TABLE w (s TEXT);
+--error ER_DATA_TOO_LONG
+INSERT INTO w SELECT r FROM (SELECT rlen_ext.unbounded_str(100) r) x;
+SELECT COUNT(*) AS stored_rows FROM w;
+
+--echo # INSERT IGNORE ... SELECT stores the cut value, with a warning.
+INSERT IGNORE INTO w SELECT r FROM (SELECT rlen_ext.unbounded_str(100) r) x;
+SELECT LENGTH(s) AS len FROM w;
+DROP TABLE w;
+
+--echo # GROUP BY and a window function over a constant VDF call: the call is
+--echo # computed once and its value is not written to a temporary table, so
+--echo # LENGTH() sees all 100 characters.
+SELECT LENGTH(rlen_ext.unbounded_str(100)) AS len
+FROM t GROUP BY rlen_ext.unbounded_str(100);
+SELECT LENGTH(rlen_ext.unbounded_str(100)) AS len, ROW_NUMBER() OVER () AS rn
+FROM t;
+
+--echo # Comparing a column with a long VDF value is not a store: no error.
+CREATE TABLE k (s VARCHAR(4));
+INSERT INTO k VALUES ('yyyy');
+SELECT COUNT(*) AS matches FROM k WHERE s = rlen_ext.unbounded_str(100);
+SELECT COUNT(*) AS matches
+FROM (SELECT s FROM k) d WHERE d.s = rlen_ext.unbounded_str(100);
+DROP TABLE k;
+
+--echo # An aggregate VDF in a derived table. vdf_concat declares no length, so
+--echo # its result type is sized from its argument, VARCHAR(10): the argument's
+--echo # 40 bytes (10 characters of up to 4 bytes) are used as 40 characters.
+--echo # Joining the five 10-character values with commas gives 54 characters,
+--echo # which do not fit.
+CREATE TABLE g (s VARCHAR(10));
+INSERT INTO g VALUES
+  (REPEAT('a', 10)), (REPEAT('b', 10)), (REPEAT('c', 10)), (REPEAT('d', 10)),
+  (REPEAT('e', 10));
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(c) AS len FROM (SELECT agg_vdf_ext.vdf_concat(s) c FROM g) x;
+
+--echo # A classic UDF and a VDF in the same expression. is_const() comes from
+--echo # udf_example. For a constant argument it returns the string 'const',
+--echo # which is 5 characters long.
+--echo # MySQL returns a UDF's string result as a binary string (raw
+--echo # bytes, like VARBINARY). CONVERT(... USING utf8mb4) turns it into text.
+--replace_result $UDF_EXAMPLE_LIB UDF_EXAMPLE_LIB
+eval CREATE FUNCTION is_const RETURNS STRING SONAME "$UDF_EXAMPLE_LIB";
+
+
+--echo # Alone, the UDF value is cut silently, as in MySQL: the derived table
+--echo # column is as wide as the argument 1 allows, 2 characters (one extra
+--echo # for a minus sign), so 'const' is stored as 'co'. With no VDF in the
+--echo # expression, nothing is reported.
+SELECT r FROM (SELECT CONVERT(is_const(1) USING utf8mb4) r) x;
+
+--echo # Only the UDF part does not fit, but the expression contains a VDF, so
+--echo # the cut is reported. No query written for MySQL contains a VDF, so none
+--echo # relies on the silent cut.
+--error ER_DATA_TOO_LONG
+SELECT r
+FROM (SELECT CONCAT(CONVERT(is_const(1) USING utf8mb4),
+                    rlen_ext.unbounded_str(1)) r) x;
+
+--echo # Here the VDF part is too long by itself as well: MySQL allows
+--echo # unbounded_str(100) 4 characters, but it returns 100. The cut is
+--echo # reported.
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(r) AS len
+FROM (SELECT CONCAT(CONVERT(is_const(1) USING utf8mb4),
+                    rlen_ext.unbounded_str(100)) r) x;
+
+DROP FUNCTION is_const;
+
+--echo # Non-strict mode: the value is cut, with a warning.
+SET @saved_sql_mode = @@sql_mode;
+SET @@sql_mode = '';
+
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(100) r) x;
+WITH c AS (SELECT rlen_ext.unbounded_str(100) r) SELECT LENGTH(r) AS len FROM c;
+SELECT LENGTH(r) AS len FROM (SELECT UPPER(rlen_ext.unbounded_str(100)) r) x;
+SELECT /*+ NO_MERGE(x) */ LENGTH(r) AS len
+FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t) x;
+
+--echo # The recursive CTE from the strict section: here reporting is off, so
+--echo # the value is cut with a warning.
+WITH RECURSIVE c (n, r) AS (
+  SELECT 1, rlen_ext.unbounded_str(1)
+  UNION ALL
+  SELECT n + 1, rlen_ext.unbounded_str(100) FROM c WHERE n < 2)
+SELECT n, LENGTH(r) AS len FROM c;
+
+--echo # Not affected: the value fits, so there is no warning.
+SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(1) r) x;
+
+SELECT LENGTH(c) AS len FROM (SELECT agg_vdf_ext.vdf_concat(s) c FROM g) x;
+
+SET @@sql_mode = @saved_sql_mode;
+
+DROP TABLE g;
+DROP TABLE t;
+UNINSTALL EXTENSION agg_vdf_ext;
+UNINSTALL EXTENSION rlen_ext;

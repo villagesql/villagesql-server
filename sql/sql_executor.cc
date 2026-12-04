@@ -473,8 +473,11 @@ bool copy_funcs(Temp_table_param *param, const THD *thd, Copy_func_type type) {
 
   for (const Func_ptr &func : *param->items_to_copy) {
     if (func.should_copy(type)) {
-      func.func()->save_in_field_no_error_check(func.result_field(),
-                                                /*no_conversions=*/true);
+      const type_conversion_status res =
+          func.func()->save_in_field_return_status(func.result_field(),
+                                                   /*no_conversions=*/true);
+      villagesql::MaybeReportVdfResultTruncation(func.func(),
+                                                 func.result_field(), res);
       /*
         Need to check the THD error state because Item::val_xxx() don't
         return error code, but can generate errors

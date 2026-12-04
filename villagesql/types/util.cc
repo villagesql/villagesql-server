@@ -2601,6 +2601,44 @@ String *ReadVdfValue(vef_type_id id, Item *arg, String *buffer) {
   return buffer;
 }
 
+void MaybeReportVdfResultTruncation(Item *item, Field *field,
+                                    type_conversion_status status) {
+  if (status != TYPE_WARN_TRUNCATED) return;
+  THD *thd = current_thd;
+  // Field::store() already reported the cut.
+  if (thd->check_for_truncated_fields != CHECK_FIELD_IGNORE) return;
+  // Skip non-temporary tables: a store into one reports its own cuts.
+  if (field->table == nullptr || field->table->s->tmp_table == NO_TMP_TABLE) {
+    return;
+  }
+  // Walk the tree, so a built-in function sized from a VDF result (such as
+  // UPPER(vdf(...))) is caught too. Built-in functions size their results from
+  // their arguments, so a cut here comes from a VDF or a classic UDF. When both
+  // are in the expression the cut is reported even if only the UDF part was too
+  // long: no query written for MySQL contains a VDF, so none relies on the
+  // silent cut. This runs only after a cut.
+  const bool has_vdf = WalkItem(item, enum_walk::PREFIX, [](Item *sub) {
+    if (sub->type() == Item::FUNC_ITEM &&
+        down_cast<Item_func *>(sub)->functype() == Item_func::UDF_FUNC) {
+      return down_cast<Item_udf_func *>(sub)->is_vdf();
+    }
+    if (sub->type() == Item::SUM_FUNC_ITEM &&
+        down_cast<Item_sum *>(sub)->sum_func() == Item_sum::UDF_SUM_FUNC) {
+      return down_cast<Item_udf_sum *>(sub)->is_vdf();
+    }
+    return false;
+  });
+  if (!has_vdf) return;
+  const ulong row = thd->get_stmt_da()->current_row_for_condition();
+  if (thd->is_strict_mode() && !thd->lex->is_ignore()) {
+    my_error(ER_DATA_TOO_LONG, MYF(0), field->field_name, row);
+  } else {
+    push_warning_printf(thd, Sql_condition::SL_WARNING, WARN_DATA_TRUNCATED,
+                        ER_THD(thd, WARN_DATA_TRUNCATED), field->field_name,
+                        row);
+  }
+}
+
 // Turns a varargs hook's answers into the expected-type array the two passes
 // consume. A type the hook named is looked up rather than trusted; an
 // argument the hook stayed silent about keeps the type it already carries.
