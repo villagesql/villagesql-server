@@ -202,7 +202,8 @@ static void run_monitor_sql_for_each(struct vef_thread_handle_t *handle,
         got_row = true;
         set_value(row.column_str(0), return_ctx.sql_res);
       });
-  if (capture_error(status, return_ctx)) return_ctx.sql_res.clear();
+  // Hex mode keeps the rows delivered before an error.
+  if (capture_error(status, return_ctx) && !hex) return_ctx.sql_res.clear();
   capture_warnings(status, return_ctx);
 }
 
@@ -215,7 +216,8 @@ static void run_monitor_sql_execute(struct vef_thread_handle_t *handle,
     return;
   }
   auto result = session.sql(sql).execute();
-  if (capture_error(result, return_ctx)) {
+  // Hex mode reads the rows even after an error, to show what is returned.
+  if (capture_error(result, return_ctx) && !hex) {
     return_ctx.sql_res.clear();
   } else {
     if (hex) {
