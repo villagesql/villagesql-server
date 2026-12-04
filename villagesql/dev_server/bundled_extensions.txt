@@ -33,7 +33,10 @@ https://github.com/villagesql/vsql-cube main
 https://github.com/villagesql/vsql-http main
 https://github.com/villagesql/vsql-network-address main
 https://github.com/villagesql/vsql-oauth2 main abi=dev
-https://github.com/villagesql/vsql-rest main abi=dev
+# TODO(villagesql-rebase): Back to main once this branch has villagesql-server
+# #1674. vsql-rest main expects a sys_var value longer than 1024 bytes to be
+# read in full (vsql-rest#33); 0.0.11 is what shipped with 0.0.8.
+https://github.com/villagesql/vsql-rest 0.0.11 abi=dev
 https://github.com/villagesql/vsql-uuid main
 https://github.com/villagesql/vsql-vector main bundle=false
 https://github.com/villagesql/vsql-rust-sdk main build=cargo path=examples/vsql_rational abi=stable bundle=false
