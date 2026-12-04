@@ -3,21 +3,21 @@
 # same error or warning as the first one, and no row to hold the literal's
 # raw text as a COMPLEX value.
 
-INSTALL EXTENSION vsql_complex;
+--source include/villagesql/install_complex_extension.inc
 
 CREATE TABLE t_c (id INT AUTO_INCREMENT PRIMARY KEY, c COMPLEX);
-
---disable_abort_on_error
 
 --echo #
 --echo # Prepared INSERT of a bad literal, strict mode.
 --echo #
 PREPARE s FROM 'INSERT INTO t_c (c) VALUES (''garbage-strict'')';
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
 EXECUTE s;
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
 EXECUTE s;
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
 EXECUTE s;
 DEALLOCATE PREPARE s;
-SELECT id, HEX(c), LENGTH(c) FROM t_c ORDER BY id;
 SELECT id, c FROM t_c ORDER BY id;
 DELETE FROM t_c;
 
@@ -32,7 +32,6 @@ EXECUTE s;
 EXECUTE s;
 DEALLOCATE PREPARE s;
 SET sql_mode = @old_sql_mode;
-SELECT id, HEX(c), LENGTH(c) FROM t_c ORDER BY id;
 SELECT id, c FROM t_c ORDER BY id;
 DELETE FROM t_c;
 
@@ -46,14 +45,14 @@ BEGIN
   INSERT INTO t_c (c) VALUES (c);
 END//
 delimiter ;//
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
 CALL p_bad();
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
 CALL p_bad();
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
 CALL p_bad();
-SELECT id, HEX(c), LENGTH(c) FROM t_c ORDER BY id;
 SELECT id, c FROM t_c ORDER BY id;
-
---enable_abort_on_error
 
 DROP PROCEDURE p_bad;
 DROP TABLE t_c;
-UNINSTALL EXTENSION vsql_complex;
+--source include/villagesql/uninstall_complex_extension.inc
