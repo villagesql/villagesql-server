@@ -437,6 +437,7 @@ bool acquire_or_create_type_context_locked(VictionaryClient &vclient,
     }
     return true;
   }
+  assert(result->descriptor() == descriptor);
   return false;
 }
 
