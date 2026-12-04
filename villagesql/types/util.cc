@@ -2845,16 +2845,16 @@ AcquireIndexProfileDescriptorClientManaged(
 }
 
 namespace {
-// InjectCustomSpParams, and if injected_field_idx is given, the field index of
-// each TypeContext appended to type_refs, in the same order; if generation is
-// given, the victionary generation read under the lock that looked up the
-// params (CustomSpParamsCache keeps both).
+// The injection of InjectCustomSpParams. injected_field_idx receives the field
+// index of each TypeContext appended to type_refs, in the same order;
+// generation receives the victionary generation read under the lock that
+// looked up the params (CustomSpParamsCache keeps both).
 bool InjectCustomSpParamsImpl(
     const char *db_name, const char *sp_name, const sp_pcontext *pctx,
     Field **fields, Bounds_checked_array<Item *> var_items,
     std::vector<std::shared_ptr<const TypeContext>> &type_refs,
-    bool *had_custom_params, std::vector<uint> *injected_field_idx,
-    uint64_t *generation) {
+    bool *had_custom_params, std::vector<uint> &injected_field_idx,
+    uint64_t &generation) {
   assert(had_custom_params != nullptr);
 
   // Null db/sp_name means there is nothing to inject — not an error.
@@ -2907,7 +2907,7 @@ bool InjectCustomSpParamsImpl(
     auto guard = vclient.get_read_lock();
     // Every change to committed entries happens under the write lock, so the
     // generation read here matches the entries read below.
-    if (generation != nullptr) *generation = VictionaryGeneration();
+    generation = VictionaryGeneration();
 
     auto sp_params = vclient.GetCustomSpParamsForSP(std::string(db_name),
                                                     std::string(sp_name));
@@ -3021,9 +3021,7 @@ bool InjectCustomSpParamsImpl(
       // the CALL — without this the victionary could drop the refcount to zero
       // and free the TypeContext while the fields still point to it.
       type_refs.push_back(std::move(tc_ref));
-      if (injected_field_idx != nullptr) {
-        injected_field_idx->push_back(m.field_idx);
-      }
+      injected_field_idx.push_back(m.field_idx);
     }
     return false;
   };
@@ -3042,16 +3040,6 @@ bool InjectCustomSpParamsImpl(
   }
 }
 }  // namespace
-
-bool InjectCustomSpParams(
-    const char *db_name, const char *sp_name, const sp_pcontext *pctx,
-    Field **fields, Bounds_checked_array<Item *> var_items,
-    std::vector<std::shared_ptr<const TypeContext>> &type_refs,
-    bool *had_custom_params) {
-  return InjectCustomSpParamsImpl(db_name, sp_name, pctx, fields, var_items,
-                                  type_refs, had_custom_params, nullptr,
-                                  nullptr);
-}
 
 bool CustomSpParamsCache::Reattach(
     Field **fields, Bounds_checked_array<Item *> var_items,
@@ -3080,28 +3068,35 @@ bool CustomSpParamsCache::Reattach(
   return false;
 }
 
-bool CustomSpParamsCache::Inject(
+bool InjectCustomSpParams(
     const char *db_name, const char *sp_name, const sp_pcontext *pctx,
     Field **fields, Bounds_checked_array<Item *> var_items,
     std::vector<std::shared_ptr<const TypeContext>> &type_refs,
-    bool *had_custom_params) {
+    bool *had_custom_params, std::unique_ptr<CustomSpParamsCache> &cache) {
   const size_t refs_before = type_refs.size();
   std::vector<uint> injected_field_idx;
   uint64_t generation = 0;
-  const bool err = InjectCustomSpParamsImpl(
-      db_name, sp_name, pctx, fields, var_items, type_refs, had_custom_params,
-      &injected_field_idx, &generation);
-  if (err) return err;
-  m_refs.clear();
-  m_generation = 0;
-  if (*had_custom_params &&
-      injected_field_idx.size() == type_refs.size() - refs_before) {
-    m_refs.reserve(injected_field_idx.size());
-    for (size_t i = 0; i < injected_field_idx.size(); i++) {
-      m_refs.push_back({injected_field_idx[i], type_refs[refs_before + i]});
-    }
-    m_generation = generation;
+  if (InjectCustomSpParamsImpl(db_name, sp_name, pctx, fields, var_items,
+                               type_refs, had_custom_params,
+                               injected_field_idx, generation)) {
+    return true;
   }
+  if (!*had_custom_params ||
+      injected_field_idx.size() != type_refs.size() - refs_before) {
+    if (cache) {
+      cache->m_refs.clear();
+      cache->m_generation = 0;
+    }
+    return false;
+  }
+  if (!cache) cache = std::make_unique<CustomSpParamsCache>();
+  cache->m_refs.clear();
+  cache->m_refs.reserve(injected_field_idx.size());
+  for (size_t i = 0; i < injected_field_idx.size(); i++) {
+    cache->m_refs.push_back(
+        {injected_field_idx[i], type_refs[refs_before + i]});
+  }
+  cache->m_generation = generation;
   return false;
 }
 

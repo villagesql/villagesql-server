@@ -50,7 +50,6 @@
 #include "sql/sql_list.h"
 #include "sql/system_variables.h"
 #include "sql/table.h"
-#include "villagesql/types/util.h"
 
 class Field;
 class Item;
@@ -62,6 +61,7 @@ class sp_head;
 struct CHARSET_INFO;
 struct MY_BITMAP;
 namespace villagesql {
+class CustomSpParamsCache;
 class TypeContext;
 }  // namespace villagesql
 
@@ -446,8 +446,9 @@ class sp_head {
   int8_t m_vsql_custom_params_state{VSQL_SP_PARAMS_UNCHECKED};
 
   // VillageSQL: TypeContexts a CALL injected, re-attached by later CALLs
-  // (see villagesql::CustomSpParamsCache). Not shared across threads.
-  villagesql::CustomSpParamsCache m_vsql_custom_params_cache;
+  // (see villagesql::CustomSpParamsCache); null until an SP with custom-typed
+  // params is called. Not shared across threads.
+  std::unique_ptr<villagesql::CustomSpParamsCache> m_vsql_custom_params_cache;
 
   /**
     Instrumentation interface for SP.

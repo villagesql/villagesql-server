@@ -152,15 +152,17 @@ bool sp_rcontext::maybe_inject_custom_sp_params() {
 
   // Re-attach what a previous CALL injected, while it is still valid.
   if (sp->m_vsql_custom_params_state == sp_head::VSQL_SP_PARAMS_HAS_CUSTOM &&
-      !sp->m_vsql_custom_params_cache.Reattach(m_var_table->field, m_var_items,
-                                               m_custom_type_refs)) {
+      sp->m_vsql_custom_params_cache &&
+      !sp->m_vsql_custom_params_cache->Reattach(
+          m_var_table->field, m_var_items, m_custom_type_refs)) {
     return false;
   }
 
   bool had_custom_params = false;
-  bool err = sp->m_vsql_custom_params_cache.Inject(
+  bool err = villagesql::InjectCustomSpParams(
       sp->m_db.str, sp->m_name.str, m_root_parsing_ctx, m_var_table->field,
-      m_var_items, m_custom_type_refs, &had_custom_params);
+      m_var_items, m_custom_type_refs, &had_custom_params,
+      sp->m_vsql_custom_params_cache);
 
   if (!err) {
     sp->m_vsql_custom_params_state = had_custom_params
