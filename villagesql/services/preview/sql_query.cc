@@ -90,6 +90,12 @@ struct ForEachCtx : CtxBase {
   std::vector<unsigned long> row_lengths;
 };
 
+namespace {
+// Charset of the text cells returned to extensions, like a client's
+// character_set_results.
+const CHARSET_INFO *const kResultCharset = &my_charset_utf8mb4_bin;
+}  // namespace
+
 namespace villagesql::services {
 
 QueryTextStatus copy_query_result_text(const char *value, size_t length,
@@ -99,10 +105,11 @@ QueryTextStatus copy_query_result_text(const char *value, size_t length,
   if (cs != nullptr && cs != &my_charset_bin) {
     const String source(value, length, cs);
     if (!source.is_valid_string(cs)) return QueryTextStatus::kInvalid;
-    // Valid utf8mb4, under any collation, is already UTF-8.
-    if (cs->cset != my_charset_utf8mb4_bin.cset) {
+    // A valid value in the result charset, under any collation, needs no
+    // conversion.
+    if (cs->cset != kResultCharset->cset) {
       uint errors = 0;
-      if (converted.copy(value, length, cs, &my_charset_utf8mb4_bin, &errors))
+      if (converted.copy(value, length, cs, kResultCharset, &errors))
         return QueryTextStatus::kOutOfMemory;
       if (errors != 0) return QueryTextStatus::kInvalid;
       value = converted.ptr();
