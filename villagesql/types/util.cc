@@ -42,12 +42,15 @@
 #include "sql/key.h"
 #include "sql/key_spec.h"
 #include "sql/parse_tree_column_attrs.h"
+#include "sql/psi_memory_key.h"
 #include "sql/sp_pcontext.h"
 #include "sql/sql_alter.h"
 #include "sql/sql_class.h"
+#include "sql/sql_const.h"
 #include "sql/sql_lex.h"
 #include "sql/sql_list.h"
 #include "sql/sql_show.h"  // append_identifier
+#include "sql/sql_tmp_table.h"
 #include "sql/sql_udf.h"
 #include "sql/table.h"
 #include "sql/visible_fields.h"
@@ -3109,6 +3112,86 @@ bool InjectCustomSpParams(
   }
   cache->m_generation = generation;
   return false;
+}
+
+SpVarTableCache::~SpVarTableCache() { Drop(); }
+
+SpVarTableCache *SpVarTableCache::Get(std::unique_ptr<SpVarTableCache> *slot) {
+  if (slot == nullptr) return nullptr;
+  if (!*slot) *slot = std::make_unique<SpVarTableCache>();
+  return slot->get();
+}
+
+TABLE *SpVarTableCache::Acquire(THD *thd, const sp_pcontext *ctx) {
+  if (m_table != nullptr) {
+    if (!m_in_use && m_generation == VictionaryGeneration()) {
+      m_table->in_use = thd;
+      for (Field **f = m_table->field; *f != nullptr; f++) (*f)->set_null();
+      m_in_use = true;
+      return m_table;
+    }
+    // In use (defensive): this call gets a plain table. Stale: drop it, so
+    // that a new one is kept.
+    if (m_in_use) return Create(thd, ctx, /*keep=*/false);
+    Drop();
+  }
+  return Create(thd, ctx, /*keep=*/true);
+}
+
+TABLE *SpVarTableCache::Create(THD *thd, const sp_pcontext *ctx, bool keep) {
+  List<Create_field> field_def_lst;
+  ctx->retrieve_field_definitions(&field_def_lst);
+  assert(field_def_lst.elements == ctx->max_var_index());
+
+  TABLE *table = nullptr;
+  if (keep) {
+    // Read the generation first, so that a change during creation makes the
+    // table stale.
+    if (!m_root) {
+      m_root = std::make_unique<MEM_ROOT>(key_memory_sp_head_main_root,
+                                          MEM_ROOT_BLOCK_SIZE);
+    }
+    const uint64_t generation = VictionaryGeneration();
+    MEM_ROOT *const saved_root = thd->mem_root;
+    thd->mem_root = m_root.get();
+    table = create_tmp_table_from_fields(thd, field_def_lst);
+    thd->mem_root = saved_root;
+    if (table == nullptr) {
+      m_root->Clear();
+      return nullptr;
+    }
+    m_table = table;
+    m_generation = generation;
+    m_in_use = true;
+  } else {
+    table = create_tmp_table_from_fields(thd, field_def_lst);
+    if (table == nullptr) return nullptr;
+  }
+  table->copy_blobs = true;
+  table->alias = "";
+  return table;
+}
+
+bool SpVarTableCache::Release(TABLE *table) {
+  if (table == nullptr || table != m_table) return false;
+  if (m_generation == VictionaryGeneration()) {
+    free_blobs(table);
+    m_in_use = false;
+  } else {
+    Drop();
+  }
+  return true;
+}
+
+void SpVarTableCache::Drop() {
+  if (m_table != nullptr) {
+    free_blobs(m_table);
+    ::destroy_at(m_table);
+    m_table = nullptr;
+  }
+  if (m_root) m_root->Clear();
+  m_generation = 0;
+  m_in_use = false;
 }
 
 void BuildQualifiedParamsString(THD *thd, enum_sp_type sp_type,
