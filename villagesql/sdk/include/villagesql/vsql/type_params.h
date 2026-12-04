@@ -37,6 +37,21 @@
 
 namespace vsql {
 
+namespace detail {
+
+// Whether the server this extension is loaded in fills
+// vef_type_params_t::token (protocol >= VEF_PROTOCOL_6). An older server
+// leaves those bytes unset, so the token must not be read there. Set once by
+// vef_register, before any VDF call; hidden so that each extension has its
+// own. This is the server's protocol and not the one in vef_context_t: for the
+// calls of a type's own functions (encode, decode, compare, hash) a server
+// may pass the function descriptor's protocol there, which can be higher than
+// its own.
+__attribute__((
+    visibility("hidden"))) inline bool server_passes_type_params_token = false;
+
+}  // namespace detail
+
 // MaybeParams<P> carries a parameterized type's parsed parameters in either
 // "known" or "unknown" state. It is the first argument to from_string for
 // parameterized custom types in the ::vsql API.
@@ -111,6 +126,11 @@ class MaybeParams {
 // only evicted when the extension is uninstalled, because type parameters
 // are immutable per type instantiation. Also the ABI does not currently have
 // a mechanism to know when a type is no longer used.
+//
+// From VEF_PROTOCOL_6 the server passes a token with the parameters
+// (vef_type_params_t::token): a small number that stands for their content.
+// The cache then finds the entry by that number and does not read the
+// parameter strings at all. See token_slots_.
 template <typename T>
 class TypeParamsCache {
  public:
@@ -168,18 +188,33 @@ class TypeParamsCache {
   const T &get(const std::map<std::string, std::string> &params,
                ParseFn &&parse_fn) {
     std::string key = key_from_map(params);
-    if (const T *hit = lookup(key)) return *hit;
-    return insert(std::move(key), parse_fn(params));
+    if (const Node *hit = lookup(key)) return hit->value;
+    return insert(std::move(key), parse_fn(params)).value;
   }
 
   // Overload accepting vef_type_params_t directly. Avoids constructing a
   // std::map on the hot per-row path; the map is built only on a cache miss.
   template <typename ParseFn>
   const T &get(const vef_type_params_t &raw, ParseFn &&parse_fn) {
-    if (const T *hit = lookup_raw(raw)) return *hit;
-    std::string key = key_from_raw(raw);
-    if (const T *hit = lookup(key)) return *hit;
-    return insert(std::move(key), parse_fn(map_from_raw(raw)));
+    const unsigned int token =
+        detail::server_passes_type_params_token ? raw.token : 0;
+    if (token != 0) {
+      const Node *n =
+          token_slots_[token % kTokenSlotCount].load(std::memory_order_acquire);
+      if (n != nullptr && n->token.load(std::memory_order_relaxed) == token) {
+        return n->value;
+      }
+    }
+    const Node *node = lookup_raw(raw);
+    if (node == nullptr) {
+      std::string key = key_from_raw(raw);
+      node = lookup(key);
+      if (node == nullptr) {
+        node = &insert(std::move(key), parse_fn(map_from_raw(raw)));
+      }
+    }
+    if (token != 0) remember_token(token, node);
+    return node->value;
   }
 
  private:
@@ -203,10 +238,41 @@ class TypeParamsCache {
     const std::string key;
     const T value;
     const Node *const next;
+    // The server's token for `key`, or 0 while no call has brought one. The
+    // only field that changes after the node is published: it goes from 0 to
+    // the token, and every writer writes the same number, because the server
+    // gives one parameter string one token.
+    mutable std::atomic<unsigned int> token{0};
   };
   static constexpr size_t kBucketCount = 64;
   std::array<std::atomic<const Node *>, kBucketCount> buckets_{};
   std::mutex insert_mu_;
+
+  // Shortcut from a token to its node: slot `token % kTokenSlotCount` holds
+  // the node of one token that maps to it. A hit is one atomic load and one
+  // integer compare, where the lookup from the strings has to hash and
+  // compare every key and value. The content is not compared: the ABI
+  // promises that equal tokens mean equal parameters.
+  //
+  // A slot is written once and then kept until the cache is destroyed, so
+  // that calls on many cores only ever read it. If a second token maps to a
+  // filled slot, that token is looked up from its strings on every call,
+  // which is what happened for every call before tokens. The server numbers
+  // parameter strings 1, 2, 3, ... across all types, so that takes more
+  // distinct parameter strings in one server than there are slots.
+  static constexpr size_t kTokenSlotCount = 256;
+  std::array<std::atomic<const Node *>, kTokenSlotCount> token_slots_{};
+
+  void remember_token(unsigned int token, const Node *node) {
+    std::atomic<const Node *> &slot = token_slots_[token % kTokenSlotCount];
+    if (slot.load(std::memory_order_relaxed) != nullptr) return;
+    // The token is stored before the node is published in the slot, so a
+    // reader that finds the node there also sees its token.
+    node->token.store(token, std::memory_order_relaxed);
+    const Node *expected = nullptr;
+    slot.compare_exchange_strong(expected, node, std::memory_order_release,
+                                 std::memory_order_relaxed);
+  }
 
   // FNV-1a over the key's bytes. The same hash can be fed piece by piece from
   // a vef_type_params_t (see lookup_raw), so the hot path finds its entry
@@ -250,7 +316,7 @@ class TypeParamsCache {
   // function that takes a parameterized type. Returns nullptr on a miss and
   // also when raw's keys are not in sorted order (the caller then builds the
   // canonical key, as before).
-  const T *lookup_raw(const vef_type_params_t &raw) const {
+  const Node *lookup_raw(const vef_type_params_t &raw) const {
     uint64_t h = kFnvOffsetBasis;
     for (unsigned i = 0; i < raw.count; ++i) {
       if (i > 0) {
@@ -264,29 +330,29 @@ class TypeParamsCache {
     for (const Node *n =
              buckets_[h % kBucketCount].load(std::memory_order_acquire);
          n != nullptr; n = n->next) {
-      if (key_equals_raw(n->key, raw)) return &n->value;
+      if (key_equals_raw(n->key, raw)) return n;
     }
     return nullptr;
   }
 
-  const T *lookup(const std::string &key) const {
+  const Node *lookup(const std::string &key) const {
     for (const Node *n =
              buckets_[bucket_of(key)].load(std::memory_order_acquire);
          n != nullptr; n = n->next) {
-      if (n->key == key) return &n->value;
+      if (n->key == key) return n;
     }
     return nullptr;
   }
 
-  const T &insert(std::string key, T value) {
+  const Node &insert(std::string key, T value) {
     std::lock_guard<std::mutex> lock(insert_mu_);
     // Re-check: another thread may have inserted while we waited for the lock.
-    if (const T *hit = lookup(key)) return *hit;
+    if (const Node *hit = lookup(key)) return *hit;
     std::atomic<const Node *> &head = buckets_[bucket_of(key)];
     const Node *node = new Node(std::move(key), std::move(value),
                                 head.load(std::memory_order_relaxed));
     head.store(node, std::memory_order_release);
-    return node->value;
+    return *node;
   }
 
   static std::string key_from_map(

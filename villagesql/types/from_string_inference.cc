@@ -111,7 +111,7 @@ bool InferFromConstant(THD * /*thd*/, int64_t max_persisted_length,
   result.max_bin_len = bin_buf.size();
   // Empty input type_params signals the wrapper to construct MaybeParams<P>
   // in the unknown state.
-  result.type_params = {0, nullptr, nullptr};
+  result.type_params = vef_type_params_t{};
   result.out_type_params = &inferred_workspace;
 
   vef_context_t ctx{};

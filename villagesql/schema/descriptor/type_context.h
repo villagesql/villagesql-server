@@ -62,7 +62,8 @@ class TypeParameters {
       : str_(other.str_),
         error_(other.error_),
         keys_(other.keys_),
-        values_(other.values_) {
+        values_(other.values_),
+        abi_token_(other.abi_token_) {
     rebuild_c_ptrs();
   }
   TypeParameters &operator=(const TypeParameters &other) {
@@ -71,6 +72,7 @@ class TypeParameters {
       error_ = other.error_;
       keys_ = other.keys_;
       values_ = other.values_;
+      abi_token_ = other.abi_token_;
       rebuild_c_ptrs();
     }
     return *this;
@@ -79,7 +81,8 @@ class TypeParameters {
       : str_(std::move(other.str_)),
         error_(std::move(other.error_)),
         keys_(std::move(other.keys_)),
-        values_(std::move(other.values_)) {
+        values_(std::move(other.values_)),
+        abi_token_(other.abi_token_) {
     rebuild_c_ptrs();
   }
   TypeParameters &operator=(TypeParameters &&other) noexcept {
@@ -88,6 +91,7 @@ class TypeParameters {
       error_ = std::move(other.error_);
       keys_ = std::move(other.keys_);
       values_ = std::move(other.values_);
+      abi_token_ = other.abi_token_;
       rebuild_c_ptrs();
     }
     return *this;
@@ -116,6 +120,25 @@ class TypeParameters {
   }
   const char *const *value_data() const {
     return c_values_.empty() ? nullptr : c_values_.data();
+  }
+
+  // The number the ABI passes along with these parameters
+  // (vef_type_params_t::token), or 0 if they have none. Equal tokens mean
+  // equal str(). Only parameters that went through assign_abi_token() have
+  // one, and copies of them: the parameters of a TypeContext do.
+  unsigned int abi_token() const { return abi_token_; }
+
+  // Gives these parameters their token: the number of str() among all the
+  // parameter strings this server process has seen. Leaves the token at 0 for
+  // empty or invalid parameters. Takes a process-wide mutex, so this is for
+  // where parameters are set up once and then used many times (TypeContext),
+  // not for a per-statement or per-row path.
+  void assign_abi_token();
+
+  // These parameters as the ABI passes them. The arrays belong to this
+  // object.
+  vef_type_params_t abi_params() const {
+    return {count(), abi_token_, key_data(), value_data()};
   }
 
   // JSON serialization for storage in the villagesql.custom_columns table
@@ -168,6 +191,9 @@ class TypeParameters {
   std::vector<std::string> values_;
   std::vector<const char *> c_keys_;
   std::vector<const char *> c_values_;
+
+  // See abi_token(). It depends only on str_, so it is copied with it.
+  unsigned int abi_token_{0};
 };
 
 // Key for TypeContext entries in the VictionaryClient map.
@@ -209,6 +235,9 @@ struct TypeContextKey {
   const std::string &str() const { return normalized_key_; }
   const TypeDescriptorKey &descriptor_key() const { return descriptor_key_; }
   const TypeParameters &parameters() const { return parameters_; }
+
+  // See TypeParameters::assign_abi_token(). The token is not part of the key.
+  void assign_parameters_abi_token() { parameters_.assign_abi_token(); }
 
   bool operator<(const TypeContextKey &other) const {
     return normalized_key_ < other.normalized_key_;

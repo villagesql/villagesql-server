@@ -30,6 +30,7 @@
 ABI_SIZE(vef_context_t, 4);
 ABI_SIZE(vef_register_arg_t, 56);
 ABI_SIZE(vef_unregister_arg_t, 4);
+ABI_FIELD(vef_type_params_t, token, 4);
 ABI_SIZE(vef_inferred_type_params_t, 32);
 ABI_SIZE(vef_vdf_args_t, 24);
 ABI_SIZE(vef_signature_t, 32);

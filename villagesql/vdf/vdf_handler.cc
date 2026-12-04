@@ -620,11 +620,9 @@ static bool marshal_args_typed(const vef_signature_t *sig,
         if constexpr (!std::is_same_v<InvalueType, vef_invalue_v1_t>) {
           const auto *tc = arg_item->get_type_context();
           if (tc != nullptr) {
-            const auto &params = tc->parameters();
-            invalues[i].type_params = {params.count(), params.key_data(),
-                                       params.value_data()};
+            invalues[i].type_params = tc->parameters().abi_params();
           } else {
-            invalues[i].type_params = {0, nullptr, nullptr};
+            invalues[i].type_params = vef_type_params_t{};
           }
         }
         if (arg_item->null_value || arg_str == nullptr) {
@@ -770,11 +768,9 @@ String *vdf_handler::val_str(String *str, String *save_str,
       result.max_bin_len = m_result_buffer_size;
       result.alt_bin_buf = nullptr;
       if (m_return_type_context != nullptr) {
-        const auto &params = m_return_type_context->parameters();
-        result.type_params = {params.count(), params.key_data(),
-                              params.value_data()};
+        result.type_params = m_return_type_context->parameters().abi_params();
       } else {
-        result.type_params = {0, nullptr, nullptr};
+        result.type_params = vef_type_params_t{};
       }
     } else if (return_type == VEF_TYPE_BINARY) {
       result.binary_buf = reinterpret_cast<unsigned char *>(m_result_buffer);

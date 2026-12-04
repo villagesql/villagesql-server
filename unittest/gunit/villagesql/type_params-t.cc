@@ -50,10 +50,31 @@ CacheParams ParseCacheParams(const std::map<std::string, std::string> &m) {
 
 }  // namespace
 
-TEST(TypeParamsCacheConcurrentTest, SameEntryPerStringAcrossThreads) {
+// Makes the cache use vef_type_params_t::token, or not, for one test, as
+// vef_register does from the server's protocol.
+class ScopedServerPassesToken {
+ public:
+  explicit ScopedServerPassesToken(bool passes)
+      : saved_(vsql::detail::server_passes_type_params_token) {
+    vsql::detail::server_passes_type_params_token = passes;
+  }
+  ~ScopedServerPassesToken() {
+    vsql::detail::server_passes_type_params_token = saved_;
+  }
+
+ private:
+  const bool saved_;
+};
+
+// with_tokens: every parameter string comes with its token, as a server at
+// VEF_PROTOCOL_6 or later passes it.
+void SameEntryPerStringAcrossThreads(bool with_tokens) {
   constexpr int kThreads = 8;
-  constexpr int kKeys = 200;  // more than the bucket count: chains are used
+  // More than the bucket count, so chains are used, and more than the token
+  // slot count, so some tokens share a slot.
+  constexpr int kKeys = 300;
   constexpr int kRounds = 5;
+  const ScopedServerPassesToken server_passes_token(with_tokens);
   g_cache_parses = 0;
   vsql::TypeParamsCache<CacheParams> cache;
   cache.bind(&ParseCacheParams);
@@ -75,6 +96,7 @@ TEST(TypeParamsCacheConcurrentTest, SameEntryPerStringAcrossThreads) {
           raw.keys = keys;
           raw.values = values;
           raw.count = 2;
+          if (with_tokens) raw.token = static_cast<unsigned int>(k + 1);
           const CacheParams &p = cache.get(raw);
           if (p.max_size != k + 1 || p.type != "int32") bad = true;
           if (seen[t][k] == nullptr) {
@@ -106,6 +128,14 @@ TEST(TypeParamsCacheConcurrentTest, SameEntryPerStringAcrossThreads) {
   const std::map<std::string, std::string> m{{"max_size", "7"},
                                              {"type", "int32"}};
   EXPECT_EQ(&cache.get(m, &ParseCacheParams), seen[0][6]);
+}
+
+TEST(TypeParamsCacheConcurrentTest, SameEntryPerStringAcrossThreads) {
+  SameEntryPerStringAcrossThreads(/*with_tokens=*/false);
+}
+
+TEST(TypeParamsCacheConcurrentTest, SameEntryPerStringAcrossThreadsByToken) {
+  SameEntryPerStringAcrossThreads(/*with_tokens=*/true);
 }
 
 // ===========================================================================
@@ -252,11 +282,12 @@ struct CacheTestParams {
 class TypeParamsCacheRawTest : public ::testing::Test {
  protected:
   static vef_type_params_t Raw(const char **keys, const char **values,
-                               unsigned count) {
+                               unsigned count, unsigned token = 0) {
     vef_type_params_t raw{};
     raw.keys = keys;
     raw.values = values;
     raw.count = count;
+    raw.token = token;
     return raw;
   }
   const CacheTestParams &Get(const vef_type_params_t &raw) {
@@ -311,6 +342,78 @@ TEST_F(TypeParamsCacheRawTest, NearMissParamsStayDistinct) {
   EXPECT_EQ(parses_, 4);
   EXPECT_EQ(&none, &Get(vef_type_params_t{}));
   EXPECT_EQ(parses_, 4);
+}
+
+// With a token (vef_type_params_t::token, protocol >= VEF_PROTOCOL_6) the
+// cache finds the entry by number. These tests pin down that a token hit does
+// not read the parameter strings, that it is the same entry the strings lead
+// to, and that the token is left alone when the server does not pass one.
+TEST_F(TypeParamsCacheRawTest, TokenHitDoesNotReadTheStrings) {
+  const ScopedServerPassesToken server_passes_token(true);
+  const char *keys[] = {"max_size", "type"};
+  const char *values[] = {"15", "int32"};
+  const CacheTestParams &first = Get(Raw(keys, values, 2, 7));
+  // Arrays that cannot be read: the second call must not look at them.
+  const CacheTestParams &second = Get(Raw(nullptr, nullptr, 2, 7));
+  EXPECT_EQ(&first, &second);
+  EXPECT_EQ(parses_, 1);
+}
+
+TEST_F(TypeParamsCacheRawTest, TokenAndStringsReachTheSameEntry) {
+  const ScopedServerPassesToken server_passes_token(true);
+  const char *keys[] = {"max_size", "type"};
+  const char *values[] = {"15", "int32"};
+  const char *other_values[] = {"16", "int32"};
+  // First seen without a token, then with one, then without again.
+  const CacheTestParams &no_token = Get(Raw(keys, values, 2));
+  const CacheTestParams &with_token = Get(Raw(keys, values, 2, 7));
+  const CacheTestParams &by_token = Get(Raw(nullptr, nullptr, 2, 7));
+  const CacheTestParams &no_token_again = Get(Raw(keys, values, 2));
+  EXPECT_EQ(&no_token, &with_token);
+  EXPECT_EQ(&no_token, &by_token);
+  EXPECT_EQ(&no_token, &no_token_again);
+  EXPECT_EQ(parses_, 1);
+
+  const CacheTestParams &other = Get(Raw(keys, other_values, 2, 8));
+  EXPECT_NE(&other, &no_token);
+  EXPECT_EQ(&other, &Get(Raw(nullptr, nullptr, 2, 8)));
+  EXPECT_EQ(&no_token, &Get(Raw(nullptr, nullptr, 2, 7)));
+  EXPECT_EQ(parses_, 2);
+}
+
+// Two tokens that map to the same slot: the first keeps the slot, the second
+// is found from its strings on every call. Both get their own entry.
+TEST_F(TypeParamsCacheRawTest, TokensThatShareASlotStayDistinct) {
+  const ScopedServerPassesToken server_passes_token(true);
+  const char *keys[] = {"max_size"};
+  const char *values_a[] = {"15"};
+  const char *values_b[] = {"16"};
+  // Their difference is a multiple of every power of two up to 2^20, so they
+  // share a slot for any slot count the cache is likely to use.
+  const unsigned token_a = 3;
+  const unsigned token_b = 3 + (1u << 20);
+  const CacheTestParams &a = Get(Raw(keys, values_a, 1, token_a));
+  const CacheTestParams &b = Get(Raw(keys, values_b, 1, token_b));
+  EXPECT_NE(&a, &b);
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_EQ(&a, &Get(Raw(keys, values_a, 1, token_a)));
+    EXPECT_EQ(&b, &Get(Raw(keys, values_b, 1, token_b)));
+  }
+  EXPECT_EQ(parses_, 2);
+}
+
+// A server before VEF_PROTOCOL_6 leaves the token's bytes unset. Whatever is
+// in them, the entry comes from the strings.
+TEST_F(TypeParamsCacheRawTest, TokenIsIgnoredWhenTheServerDoesNotPassOne) {
+  const ScopedServerPassesToken server_passes_token(false);
+  const char *keys[] = {"max_size"};
+  const char *values_a[] = {"15"};
+  const char *values_b[] = {"16"};
+  const CacheTestParams &a = Get(Raw(keys, values_a, 1, 7));
+  const CacheTestParams &b = Get(Raw(keys, values_b, 1, 7));
+  EXPECT_NE(&a, &b);
+  EXPECT_EQ(&a, &Get(Raw(keys, values_a, 1, 9)));
+  EXPECT_EQ(parses_, 2);
 }
 
 }  // namespace villagesql_unittest
