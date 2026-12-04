@@ -16,12 +16,50 @@
 
 #include "villagesql/types/type_op.h"
 
+#include <mutex>
+
 #include "sql/current_thd.h"
+#include "sql/log.h"
 #include "sql/sql_class.h"
 
 #include "villagesql/include/error.h"
 #include "villagesql/schema/descriptor/type_context.h"
 #include "villagesql/types/special_vdf_call.h"
+
+namespace {
+
+// Background threads have no client, and a bad stored value can fail on every
+// comparison. Log the first failure per minute, plus a count of the rest.
+// Error_log_throttle is not thread-safe, and purge runs several threads.
+std::mutex vdf_error_throttle_mutex;
+Error_log_throttle compare_error_throttle(
+    Log_throttle::LOG_THROTTLE_WINDOW_SIZE, ERROR_LEVEL,
+    ER_VILLAGESQL_GENERIC_MESSAGE, "villagesql",
+    "VillageSQL: %lu compare VDF error(s) suppressed");
+Error_log_throttle hash_error_throttle(
+    Log_throttle::LOG_THROTTLE_WINDOW_SIZE, ERROR_LEVEL,
+    ER_VILLAGESQL_GENERIC_MESSAGE, "villagesql",
+    "VillageSQL: %lu hash VDF error(s) suppressed");
+
+// Reports a compare or hash VDF failure. A statement gets the error once, and
+// its later failures are skipped since the statement already failed. With no
+// client (no THD, or a background THD whose DA nobody reads or clears), it goes
+// to the error log, throttled.
+void report_vdf_error(Error_log_throttle &throttle, const char *op,
+                      const char *name, const char *msg) {
+  THD *thd = current_thd;
+  if (thd != nullptr && thd->system_thread != SYSTEM_THREAD_BACKGROUND) {
+    if (!thd->is_error()) {
+      villagesql_error("%s VDF '%s' returned error: %s", MYF(0), op, name, msg);
+    }
+    return;
+  }
+  std::lock_guard<std::mutex> lock(vdf_error_throttle_mutex);
+  if (throttle.log()) return;
+  LogVSQL(ERROR_LEVEL, "%s VDF '%s' returned error: %s", op, name, msg);
+}
+
+}  // namespace
 
 namespace villagesql {
 
