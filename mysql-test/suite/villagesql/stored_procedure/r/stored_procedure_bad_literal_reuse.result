@@ -1,0 +1,56 @@
+CREATE TABLE t_c (id INT AUTO_INCREMENT PRIMARY KEY, c COMPLEX);
+#
+# Prepared INSERT of a bad literal, strict mode.
+#
+PREPARE s FROM 'INSERT INTO t_c (c) VALUES (''garbage-strict'')';
+EXECUTE s;
+ERROR HY000: Incorrect COMPLEX value: 'garbage-strict' for column 'c' at row 1
+EXECUTE s;
+ERROR HY000: Incorrect COMPLEX value: 'garbage-strict' for column 'c' at row 1
+EXECUTE s;
+ERROR HY000: Incorrect COMPLEX value: 'garbage-strict' for column 'c' at row 1
+DEALLOCATE PREPARE s;
+SELECT id, c FROM t_c ORDER BY id;
+id	c
+DELETE FROM t_c;
+#
+# Prepared INSERT of a bad literal, non-strict mode.
+#
+SET @old_sql_mode = @@sql_mode;
+SET sql_mode = '';
+PREPARE s FROM 'INSERT INTO t_c (c) VALUES (''garbage-lax'')';
+EXECUTE s;
+Warnings:
+Warning	1366	Incorrect COMPLEX value: 'garbage-lax' for column 'c' at row 1
+EXECUTE s;
+Warnings:
+Warning	1366	Incorrect COMPLEX value: 'garbage-lax' for column 'c' at row 1
+EXECUTE s;
+Warnings:
+Warning	1366	Incorrect COMPLEX value: 'garbage-lax' for column 'c' at row 1
+DEALLOCATE PREPARE s;
+SET sql_mode = @old_sql_mode;
+SELECT id, c FROM t_c ORDER BY id;
+id	c
+1	(0,0)
+2	(0,0)
+3	(0,0)
+DELETE FROM t_c;
+#
+# Stored procedure, COMPLEX variable with a bad DEFAULT literal.
+#
+CREATE PROCEDURE p_bad()
+BEGIN
+DECLARE c COMPLEX DEFAULT 'garbage-sp';
+INSERT INTO t_c (c) VALUES (c);
+END//
+CALL p_bad();
+ERROR HY000: Incorrect COMPLEX value: 'garbage-sp' for column 'c' at row 1
+CALL p_bad();
+ERROR HY000: Incorrect COMPLEX value: 'garbage-sp' for column 'c' at row 1
+CALL p_bad();
+ERROR HY000: Incorrect COMPLEX value: 'garbage-sp' for column 'c' at row 1
+SELECT id, c FROM t_c ORDER BY id;
+id	c
+DROP PROCEDURE p_bad;
+DROP TABLE t_c;
