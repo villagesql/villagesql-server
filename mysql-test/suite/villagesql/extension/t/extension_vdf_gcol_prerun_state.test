@@ -51,6 +51,8 @@ CALL p();
 CALL p();
 DROP PROCEDURE p;
 
+# Each of the 3 CREATE TABLEs runs prerun with no postrun. That is a known
+# leak, older than this change, so prerun is 3 more than postrun.
 SELECT test_gcol_state.prerun_count() AS prerun,
        test_gcol_state.postrun_count() AS postrun;
 
