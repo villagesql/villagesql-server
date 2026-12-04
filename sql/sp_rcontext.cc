@@ -153,8 +153,8 @@ bool sp_rcontext::maybe_inject_custom_sp_params() {
   // Re-attach what a previous CALL injected, while it is still valid.
   if (sp->m_vsql_custom_params_state == sp_head::VSQL_SP_PARAMS_HAS_CUSTOM &&
       sp->m_vsql_custom_params_cache &&
-      !sp->m_vsql_custom_params_cache->Reattach(
-          m_var_table->field, m_var_items, m_custom_type_refs)) {
+      !sp->m_vsql_custom_params_cache->Reattach(m_var_table->field, m_var_items,
+                                                m_custom_type_refs)) {
     return false;
   }
 

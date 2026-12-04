@@ -3077,8 +3077,8 @@ bool InjectCustomSpParams(
   std::vector<uint> injected_field_idx;
   uint64_t generation = 0;
   if (InjectCustomSpParamsImpl(db_name, sp_name, pctx, fields, var_items,
-                               type_refs, had_custom_params,
-                               injected_field_idx, generation)) {
+                               type_refs, had_custom_params, injected_field_idx,
+                               generation)) {
     return true;
   }
   if (!*had_custom_params ||
