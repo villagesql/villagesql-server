@@ -1,0 +1,47 @@
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v dummy_type_vector
+);
+INSERT INTO t (id) VALUES (1), (2);
+CREATE INDEX i ON t ((id + 1))
+USING EXTENDED(vsql_index_test.dummy_index_hnsw);
+ERROR HY000: Custom index 'i' cannot have an expression key part
+CREATE INDEX i ON t ((dummy_type_vector::from_string(CONCAT('x', id))))
+USING EXTENDED(vsql_index_test.dummy_index_hnsw);
+ERROR HY000: Custom index 'i' cannot have an expression key part
+CREATE INDEX i ON t ((v))
+USING EXTENDED(vsql_index_test.dummy_index_hnsw);
+ERROR HY000: Custom index 'i' cannot have an expression key part
+ALTER TABLE t ADD INDEX i ((id + 1))
+USING EXTENDED(vsql_index_test.dummy_index_hnsw);
+ERROR HY000: Custom index 'i' cannot have an expression key part
+SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't'
+ORDER BY INDEX_NAME;
+INDEX_NAME
+PRIMARY
+SELECT id FROM t ORDER BY id;
+id
+1
+2
+CREATE TABLE t2 (
+id INT PRIMARY KEY,
+v dummy_type_vector,
+INDEX i ((id + 1)) USING EXTENDED(vsql_index_test.dummy_index_hnsw)
+);
+ERROR HY000: Custom index 'i' cannot have an expression key part
+SELECT * FROM t2;
+ERROR 42S02: Table 'test.t2' doesn't exist
+CREATE INDEX f ON t ((id + 1));
+SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't'
+ORDER BY INDEX_NAME;
+INDEX_NAME
+f
+PRIMARY
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;

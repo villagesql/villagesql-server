@@ -1,0 +1,58 @@
+# A custom index (USING EXTENDED) with an expression key part is rejected with
+# an error, in CREATE INDEX, ALTER TABLE and CREATE TABLE, whether the
+# expression returns a built-in type or a custom type. The table is unchanged
+# afterwards. An ordinary functional index on the same table still works.
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_index_test;
+
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  v dummy_type_vector
+);
+INSERT INTO t (id) VALUES (1), (2);
+
+# Expression returning a built-in type.
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX i ON t ((id + 1))
+  USING EXTENDED(vsql_index_test.dummy_index_hnsw);
+
+# Expression returning the custom type.
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX i ON t ((dummy_type_vector::from_string(CONCAT('x', id))))
+  USING EXTENDED(vsql_index_test.dummy_index_hnsw);
+
+# A bare column in parentheses is also an expression key part.
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX i ON t ((v))
+  USING EXTENDED(vsql_index_test.dummy_index_hnsw);
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t ADD INDEX i ((id + 1))
+  USING EXTENDED(vsql_index_test.dummy_index_hnsw);
+
+SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't'
+ORDER BY INDEX_NAME;
+SELECT id FROM t ORDER BY id;
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TABLE t2 (
+  id INT PRIMARY KEY,
+  v dummy_type_vector,
+  INDEX i ((id + 1)) USING EXTENDED(vsql_index_test.dummy_index_hnsw)
+);
+
+--error ER_NO_SUCH_TABLE
+SELECT * FROM t2;
+
+# An ordinary functional index is unaffected.
+CREATE INDEX f ON t ((id + 1));
+SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't'
+ORDER BY INDEX_NAME;
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;

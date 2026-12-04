@@ -255,6 +255,15 @@ bool Metadata_modifier::add_indexes(THD *thd [[maybe_unused]], const char *db,
     const std::string type_name(kci.custom_index_type.str,
                                 kci.custom_index_type.length);
     const std::string index_name(key->name.str, key->name.length);
+    // An expression key part has no column name yet: the hidden column that
+    // replaces it is created later, in mysql_prepare_create_table().
+    for (const Key_part_spec *kp : key->columns) {
+      if (kp->has_expression()) {
+        villagesql_error("Custom index '%s' cannot have an expression key part",
+                         MYF(0), index_name.c_str());
+        return true;
+      }
+    }
     const std::string params_json =
         (kci.custom_index_params && !kci.custom_index_params->empty())
             ? params_to_json(*kci.custom_index_params)
