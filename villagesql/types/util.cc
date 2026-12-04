@@ -2844,7 +2844,12 @@ AcquireIndexProfileDescriptorClientManaged(
       source_ipd->key());
 }
 
-bool InjectCustomSpParams(
+namespace {
+// InjectCustomSpParams, and if injected_field_idx is given, the field index of
+// each TypeContext appended to type_refs, in the same order; if generation is
+// given, the victionary generation read under the lock that looked up the
+// params (CustomSpParamsCache keeps both).
+bool InjectCustomSpParamsImpl(
     const char *db_name, const char *sp_name, const sp_pcontext *pctx,
     Field **fields, Bounds_checked_array<Item *> var_items,
     std::vector<std::shared_ptr<const TypeContext>> &type_refs,
@@ -3035,6 +3040,69 @@ bool InjectCustomSpParams(
       return vclient.type_contexts().acquire_client_managed(key);
     });
   }
+}
+}  // namespace
+
+bool InjectCustomSpParams(
+    const char *db_name, const char *sp_name, const sp_pcontext *pctx,
+    Field **fields, Bounds_checked_array<Item *> var_items,
+    std::vector<std::shared_ptr<const TypeContext>> &type_refs,
+    bool *had_custom_params) {
+  return InjectCustomSpParamsImpl(db_name, sp_name, pctx, fields, var_items,
+                                  type_refs, had_custom_params, nullptr,
+                                  nullptr);
+}
+
+bool CustomSpParamsCache::Reattach(
+    Field **fields, Bounds_checked_array<Item *> var_items,
+    std::vector<std::shared_ptr<const TypeContext>> &type_refs) const {
+  if (m_refs.empty() || m_generation != VictionaryGeneration()) return true;
+  const size_t refs_before = type_refs.size();
+  type_refs.reserve(refs_before + m_refs.size());
+  for (const Ref &ref : m_refs) {
+    std::shared_ptr<const TypeContext> tc_ref = ref.type_context.lock();
+    if (!tc_ref) {
+      type_refs.resize(refs_before);
+      return true;
+    }
+    type_refs.push_back(std::move(tc_ref));
+  }
+  // Every TypeContext is held by type_refs now; attach them in the same way
+  // InjectCustomSpParams does.
+  for (size_t i = 0; i < m_refs.size(); i++) {
+    const TypeContext *tc = type_refs[refs_before + i].get();
+    const uint idx = m_refs[i].field_idx;
+    if (fields[idx]) fields[idx]->set_type_context(tc);
+    if (var_items.array() && var_items[idx]) {
+      var_items[idx]->set_type_context(tc);
+    }
+  }
+  return false;
+}
+
+bool CustomSpParamsCache::Inject(
+    const char *db_name, const char *sp_name, const sp_pcontext *pctx,
+    Field **fields, Bounds_checked_array<Item *> var_items,
+    std::vector<std::shared_ptr<const TypeContext>> &type_refs,
+    bool *had_custom_params) {
+  const size_t refs_before = type_refs.size();
+  std::vector<uint> injected_field_idx;
+  uint64_t generation = 0;
+  const bool err = InjectCustomSpParamsImpl(
+      db_name, sp_name, pctx, fields, var_items, type_refs, had_custom_params,
+      &injected_field_idx, &generation);
+  if (err) return err;
+  m_refs.clear();
+  m_generation = 0;
+  if (*had_custom_params &&
+      injected_field_idx.size() == type_refs.size() - refs_before) {
+    m_refs.reserve(injected_field_idx.size());
+    for (size_t i = 0; i < injected_field_idx.size(); i++) {
+      m_refs.push_back({injected_field_idx[i], type_refs[refs_before + i]});
+    }
+    m_generation = generation;
+  }
+  return false;
 }
 
 void BuildQualifiedParamsString(THD *thd, enum_sp_type sp_type,
