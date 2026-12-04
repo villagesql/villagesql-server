@@ -72,13 +72,8 @@ size_t HashOp::invoke(const unsigned char *data, size_t len) const {
                                params_.value_data()));
   auto result = call.invoke(BinarySlice{data, len});
   if (!result) {
-    if (nullptr != current_thd && !current_thd->is_error()) {
-      villagesql_error("hash VDF '%s' returned error: %s", MYF(0), call.name(),
-                       call.error_msg());
-    } else {
-      LogVSQL(ERROR_LEVEL, "hash VDF '%s' returned error: %s", call.name(),
-              call.error_msg());
-    }
+    report_vdf_error(hash_error_throttle, "hash", call.name(),
+                     call.error_msg());
     return 0;
   }
   return static_cast<size_t>(*result);
