@@ -20,8 +20,10 @@
 #include <cassert>
 #include <cerrno>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -35,11 +37,45 @@
 
 namespace villagesql {
 
+namespace {
+
+// The most distinct parameter strings that get a token. Later ones get 0,
+// which the ABI defines as "no token", so that the table below cannot grow
+// without bound in a server that keeps seeing new parameters (for example
+// CAST to a type with a different length each time). An extension still
+// finds those by their strings.
+constexpr size_t kMaxTypeParamTokens = 65536;
+
+// Returns the token of a canonical parameter string: its 1-based position
+// among the distinct strings seen by this process. Entries are never removed,
+// because the ABI promises that a token keeps its meaning until shutdown.
+unsigned int InternTypeParamsToken(const std::string &canonical) {
+  static std::mutex mu;
+  static std::unordered_map<std::string, unsigned int> tokens;
+  std::lock_guard<std::mutex> lock(mu);
+  const auto it = tokens.find(canonical);
+  if (it != tokens.end()) return it->second;
+  if (tokens.size() >= kMaxTypeParamTokens) return 0;
+  const unsigned int token = static_cast<unsigned int>(tokens.size()) + 1;
+  tokens.emplace(canonical, token);
+  return token;
+}
+
+}  // namespace
+
+void TypeParameters::assign_abi_token() {
+  if (abi_token_ != 0 || str_.empty() || has_error()) return;
+  abi_token_ = InternTypeParamsToken(str_);
+}
+
 TypeContext::TypeContext(const TypeContextKey &key,
                          const TypeDescriptor *descriptor)
     : descriptor_(descriptor), key_(key) {
   assert(descriptor);
   assert(descriptor->key() == key.descriptor_key());
+
+  // Every VDF call made for this type passes the token, so get it once here.
+  key_.assign_parameters_abi_token();
 
   // Build bound Ops from the descriptor's TypeFunctions + our parameters.
   // Functions may be absent for key-only descriptors (used in tests).
@@ -113,9 +149,7 @@ bool TypeContext::init_intrinsic_default(std::string &error_out) {
   // Source 3 falls back to the empty string.
   std::string input_str;
   if (descriptor_->intrinsic_default_fn().has_value()) {
-    const auto &params = parameters();
-    vef_type_params_t tp = {params.count(), params.key_data(),
-                            params.value_data()};
+    const vef_type_params_t tp = parameters().abi_params();
     char error_msg[VEF_MAX_ERROR_LEN] = {};
     if (descriptor_->intrinsic_default_fn()->invoke(tp, &input_str,
                                                     error_msg)) {
@@ -137,9 +171,7 @@ bool TypeContext::init_intrinsic_default(std::string &error_out) {
   const EncodeOp &op = encode_op_.value();
   if (op.vdf() != nullptr) {
     SpecialVdfCall<CustomResult, StringArg> vdf_call(op.vdf());
-    const auto &params = op.parameters();
-    vdf_call.init(TypeParameterSlice(params.count(), params.key_data(),
-                                     params.value_data()),
+    vdf_call.init(TypeParameterSlice(op.parameters().abi_params()),
                   NoInitData{});
     auto r =
         vdf_call.invoke(StringSlice(input_str.c_str(), input_str.size()),

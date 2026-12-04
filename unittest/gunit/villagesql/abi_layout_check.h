@@ -46,6 +46,8 @@
 //   - New fields appended to a struct, and the struct's larger ABI_SIZE.
 //   - New structs.
 //   - New union members at existing offsets (they move nothing).
+//   - A new field in what was alignment padding (it moves nothing either, so
+//     an ABI_SIZE_FIXED struct can take one: vef_type_params_t::token).
 //   - A field renamed at the same offset (an API change, not an ABI change).
 //     Check it with ABI_FIELD_RENAMED.
 //   - A struct name reused for a new type that the protocol version selects,

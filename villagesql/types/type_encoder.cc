@@ -40,9 +40,7 @@ TypeEncoder::TypeEncoder(const TypeContext *tc, MEM_ROOT &mem_root)
   const EncodeOp &op = tc->encode_op();
   if (op.vdf() != nullptr) {
     vdf_call_.emplace(op.vdf());
-    const auto &params = op.parameters();
-    vdf_call_->init(TypeParameterSlice(params.count(), params.key_data(),
-                                       params.value_data()),
+    vdf_call_->init(TypeParameterSlice(op.parameters().abi_params()),
                     NoInitData{});
   } else {
     fn_ = op.fn();
@@ -51,9 +49,7 @@ TypeEncoder::TypeEncoder(const TypeContext *tc, MEM_ROOT &mem_root)
   const std::optional<EncodeOp> &binary_op = tc->from_binary_op();
   if (binary_op.has_value()) {
     binary_call_.emplace(binary_op->vdf());
-    const auto &params = binary_op->parameters();
-    binary_call_->init(TypeParameterSlice(params.count(), params.key_data(),
-                                          params.value_data()),
+    binary_call_->init(TypeParameterSlice(binary_op->parameters().abi_params()),
                        NoInitData{});
   }
 }

@@ -32,7 +32,7 @@
 //
 // Example (CustomResult with type parameters):
 //   SpecialVdfCall<CustomResult> call(vdf_);
-//   call.init(TypeParameterSlice{count, keys, values});
+//   call.init(TypeParameterSlice(params.abi_params()));
 //   auto r = call.invoke(out_buf, max_len);
 //   if (!r) snprintf(error_msg, VEF_MAX_ERROR_LEN, "%s", call.error_msg());
 
@@ -71,13 +71,12 @@ struct BinarySlice {
         len(s.length()) {}
 };
 
+// The type parameters of a custom argument or result, as the ABI passes them.
+// Empty by default; otherwise built from TypeParameters::abi_params().
 struct TypeParameterSlice {
-  unsigned int count;
-  const char *const *keys;
-  const char *const *values;
-  TypeParameterSlice() : count(0), keys(nullptr), values(nullptr) {}
-  TypeParameterSlice(unsigned int c, const char *const *k, const char *const *v)
-      : count(c), keys(k), values(v) {}
+  vef_type_params_t params{};
+  TypeParameterSlice() = default;
+  explicit TypeParameterSlice(const vef_type_params_t &p) : params(p) {}
 };
 
 // Placeholder for arg tags that need no init-time data.
@@ -125,9 +124,7 @@ struct CustomArg {
     v.type = VEF_TYPE_CUSTOM;
     v.is_null = false;
     if constexpr (std::is_same_v<T, vef_invalue_t>) {
-      v.type_params.count = tp.count;
-      v.type_params.keys = tp.keys;
-      v.type_params.values = tp.values;
+      v.type_params = tp.params;
     }
   }
   template <typename T>
@@ -264,8 +261,7 @@ class SpecialVdfCall {
     result.str_buf = out_buf;
     result.max_str_len = max_len;
     result.alt_str_buf = &alt_str_buf_;
-    result.type_params = {result_init_.count, result_init_.keys,
-                          result_init_.values};
+    result.type_params = result_init_.params;
     if (call_vdf(result)) return std::nullopt;
     return result.actual_len;
   }
@@ -286,8 +282,7 @@ class SpecialVdfCall {
     result.bin_buf = out_buf;
     result.max_bin_len = max_len;
     result.alt_bin_buf = &alt_bin_buf_;
-    result.type_params = {result_init_.count, result_init_.keys,
-                          result_init_.values};
+    result.type_params = result_init_.params;
     if (call_vdf(result)) return std::nullopt;
     return result.actual_len;
   }

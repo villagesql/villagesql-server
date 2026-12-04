@@ -46,6 +46,16 @@ trims surrounding ASCII spaces and lowercases names and values. Names are sorted
 and checked for duplicates using the fixed `utf8mb4_0900_ai_ci` collation (case-
 and accent-insensitive). Extensions cannot configure this collation.
 
+From `VEF_PROTOCOL_6`, `vef_type_params_t` also carries a `token`: a number
+that stands for the parameter names and values. Until the server shuts down,
+two `vef_type_params_t` have the same non-zero token exactly when their names
+and values are the same, so an extension can keep what it parsed from the
+parameters under that number and skip the strings on later calls. A token of 0
+means there is none; the names and values are always passed as well. The field
+sits in what was padding, so no layout changed, but a server at a lower
+protocol leaves it unset: read it only when `vef_register_arg_t::protocol` is
+`VEF_PROTOCOL_6` or later.
+
 ## STRING and BINARY values
 
 A `VEF_TYPE_STRING` value is text in utf8mb4. From `VEF_PROTOCOL_5`, the server
