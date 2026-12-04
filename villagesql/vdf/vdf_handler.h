@@ -81,7 +81,8 @@ class vdf_handler {
   char *m_resolved_result_buffer{nullptr};
   size_t m_resolved_result_buffer_size{0};
   char *m_error_msg{nullptr};
-  // True while this statement has had its prerun, so cleanup() runs postrun.
+  // True once this statement is ready to call the VDF, after its prerun if it
+  // has one. cleanup() then runs postrun, if any.
   bool m_active{false};
   // True once fix_fields has run prerun, or the function has none. False only
   // when fix_fields deferred prerun, at a first PREPARE.
