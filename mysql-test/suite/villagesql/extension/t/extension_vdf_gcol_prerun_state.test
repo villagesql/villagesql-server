@@ -56,5 +56,16 @@ DROP PROCEDURE p;
 SELECT test_gcol_state.prerun_count() AS prerun,
        test_gcol_state.postrun_count() AS postrun;
 
-DROP TABLE ts, tv, tc;
+--echo # A column DEFAULT expression, like a generated column, is resolved
+--echo # once, when the table is opened, and every INSERT uses the same
+--echo # handler. Postrun frees the state at the end of each INSERT, so the
+--echo # next one must run prerun again.
+CREATE TABLE td (id INT PRIMARY KEY,
+                 a INT DEFAULT (test_gcol_state.state_probe(7)));
+INSERT INTO td (id) VALUES (1);
+INSERT INTO td (id) VALUES (2);
+INSERT INTO td (id) VALUES (3);
+SELECT id, a FROM td ORDER BY id;
+
+DROP TABLE ts, tv, tc, td;
 UNINSTALL EXTENSION test_gcol_state;

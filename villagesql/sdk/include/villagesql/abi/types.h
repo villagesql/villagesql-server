@@ -673,7 +673,8 @@ typedef void (*vef_prerun_func_t)(vef_context_t *ctx, vef_prerun_args_t *args,
 // =============================================================================
 //
 // Called once after the last row. Use this to free any resources stored in
-// args->user_data.
+// args->user_data. It is also called for a VDF that has no prerun;
+// args->user_data is then NULL.
 
 typedef struct {
   // user_data from prerun_result (for cleanup)
