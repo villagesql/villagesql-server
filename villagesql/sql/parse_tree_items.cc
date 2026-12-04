@@ -18,12 +18,14 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "lex_string.h"
 #include "sql/item_create.h"
 #include "sql/parse_tree_nodes.h"
 #include "sql/sql_class.h"
 #include "sql/sql_udf.h"
+#include "villagesql/include/bounded_message.h"
 #include "villagesql/include/error.h"
 #include "villagesql/schema/descriptor/func_descriptor.h"
 #include "villagesql/schema/descriptor/type_descriptor.h"
@@ -157,17 +159,20 @@ bool try_itemize_unqualified_vdf(Parse_context *pc, const LEX_STRING &func,
                                  bool *error) {
   *error = false;
 
-  std::string ambiguous_extensions;
+  std::vector<std::string> ambiguous_extensions;
   const villagesql::FuncDescriptor *vdf_desc =
       villagesql::find_func_unqualified(
           to_string_view(func), *pc->thd->mem_root, &ambiguous_extensions);
 
   if (vdf_desc == nullptr) {
     if (!ambiguous_extensions.empty()) {
-      villagesql_error(
-          "Ambiguous VDF '%s' - provided by multiple extensions: %s. "
-          "Use qualified name (extension.function).",
-          MYF(0), func.str, ambiguous_extensions.c_str());
+      const std::string head = std::string("Ambiguous VDF '") + func.str +
+                               "' - provided by multiple extensions: ";
+      villagesql_error("%s", MYF(0),
+                       villagesql::bounded_list_message(
+                           head, ambiguous_extensions,
+                           ". Use qualified name (extension.function).")
+                           .c_str());
       *error = true;
       return true;
     }
