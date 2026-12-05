@@ -380,8 +380,8 @@ bool sys_var_pluginvar::do_check(THD *thd, set_var *var) {
   String source_buffer, converted;
   if (m_value_charset != nullptr &&
       (plugin_var->flags & PLUGIN_VAR_TYPEMASK) == PLUGIN_VAR_STR) {
-    // Convert before check/update callbacks and keep the Item unchanged for
-    // subsequent executions of a prepared SET statement.
+    // VillageSQL: convert before check/update callbacks and keep the Item
+    // unchanged for subsequent executions of a prepared SET statement.
     String *source = var->value->val_str(&source_buffer);
     if (thd->is_error()) return true;
     value.string_value_ready = true;

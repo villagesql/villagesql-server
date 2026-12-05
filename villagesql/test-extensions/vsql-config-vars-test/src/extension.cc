@@ -22,8 +22,7 @@
 // Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA
 
 // VillageSQL extension for testing config variable registration.
-// Declares INT, STRING, and ENUM variables with
-// known defaults.
+// Declares INT, STRING, and ENUM variables with known defaults.
 //
 // Demonstrates three patterns for accessing config vars from VDFs:
 //   read_max_items()  - reads the global directly (fast path, no locking needed

@@ -275,7 +275,7 @@ class sys_var {
   SHOW_TYPE show_type() { return show_val_type; }
   int scope() const { return flags & SCOPE_MASK; }
   const CHARSET_INFO *charset(THD *thd);
-  // Optional encoding for component-owned string values.
+  // VillageSQL: optional charset for component-owned string values.
   const CHARSET_INFO *value_charset() const { return m_value_charset; }
   bool is_readonly() const { return flags & READONLY; }
   bool not_visible() const { return flags & INVISIBLE; }

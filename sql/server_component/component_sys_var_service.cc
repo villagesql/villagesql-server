@@ -573,7 +573,8 @@ bool mysql_component_sys_variable_imp::register_variable_with_charset(
       }
     }
 
-    // Defaults and command-line values bypass SQL assignment checks.
+    // VillageSQL: defaults and command-line values bypass SQL assignment
+    // checks.
     if (value_charset != nullptr &&
         (flags & PLUGIN_VAR_TYPEMASK) == PLUGIN_VAR_STR) {
       const char *initial = *reinterpret_cast<const char *const *>(opts->value);
