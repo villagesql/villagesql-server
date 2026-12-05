@@ -511,15 +511,6 @@ bool on_populate_sys_var(const PopulateContext &ctx,
     return true;
   }
 
-  my_service<SERVICE_TYPE(component_sys_variable_register)> reg_svc(
-      "component_sys_variable_register", registry);
-  if (!reg_svc.is_valid()) {
-    error_message =
-        "on_populate_sys_var: component_sys_variable_register unavailable";
-    LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
-    return true;
-  }
-
   if (release_kept_vars(registry, extension_name, error_message)) return true;
 
   for (uint32_t i = 0; i < list->var_count; i++) {
