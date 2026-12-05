@@ -4,7 +4,7 @@ INSTALL EXTENSION vsql_config_vars_test;
 INSTALL EXTENSION vsql_session_var_test;
 SET NAMES utf8mb4;
 SELECT HEX(@@global.vsql_config_vars_test.unicode_default);
-SELECT vsql_config_vars_test.write_var_str('label', 'café😀');
+SELECT vsql_config_vars_test.write_var_str('label', 'café😀') AS failed;
 SELECT HEX(@@global.vsql_config_vars_test.label),
        HEX(vsql_config_vars_test.read_label()), HEX(vsql_config_vars_test.last_label());
 SELECT CHARSET(@@global.vsql_config_vars_test.label),
@@ -53,9 +53,11 @@ SET PERSIST vsql_config_vars_test.label = 'café😀';
 SET NAMES utf8mb4;
 SELECT HEX(@@global.vsql_config_vars_test.label),
        HEX(vsql_config_vars_test.read_label()), HEX(vsql_config_vars_test.last_label());
-RESET PERSIST vsql_config_vars_test.label;
 UNINSTALL EXTENSION vsql_config_vars_test;
 --remove_file $MYSQL_TMP_DIR/vsql_config_vars_test.marker
+# Uninstall removes the persisted value.
+SELECT COUNT(*) FROM performance_schema.persisted_variables
+WHERE VARIABLE_NAME = 'vsql_config_vars_test.label';
 UNINSTALL EXTENSION vsql_session_var_test;
 SET PERSIST vsql_allow_preview_extensions = OFF;
 RESET PERSIST vsql_allow_preview_extensions;

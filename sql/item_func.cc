@@ -7297,6 +7297,7 @@ bool Item_func_get_system_var::resolve_type(THD *thd) {
     case SHOW_CHAR_PTR:
     case SHOW_LEX_STRING:
       collation.set(system_charset_info, DERIVATION_SYSCONST);
+      // VillageSQL: a component string variable may declare its own charset.
       if (var_tracker.access_system_variable(
               thd, [this](const System_variable_tracker &, sys_var *var) {
                 if (var->value_charset() != nullptr)
