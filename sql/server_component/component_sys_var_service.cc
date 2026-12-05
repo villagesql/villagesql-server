@@ -70,6 +70,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA */
 #include "sql/thr_malloc.h"
 #include "sql_string.h"
 #include "strxmov.h"
+#include "villagesql/include/error.h"
 
 #define FREE_RECORD(sysvar)                                              \
   my_free(const_cast<char *>(                                            \
@@ -580,8 +581,9 @@ bool mysql_component_sys_variable_imp::register_variable_with_charset(
       const char *initial = *reinterpret_cast<const char *const *>(opts->value);
       if (initial != nullptr && !String(initial, strlen(initial), value_charset)
                                      .is_valid_string(value_charset)) {
-        LogErr(ERROR_LEVEL,
-               ER_SYS_VAR_COMPONENT_FAILED_TO_PARSE_VARIABLE_OPTIONS, var_name);
+        LogVSQL(ERROR_LEVEL,
+                "Initial value of system variable '%s' is not valid %s",
+                var_name, value_charset->csname);
         if (opts) my_cleanup_options(opts);
         goto end;
       }
