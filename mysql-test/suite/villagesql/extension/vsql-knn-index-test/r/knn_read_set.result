@@ -1,0 +1,126 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v  KVECTOR
+);
+CREATE INDEX idx_v ON t (v)
+USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t VALUES
+(1, '[1,0,0,0]'),
+(2, '[0,1,0,0]'),
+(3, '[0,0,1,0]'),
+(4, '[1,1,0,0]'),
+(5, '[2,0,0,0]');
+# The column is used only by ORDER BY. Nearest 3 to [1,0,0,0]: 1, 4, 5.
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+id
+1
+4
+5
+# The column is also in the select list.
+SELECT id, v IS NOT NULL AS has_v FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+id	has_v
+1	1
+4	1
+5	1
+# The column is also in WHERE.
+SELECT id FROM t WHERE v IS NOT NULL
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+id
+1
+4
+5
+# The function is also in the select list, ordered by its alias.
+SELECT id, ROUND(vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]'), 2) AS d
+FROM t ORDER BY d LIMIT 3;
+id	d
+1	0
+4	1
+5	1
+# DESC is not a KNN scan: filesort evaluates the function per row.
+# Farthest from [0,0,0,0]: 5.
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') DESC LIMIT 1;
+id
+5
+# No LIMIT is not a KNN scan: filesort evaluates the function per row.
+SELECT id FROM t WHERE id > 3
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]');
+id
+4
+5
+# A derived table with the column only in ORDER BY.
+SELECT id FROM (
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3
+) AS nearest ORDER BY id;
+id
+1
+4
+5
+# A prepared statement executed three times, with different vectors.
+PREPARE p FROM 'SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, ?) LIMIT 3';
+SET @q = '[1,0,0,0]';
+EXECUTE p USING @q;
+id
+1
+4
+5
+SET @q = '[2,0,0,0]';
+EXECUTE p USING @q;
+id
+5
+1
+4
+SET @q = '[1,0,0,0]';
+EXECUTE p USING @q;
+id
+1
+4
+5
+DEALLOCATE PREPARE p;
+# A prepared statement with the column also in the select list.
+PREPARE p FROM 'SELECT id, v IS NOT NULL AS has_v FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, ?) LIMIT 3';
+SET @q = '[1,0,0,0]';
+EXECUTE p USING @q;
+id	has_v
+1	1
+4	1
+5	1
+EXECUTE p USING @q;
+id	has_v
+1	1
+4	1
+5	1
+DEALLOCATE PREPARE p;
+# A stored procedure called twice.
+CREATE PROCEDURE nearest()
+BEGIN
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+END//
+CALL nearest();
+id
+1
+4
+5
+CALL nearest();
+id
+1
+4
+5
+DROP PROCEDURE nearest;
+# A locking read.
+START TRANSACTION;
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3
+FOR SHARE;
+id
+1
+4
+5
+COMMIT;
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;

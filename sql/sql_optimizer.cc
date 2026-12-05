@@ -1061,6 +1061,10 @@ bool JOIN::optimize(bool finalize_access_paths) {
 
   if (make_tmp_tables_info()) return true;
 
+  // VillageSQL: The plan is final; a KNN scan serving ORDER BY need not read
+  // the columns only the ORDER BY expression uses.
+  villagesql::optimizer::drop_knn_order_only_columns(this);
+
   /*
     If we decided to not sort after all, update the cost of the JOIN.
     Windowing sorts are handled elsewhere

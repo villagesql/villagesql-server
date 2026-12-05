@@ -25,6 +25,7 @@
 
 struct AccessPath;
 class Item;
+class JOIN;
 class JOIN_TAB;
 class ORDER_with_src;
 class THD;
@@ -76,6 +77,13 @@ bool try_knn_order(TABLE *table, ORDER_with_src *order, ha_rows limit,
 AccessPath *new_knn_scan_path(THD *thd, TABLE *table, uint key,
                               const KnnScanInfo *knn_scan_info,
                               bool count_examined_rows);
+
+// Called once the plan of `join` is final and before any row is read. When a
+// KNN scan serves the single ORDER BY item and nothing sorts or evaluates it,
+// removes from the read set of the scanned table the column used only by that
+// ORDER BY item, so the storage engine does not fetch it for every row.
+// Leaves the read set alone in every other case.
+void drop_knn_order_only_columns(JOIN *join);
 
 // Returns true if `item` is, after unwrapping refs, a call to a VDF declared
 // deterministic by the extension author. Such VDFs are potential candidates

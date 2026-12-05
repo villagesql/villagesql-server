@@ -26,6 +26,8 @@
 #include "sql/item_func.h"
 #include "sql/join_optimizer/access_path.h"
 #include "sql/key.h"
+#include "sql/sql_executor.h"
+#include "sql/sql_lex.h"
 #include "sql/sql_opt_exec_shared.h"
 #include "sql/sql_optimizer.h"
 #include "sql/sql_select.h"
@@ -157,6 +159,70 @@ AccessPath *new_knn_scan_path(THD *thd, TABLE *table, uint key,
   return NewIndexKnnScanAccessPath(
       thd, table, key, knn_scan_info->query_point, knn_scan_info->limit,
       knn_scan_info->limit_is_exact, count_examined_rows);
+}
+
+void drop_knn_order_only_columns(JOIN *join) {
+  // The ORDER BY expression is never evaluated only if the KNN scan provides
+  // the order and nothing else (a sort, a temporary table, grouping, windows)
+  // sits between the scan and the client.
+  if (join->m_ordered_index_usage != JOIN::ORDERED_INDEX_ORDER_BY) return;
+  THD *thd = join->thd;
+  if (thd->lex->sql_command != SQLCOM_SELECT) return;
+  if (join->primary_tables != 1 || join->const_tables != 0 ||
+      join->tmp_tables != 0 || join->need_tmp_before_win ||
+      join->m_windowing_steps || join->grouped || join->implicit_grouping ||
+      join->select_distinct || !join->group_list.empty() ||
+      join->calc_found_rows)
+    return;
+  QEP_TAB *tab = join->qep_tab;
+  if (tab->type() != JT_KNN_SCAN || tab->filesort != nullptr) return;
+  TABLE *table = tab->table();
+  if (table->reginfo.lock_type != TL_READ) return;
+
+  ORDER *order = join->order.order;
+  if (order == nullptr || order->next != nullptr) return;
+  Item_field *order_field = nullptr;
+  Item *query_point = nullptr;
+  if (knn_order_call(thd, *order->item, &order_field, &query_point) == nullptr)
+    return;
+  const uint order_col = order_field->field->field_index();
+  if (order_field->field->table != table) return;
+
+  // Collect the columns used by everything except the ORDER BY item. An alias
+  // of the ORDER BY item in the select list is part of the select list.
+  bitmap_clear_all(&table->tmp_set);
+  auto collect = [table](Item *item) {
+    if (item != nullptr)
+      item->walk(&Item::add_field_to_set_processor, enum_walk::SUBQUERY_POSTFIX,
+                 pointer_cast<uchar *>(table));
+  };
+  for (Item *item : join->query_block->visible_fields()) collect(item);
+  collect(join->where_cond);
+  collect(join->having_cond);
+  collect(tab->condition());
+  collect(tab->table_ref->join_cond());
+  collect(tab->table_ref->join_cond_optim());
+  bool used_elsewhere = bitmap_is_set(&table->tmp_set, order_col);
+  bitmap_clear_all(&table->tmp_set);
+
+  // A generated column that is read is computed from its base columns.
+  for (Field **f = table->field; !used_elsewhere && *f != nullptr; ++f) {
+    if ((*f)->gcol_info != nullptr &&
+        bitmap_is_set(table->read_set, (*f)->field_index()) &&
+        bitmap_is_set(&(*f)->gcol_info->base_columns_map, order_col))
+      used_elsewhere = true;
+  }
+  // The handler locates rows by primary key.
+  if (table->s->primary_key != MAX_KEY) {
+    const KEY &pk = table->key_info[table->s->primary_key];
+    for (uint i = 0; i < pk.user_defined_key_parts; ++i)
+      if (pk.key_part[i].field->field_index() == order_col)
+        used_elsewhere = true;
+  }
+  if (used_elsewhere) return;
+
+  bitmap_clear_bit(table->read_set, order_col);
+  bitmap_clear_bit(&table->read_set_internal, order_col);
 }
 
 bool is_deterministic_vdf(const Item *item) {
