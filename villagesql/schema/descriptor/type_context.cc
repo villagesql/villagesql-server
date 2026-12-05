@@ -277,12 +277,12 @@ const char *TypeParameters::text_error(std::string_view text) {
   if (text.find('\0') != std::string_view::npos)
     return "embedded NUL in type parameters";
   if (text.empty()) return nullptr;
-  const CHARSET_INFO *cs = type_parameter_collation();
+  const CHARSET_INFO *cs = &my_charset_utf8mb3_bin;
   int error = 0;
   const size_t length = cs->cset->well_formed_len(
       cs, text.data(), text.data() + text.size(), text.size(), &error);
   if (error || length != text.size())
-    return "type parameters must be valid UTF-8";
+    return "type parameters must be valid utf8mb3";
   return nullptr;
 }
 

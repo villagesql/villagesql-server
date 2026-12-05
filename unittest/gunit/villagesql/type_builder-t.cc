@@ -331,15 +331,19 @@ TEST_F(TypeBuilderTest, VariableLengthLastStillNegotiatesV5) {
 //       .build()                        // ERROR at build():
 //       !std::is_void_v<ParamsType> fails
 
-TEST(TypeParameterSerialization, ValidatesUtf8AndNul) {
+TEST(TypeParameterSerialization, ValidatesUtf8mb3AndNul) {
   using vsql::func_builder::detail::serialize_type_params;
   std::string out;
   char error[VEF_MAX_ERROR_LEN] = {};
-  EXPECT_FALSE(serialize_type_params({{"résumé", "É😀"}}, "test", out, error));
+  EXPECT_FALSE(
+      serialize_type_params({{"résumé", "É漢字"}}, "test", out, error));
+  EXPECT_FALSE(
+      serialize_type_params({{"ASCII", "\xef\xbf\xbf"}}, "test", out, error));
   for (const std::string &bad :
        {std::string("x\0y", 3), std::string("\xe9"), std::string("\xc0\xaf"),
         std::string("\xed\xa0\x80"), std::string("\xf4\x90\x80\x80"),
-        std::string("\xe2\x82")}) {
+        std::string("\xe2\x82"), std::string("😀"), std::string("𠮷"),
+        std::string("\xf0\x90\x80\x80"), std::string("\xf4\x8f\xbf\xbf")}) {
     EXPECT_TRUE(serialize_type_params({{"key", bad}}, "test", out, error));
     EXPECT_TRUE(serialize_type_params({{bad, "value"}}, "test", out, error));
   }

@@ -1,0 +1,92 @@
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_test_only;
+INSTALL EXTENSION vsql_index_test;
+SET NAMES utf8mb4;
+CREATE TABLE t_param_reload (v LENIENT_PARAM_TYPE('length=3,label=漢字'));
+CREATE PROCEDURE p_param_reload(IN v LENIENT_PARAM_TYPE('length=3,label=漢字')) SELECT 1;
+CREATE FUNCTION f_param_reload() RETURNS LENIENT_PARAM_TYPE('length=3,label=漢字')
+DETERMINISTIC RETURN NULL;
+CREATE FUNCTION f_invalid() RETURNS LENIENT_PARAM_TYPE('length=3,label=😀')
+DETERMINISTIC RETURN NULL;
+ERROR 42000: Type 'vsql_test_only.LENIENT_PARAM_TYPE': type parameters must be valid utf8mb3 near 'LENIENT_PARAM_TYPE('length=3,label=?')
+DETERMINISTIC RETURN NULL' at line 1
+CREATE TABLE t_index_reload (id INT PRIMARY KEY, v dummy_type_vector,
+INDEX idx (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '漢字'));
+# Supported parameters survive a server restart.
+# restart
+SELECT COUNT(*) FROM t_param_reload;
+COUNT(*)
+0
+CALL p_param_reload(NULL);
+1
+1
+SELECT f_param_reload();
+f_param_reload()
+NULL
+SELECT COUNT(*) FROM t_index_reload;
+COUNT(*)
+0
+SET SESSION debug='+d,skip_dd_table_access_check';
+UPDATE villagesql.custom_columns
+SET type_parameters = JSON_OBJECT('length', '3', 'label', '😀')
+WHERE db_name = DATABASE() AND table_name = 't_param_reload';
+UPDATE villagesql.custom_sp_params
+SET type_parameters = JSON_OBJECT('length', '3', 'label', '😀')
+WHERE db_name = DATABASE() AND sp_name = 'p_param_reload';
+UPDATE villagesql.custom_indexes
+SET index_type_parameters = JSON_OBJECT('label', '𠮷')
+WHERE db_name = DATABASE() AND table_name = 't_index_reload';
+# restart
+# Unsupported parameters fail without being replaced or rewritten.
+SELECT COUNT(*) FROM t_param_reload;
+ERROR HY000: Invalid stored type parameters: type parameters must be valid utf8mb3
+CALL p_param_reload(NULL);
+ERROR HY000: Invalid stored routine type parameters: type parameters must be valid utf8mb3
+SELECT f_param_reload();
+f_param_reload()
+NULL
+SELECT COUNT(*) FROM t_index_reload;
+ERROR HY000: Invalid stored type parameters: type parameters must be valid utf8mb3
+SET SESSION debug='+d,skip_dd_table_access_check';
+SELECT type_parameters FROM villagesql.custom_columns
+WHERE db_name = DATABASE() AND table_name = 't_param_reload';
+type_parameters
+{"label": "😀", "length": "3"}
+SELECT sp_name, type_parameters FROM villagesql.custom_sp_params
+WHERE db_name = DATABASE() AND sp_name = 'p_param_reload'
+  ORDER BY sp_name, param_name;
+sp_name	type_parameters
+p_param_reload	{"label": "😀", "length": "3"}
+SELECT index_type_parameters FROM villagesql.custom_indexes
+WHERE db_name = DATABASE() AND table_name = 't_index_reload';
+index_type_parameters
+{"label": "𠮷"}
+# Restoring supported metadata makes the objects usable again.
+UPDATE villagesql.custom_columns
+SET type_parameters = JSON_OBJECT('length', '3', 'label', '漢字')
+WHERE db_name = DATABASE() AND table_name = 't_param_reload';
+UPDATE villagesql.custom_sp_params
+SET type_parameters = JSON_OBJECT('length', '3', 'label', '漢字')
+WHERE db_name = DATABASE() AND sp_name = 'p_param_reload';
+UPDATE villagesql.custom_indexes SET index_type_parameters = JSON_OBJECT('label', '漢字')
+WHERE db_name = DATABASE() AND table_name = 't_index_reload';
+# restart
+SELECT COUNT(*) FROM t_param_reload;
+COUNT(*)
+0
+CALL p_param_reload(NULL);
+1
+1
+SELECT f_param_reload();
+f_param_reload()
+NULL
+SELECT COUNT(*) FROM t_index_reload;
+COUNT(*)
+0
+DROP PROCEDURE p_param_reload;
+DROP FUNCTION f_param_reload;
+DROP TABLE t_param_reload, t_index_reload;
+UNINSTALL EXTENSION vsql_index_test;
+UNINSTALL EXTENSION vsql_test_only;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;

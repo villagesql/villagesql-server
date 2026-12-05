@@ -364,7 +364,7 @@ class PT_custom_type : public PT_type {
   }
 
   // Factory for TYPE('key=value,...') string parameter syntax. params_str is
-  // guaranteed non-null by the grammar (TEXT_STRING_literal).
+  // guaranteed non-null by the grammar (TEXT_STRING).
   static PT_custom_type *create_with_params(MEM_ROOT *pt_mem_root,
                                             const POS &pos, THD *thd,
                                             const LEX_STRING &extension_name,
@@ -390,11 +390,10 @@ class PT_custom_type : public PT_type {
       return nullptr;
     }
 
-    // Convert from the connection charset to UTF-8 before normalizing.
+    // Convert the original client bytes before validating and normalizing.
     LEX_STRING converted;
     if (thd->convert_string(&converted, type_parameter_collation(), params_str,
-                            params_str_len, thd->variables.collation_connection,
-                            true))
+                            params_str_len, thd->charset(), true))
       return nullptr;
     std::string_view input(converted.str, converted.length);
     if (input.empty()) {
