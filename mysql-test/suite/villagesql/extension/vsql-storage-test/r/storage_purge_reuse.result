@@ -1,0 +1,86 @@
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_storage_test;
+#
+# Insert committed: 0, rolled back: 1. Now 0
+#
+CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
+ENGINE=InnoDB;
+INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
+# Delete a row while purge is stopped
+SET GLOBAL innodb_purge_stop_now = ON;
+DELETE FROM t1 WHERE id = 2;
+# Purge removes the record and waits before freeing its values
+SET GLOBAL debug = '+d,villagesql_purge_clust_before_free';
+SET GLOBAL innodb_purge_run_now = ON;
+SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_removed';
+SET GLOBAL debug = '-d,villagesql_purge_clust_before_free';
+# Insert the same primary key
+START TRANSACTION;
+INSERT INTO t1 VALUES (2, 21, '2222');
+COMMIT;
+# Purge frees the values of the deleted row
+SET DEBUG_SYNC = 'now SIGNAL purge_clust_continue';
+SET DEBUG_SYNC = 'RESET';
+SELECT id, g, n FROM t1 ORDER BY id;
+id	g	n
+1	10	111
+2	21	2222
+3	30	333
+SELECT id, g FROM t1 FORCE INDEX (k_g) ORDER BY g;
+id	g
+1	10
+2	21
+3	30
+# Every row still has its value: an update frees each old one
+UPDATE t1 SET n = '999';
+SELECT id, n FROM t1 ORDER BY id;
+id	n
+1	999
+2	999
+3	999
+CHECK TABLE t1;
+Table	Op	Msg_type	Msg_text
+test.t1	check	status	OK
+DROP TABLE t1;
+#
+# Insert committed: 0, rolled back: 1. Now 1
+#
+CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
+ENGINE=InnoDB;
+INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
+# Delete a row while purge is stopped
+SET GLOBAL innodb_purge_stop_now = ON;
+DELETE FROM t1 WHERE id = 2;
+# Purge removes the record and waits before freeing its values
+SET GLOBAL debug = '+d,villagesql_purge_clust_before_free';
+SET GLOBAL innodb_purge_run_now = ON;
+SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_removed';
+SET GLOBAL debug = '-d,villagesql_purge_clust_before_free';
+# Insert the same primary key
+START TRANSACTION;
+INSERT INTO t1 VALUES (2, 21, '2222');
+ROLLBACK;
+# Purge frees the values of the deleted row
+SET DEBUG_SYNC = 'now SIGNAL purge_clust_continue';
+SET DEBUG_SYNC = 'RESET';
+SELECT id, g, n FROM t1 ORDER BY id;
+id	g	n
+1	10	111
+3	30	333
+SELECT id, g FROM t1 FORCE INDEX (k_g) ORDER BY g;
+id	g
+1	10
+3	30
+# Every row still has its value: an update frees each old one
+UPDATE t1 SET n = '999';
+SELECT id, n FROM t1 ORDER BY id;
+id	n
+1	999
+3	999
+CHECK TABLE t1;
+Table	Op	Msg_type	Msg_text
+test.t1	check	status	OK
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_storage_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
