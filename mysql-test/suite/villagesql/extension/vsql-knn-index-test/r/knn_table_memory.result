@@ -1,0 +1,26 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t1 (
+id INT PRIMARY KEY,
+v  KVECTOR
+);
+CREATE INDEX idx_v ON t1 (v)
+USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t1 VALUES
+(1, '[1,0,0,0]'),
+(2, '[0,1,0,0]'),
+(3, '[0,0,1,0]'),
+(4, '[1,1,0,0]'),
+(5, '[2,0,0,0]');
+FLUSH TABLES t1;
+PREPARE s FROM "SELECT id FROM t1
+  ORDER BY vsql_knn_index_test.kvec_l2_distance(v, ?) LIMIT 1";
+SET @q = "[1,0,0,0]";
+EXECUTE s USING @q;
+id
+1
+# Expected: growth_ok = 1 (under 100 bytes per query)
+growth_ok
+1
+DEALLOCATE PREPARE s;
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_knn_index_test;

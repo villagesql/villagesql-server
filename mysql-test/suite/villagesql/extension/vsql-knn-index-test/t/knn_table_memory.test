@@ -1,0 +1,58 @@
+# A KNN scan must not leave memory on the cached TABLE. Each execution builds
+# the scan key from the query value, which is stored through a custom-type
+# field; anything that execution allocates on TABLE::mem_root stays until the
+# table is evicted from the table open cache. The test runs the same prepared KNN
+# query many times and checks that memory/sql/TABLE does not grow with the count.
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+CREATE TABLE t1 (
+  id INT PRIMARY KEY,
+  v  KVECTOR
+);
+CREATE INDEX idx_v ON t1 (v)
+  USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t1 VALUES
+  (1, '[1,0,0,0]'),
+  (2, '[0,1,0,0]'),
+  (3, '[0,0,1,0]'),
+  (4, '[1,1,0,0]'),
+  (5, '[2,0,0,0]');
+
+# Reopen the table, so no statement has written through its fields yet (the
+# INSERT above did, which caches an encoder on the field). A query parameter
+# reaches the scan key as a string and is encoded through a copy of the key
+# field. Run it once, so one-time allocations are done.
+FLUSH TABLES t1;
+PREPARE s FROM "SELECT id FROM t1
+  ORDER BY vsql_knn_index_test.kvec_l2_distance(v, ?) LIMIT 1";
+SET @q = "[1,0,0,0]";
+EXECUTE s USING @q;
+
+let $before = `SELECT current_number_of_bytes_used
+               FROM performance_schema.memory_summary_global_by_event_name
+               WHERE event_name = 'memory/sql/TABLE'`;
+
+--disable_query_log
+--disable_result_log
+let $i = 1000;
+while ($i)
+{
+  EXECUTE s USING @q;
+  dec $i;
+}
+--enable_result_log
+--enable_query_log
+
+let $after = `SELECT current_number_of_bytes_used
+              FROM performance_schema.memory_summary_global_by_event_name
+              WHERE event_name = 'memory/sql/TABLE'`;
+
+--echo # Expected: growth_ok = 1 (under 100 bytes per query)
+--disable_query_log
+eval SELECT $after - $before < 100 * 1000 AS growth_ok;
+--enable_query_log
+
+DEALLOCATE PREPARE s;
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_knn_index_test;
