@@ -226,7 +226,8 @@ class RealResult {
 };
 
 // Write utf8mb4 text into buffer(), then call set_length() with the number of
-// bytes written. buffer().size() is the maximum usable capacity.
+// bytes written. buffer().size() is the maximum usable capacity. Bytes that are
+// not valid utf8mb4 fail the statement.
 class StringResult {
  public:
   explicit StringResult(vef_vdf_result_t *r) : r_(r) {}

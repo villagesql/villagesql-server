@@ -169,6 +169,32 @@ SELECT * FROM text8_widths;
 DROP TABLE text8_widths;
 
 --echo #
+--echo # Test 10: a STRING result must be valid utf8mb4
+--echo #
+--echo # bin_to_str returns its argument's bytes as a STRING result. Bytes that
+--echo # are not valid utf8mb4 fail the statement, showing up to 3 bytes from the
+--echo # first invalid one.
+
+SELECT vdf_sb.bin_to_str(0xC3A9) AS s, HEX(vdf_sb.bin_to_str(0xC3A9)) AS h,
+       CHARSET(vdf_sb.bin_to_str(0xC3A9)) AS cs, vdf_sb.bin_to_str(NULL) AS n;
+--echo # latin1 é
+--error ER_INVALID_CHARACTER_STRING
+SELECT vdf_sb.bin_to_str(0xE9);
+--error ER_INVALID_CHARACTER_STRING
+SELECT vdf_sb.bin_to_str(0x41FF4243);
+--echo # A 4-byte character cut short
+--error ER_INVALID_CHARACTER_STRING
+SELECT vdf_sb.bin_to_str(0x41F09F98);
+--echo # One invalid row fails the statement
+CREATE TABLE result_rows (id INT, b VARBINARY(8));
+INSERT INTO result_rows VALUES (1, 0x61), (2, 0xFF), (3, 0x62);
+--error ER_INVALID_CHARACTER_STRING
+SELECT id, vdf_sb.bin_to_str(b) FROM result_rows ORDER BY id;
+DROP TABLE result_rows;
+--echo # A BINARY result is not checked
+SELECT HEX(vdf_sb.bin_echo(0xFF)) AS h;
+
+--echo #
 --echo # Cleanup
 --echo #
 

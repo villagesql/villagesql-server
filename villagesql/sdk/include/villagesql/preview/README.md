@@ -67,6 +67,6 @@ assume nothing in this directory is stable.
 
 SQL query results return text cells as UTF-8 in both buffered and streaming
 queries. Binary cells remain unchanged; lengths include embedded NUL bytes.
-Invalid text produces a result error. Buffered queries discard their rows on
-conversion failure; streaming queries stop delivering rows, but earlier
-callbacks cannot be undone.
+Invalid text produces a result error. A buffered query that fails, on invalid
+text or any other error, returns no rows; a streaming query stops delivering
+rows, but earlier callbacks cannot be undone.
