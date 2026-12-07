@@ -91,6 +91,16 @@ The binary form it returns reaches clients and other servers, so it is the same
 on every platform: the type defines the byte order of its multi-byte numbers
 (TVECTOR uses little-endian floats), whatever the byte order of the host.
 
+The encode from text must read the decode to text's output back to the same
+bytes: `from_string(to_string(v))` is `v` for every value `v`. The same holds
+for `from_binary(to_binary(v))` when the type declares both. The server relies
+on this. A view stores a literal of the type as its `to_string` text and runs
+`from_string` on that text each time the view is used, so a type that fails
+this, for example by printing a float with too few digits, makes the view
+compare against a different value without any error. The text stays in the
+view after the extension is updated, so each version must also read the text
+that earlier versions of the type wrote.
+
 ### SQL result collation
 
 Scalar and aggregate VDF STRING results use the fixed `utf8mb4_bin` collation,

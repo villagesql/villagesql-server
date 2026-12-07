@@ -35,6 +35,9 @@ namespace sv = vsql::preview_sys_var;
 static const size_t kCounterLen = 4;
 
 void counter_from_string(std::string_view from, vsql::CustomResult out) {
+  // Read back what any version's to_string writes, such as "v1:4".
+  const auto colon = from.find(':');
+  if (colon != std::string_view::npos) from.remove_prefix(colon + 1);
   char temp[64];
   size_t copy_len =
       from.size() < sizeof(temp) - 1 ? from.size() : sizeof(temp) - 1;
