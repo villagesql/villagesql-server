@@ -323,6 +323,17 @@ enum class EncodeStatus {
 extern String *EncodeStringForField(Field *field, const String &from,
                                     EncodeStatus &status);
 
+// Creates field's encoder if it has none yet. A copy of field made afterwards
+// (Field::clone, new_field, new_key_field) shares it.
+//
+// Required before storing a value without a custom type into a short-lived
+// copy of a regular table's field (for example through a store_key built per
+// statement): otherwise the copy allocates its own encoder on TABLE::mem_root,
+// which is freed only when the table leaves the cache, so memory grows with
+// every statement. Debug builds assert on that.
+// Returns true on error (my_error called).
+extern bool EnsureTypeEncoder(Field *field);
+
 // Decode [data, data+len) for the given TypeContext without caching any state.
 // Use this for one-shot decodes outside the row-reading hot path (e.g. query
 // printing). Returns false on success, true on failure. On OOM, my_error is
