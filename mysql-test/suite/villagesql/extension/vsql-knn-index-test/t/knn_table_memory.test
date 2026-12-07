@@ -4,6 +4,8 @@
 # table is evicted from the table open cache. The test runs the same prepared KNN
 # query many times and checks that memory/sql/TABLE does not grow with the count.
 
+--source include/have_perfschema.inc
+
 INSTALL EXTENSION vsql_knn_index_test;
 
 CREATE TABLE t1 (
