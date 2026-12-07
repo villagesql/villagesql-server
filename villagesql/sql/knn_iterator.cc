@@ -20,6 +20,7 @@
 #include "sql/sql_executor.h"
 #include "sql/sql_select.h"
 #include "sql/table.h"
+#include "villagesql/types/util.h"
 
 namespace villagesql {
 
@@ -45,6 +46,13 @@ bool IndexKnnScanIterator::DoInit() {
     uchar *key_buff =
         thd()->mem_root->ArrayAlloc<uchar>(key_part->store_length);
     if (key_buff == nullptr) return true;
+    // store_key copies the key field for every scan. Create the field's
+    // encoder first, so the copy shares it instead of allocating its own on
+    // the TABLE's mem_root, which lives until the table leaves the cache.
+    if (key_part->field->has_type_context() &&
+        villagesql::EnsureTypeEncoder(key_part->field)) {
+      return true;
+    }
     store_key key_copier(thd(), key_part->field, key_buff + maybe_null,
                          maybe_null ? key_buff : nullptr, key_part->length,
                          m_query_point);

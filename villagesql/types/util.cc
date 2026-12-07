@@ -597,9 +597,22 @@ bool HandleCustomColumnsForTableRename(THD &thd, const char *old_db,
 // INTERNAL_TMP_TABLE where the initial Table object's fields are allocated
 // from the THD::mem_root, but for these tables the share is destroyed at the
 // end of the statement, so the lifetime is correct.
+//
+// This requires that a field which allocates here lives as long as its TABLE.
+// A short-lived copy of a regular table's field (new_field, new_key_field, a
+// store_key) does not: each copy would allocate its own encoder on
+// TABLE::mem_root, which is freed only when the table leaves the cache, so
+// memory grows with every statement. Before storing a value without a custom
+// type into such a copy, call EnsureTypeEncoder() on the table's own field, so
+// the copy shares its encoder.
 static TypeEncoder *GetTypeEncoderFor(Field *field) {
   TypeEncoder *encoder = field->get_type_encoder();
   if (encoder == nullptr) {
+    // Only the table's own fields may allocate on TABLE::mem_root (see above).
+    assert(field->table->s->tmp_table != NO_TMP_TABLE ||
+           field->table->field == nullptr ||
+           field->field_index() >= field->table->s->fields ||
+           field->table->field[field->field_index()] == field);
     MEM_ROOT &mem_root = (field->table->s->tmp_table == NO_TMP_TABLE)
                              ? field->table->mem_root
                              : field->table->s->mem_root;
@@ -612,6 +625,10 @@ static TypeEncoder *GetTypeEncoderFor(Field *field) {
     field->set_type_encoder(encoder);
   }
   return encoder;
+}
+
+bool EnsureTypeEncoder(Field *field) {
+  return GetTypeEncoderFor(field) == nullptr;
 }
 
 // Lazily allocate an TypeEncoder for an Item from thd->mem_root. The encoder
