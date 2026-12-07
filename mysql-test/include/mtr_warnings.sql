@@ -388,6 +388,13 @@ INSERT INTO global_suppressions VALUES
 
  ("'mysql_native_password' is deprecated and will be removed in a future release."),
 
+ /*
+   TODO(villagesql-rebase): Remove once Percona fixes it. PS-8313 gives the
+   semisync ack receiver a THD, so its routine read timeouts take the
+   ERROR-level branch in sql-common/net_serv.cc.
+ */
+ ("IO-layer timeout before wait_timeout was reached"),
+
  ("THE_LAST_SUPPRESSION");
 
 
