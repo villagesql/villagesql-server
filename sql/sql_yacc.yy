@@ -7918,8 +7918,10 @@ index_with_option:
             $$= NEW_PTN IndexWithParam();
             if (!$$) MYSQL_YYABORT;
             $$->key= to_lex_cstring($1);
+            // Convert to UTF-8 without loss; add_indexes() rejects text
+            // outside utf8mb3.
             LEX_STRING converted;
-            if (YYTHD->convert_string(&converted, &my_charset_utf8mb3_bin,
+            if (YYTHD->convert_string(&converted, &my_charset_utf8mb4_bin,
                                       $3.str, $3.length, YYTHD->charset(), true))
               MYSQL_YYABORT;
             $$->value.str= to_lex_cstring(converted);
