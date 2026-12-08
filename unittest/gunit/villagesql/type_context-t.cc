@@ -685,7 +685,7 @@ TEST_F(TypeParametersTest, DuplicateKeysUseParameterCollation) {
           .has_error());
 }
 
-// Trimming, lowercasing and sorting must preserve accents and emoji.
+// Normalize whitespace, case and key order without corrupting parameter text.
 TEST_F(TypeParametersTest, PreservesNormalizationPolicy) {
   auto params =
       villagesql::TypeParameters::from_raw(" MÉTRIC = COSINE , label = É漢字 ");

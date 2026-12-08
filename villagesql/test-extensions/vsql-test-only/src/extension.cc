@@ -1509,12 +1509,14 @@ constexpr auto BAD_DECODE_BUF =
 // Misbehaving bind_and_check_types hooks.
 //
 // The server cannot trust what a hook hands back, since the answers come from
-// an extension, so it validates them. These five functions each break one of
-// those rules:
+// an extension, so it validates them. These functions each break one of those
+// rules:
 //
 //   bad_bind_return_overflow   return parameters longer than the server's
 //                              buffer
 //   bad_bind_arg_overflow      the same for an argument's parameters
+//   bad_bind_return_utf8mb3    return parameters outside utf8mb3
+//   bad_bind_arg_utf8mb3       the same for an argument's parameters
 //   bad_bind_name_too_long     a type name longer than the server's buffer
 //   bad_bind_unknown_type      a type name that no type in this extension has
 //   bad_bind_params_no_type    parameters for an argument whose type the hook

@@ -43,6 +43,8 @@ CREATE TABLE t_unicode (v LENIENT_PARAM_TYPE('length=3,label=É😀'));
 CREATE TABLE t_unicode (v LENIENT_PARAM_TYPE('length=3,😀=x'));
 --error ER_PARSE_ERROR
 CREATE TABLE t_unicode (v LENIENT_PARAM_TYPE('length=3,label=𠮷'));
+--error ER_PARSE_ERROR
+ALTER TABLE t_utf8 MODIFY v LENIENT_PARAM_TYPE('length=3,label=😀');
 
 # No lossy conversion through character_set_connection before validation.
 SET character_set_connection = latin1;

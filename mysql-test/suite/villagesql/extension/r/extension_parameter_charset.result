@@ -44,6 +44,8 @@ CREATE TABLE t_unicode (v LENIENT_PARAM_TYPE('length=3,😀=x'));
 ERROR 42000: Type 'vsql_test_only.LENIENT_PARAM_TYPE': type parameters must be valid utf8mb3 near 'LENIENT_PARAM_TYPE('length=3,?=x'))' at line 1
 CREATE TABLE t_unicode (v LENIENT_PARAM_TYPE('length=3,label=𠮷'));
 ERROR 42000: Type 'vsql_test_only.LENIENT_PARAM_TYPE': type parameters must be valid utf8mb3 near 'LENIENT_PARAM_TYPE('length=3,label=?'))' at line 1
+ALTER TABLE t_utf8 MODIFY v LENIENT_PARAM_TYPE('length=3,label=😀');
+ERROR 42000: Type 'vsql_test_only.LENIENT_PARAM_TYPE': type parameters must be valid utf8mb3 near 'LENIENT_PARAM_TYPE('length=3,label=?')' at line 1
 SET character_set_connection = latin1;
 CREATE TABLE t_unicode (v LENIENT_PARAM_TYPE('length=3,label=😀'));
 ERROR 42000: Type 'vsql_test_only.LENIENT_PARAM_TYPE': type parameters must be valid utf8mb3 near 'LENIENT_PARAM_TYPE('length=3,label=?'))' at line 1
