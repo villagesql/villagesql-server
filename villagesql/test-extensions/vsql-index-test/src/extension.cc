@@ -52,14 +52,24 @@
 //   dummy_helper_fn   - A stub index function (DUMMY_VECTOR -> REAL) registered
 //                       via make_index_function and
 //                       with_helper<DUMMY_HELPER_FN>().
+//
+//   dummy_type_fickle(N), dummy_index_helper, dummy_profile_fickle
+//                 - A parameterized type whose resolve_params rejects all
+//                   parameters while a marker file exists, and a stub index
+//                   that calls its profile helper on insert and at scan begin.
+//                   For testing custom indexes on columns whose stored
+//                   parameters stop resolving.
 
 #include <villagesql/preview/index_builder.h>
 #include <villagesql/vsql.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <string>
 #include <string_view>
 
 using namespace vsql::preview_index_builder;
@@ -373,21 +383,230 @@ static const auto DUMMY_HNSW_NONE_PROFILE =
         .ordering(Index::Ordering::NONE)
         .build();
 
+// DUMMY_FICKLE_VECTOR(N): a parameterized fixed-length type whose
+// resolve_params rejects every parameter set while the marker file
+// $MYSQL_TMP_DIR/vsql_test_only_reject_params exists (the same file the
+// vsql_test_only FICKLE types use). DUMMY_HELPER_INDEX calls its profile helper
+// on insert and at scan begin, as a real vector index does, so a test can see
+// what a custom index does once the column's stored parameters stop resolving.
+static constexpr const char kDummyFickle[] = "dummy_type_fickle";
+static constexpr const char kDummyHelperIndex[] = "dummy_index_helper";
+static constexpr const char kDummyFickleProfile[] = "dummy_profile_fickle";
+static constexpr const char kDummyFickleDist[] = "dummy_fickle_distance";
+static constexpr const char kDummyFickleHelper[] = "dummy_fickle_helper";
+static constexpr int64_t kFickleMaxLen = 64;
+
+struct FickleParams {
+  int64_t length;
+
+  static FickleParams parse(const std::map<std::string, std::string> &params) {
+    auto it = params.find("length");
+    return FickleParams{std::strtoll(it->second.c_str(), nullptr, 0)};
+  }
+
+  static void to_strings(const FickleParams &p,
+                         std::map<std::string, std::string> &out) {
+    out["length"] = std::to_string(p.length);
+  }
+};
+
+static bool fickle_int_to_params(int64_t value,
+                                 std::map<std::string, std::string> &params,
+                                 char *error_msg) {
+  if (value <= 0 || value > kFickleMaxLen) {
+    snprintf(error_msg, VEF_MAX_ERROR_LEN,
+             "dummy_type_fickle length must be between 1 and 64");
+    return true;
+  }
+  params["length"] = std::to_string(value);
+  return false;
+}
+
+static bool fickle_resolve_params(
+    const std::map<std::string, std::string> &params,
+    vsql::ResolvedTypeParams *result, char *error_msg) {
+  const char *dir = getenv("MYSQL_TMP_DIR");
+  const std::string marker = std::string(dir != nullptr ? dir : "/tmp") +
+                             "/vsql_test_only_reject_params";
+  FILE *f = fopen(marker.c_str(), "r");
+  if (f != nullptr) {
+    fclose(f);
+    snprintf(error_msg, VEF_MAX_ERROR_LEN,
+             "dummy_type_fickle params rejected by marker file");
+    return true;
+  }
+  auto it = params.find("length");
+  const int64_t length =
+      it == params.end() ? 0 : std::strtoll(it->second.c_str(), nullptr, 0);
+  if (length <= 0 || length > kFickleMaxLen) {
+    snprintf(error_msg, VEF_MAX_ERROR_LEN,
+             "dummy_type_fickle length must be between 1 and 64");
+    return true;
+  }
+  result->persisted_length = length;
+  result->max_decode_buffer_length = kFickleMaxLen;
+  return false;
+}
+
+// The value is the input text, zero-padded to N bytes.
+static void fickle_from_string(vsql::MaybeParams<FickleParams> &params,
+                               std::string_view from, vsql::CustomResult out) {
+  if (!params.is_known()) params.set(FickleParams{kFickleMaxLen});
+  vsql::Span<unsigned char> buf = out.buffer();
+  if (from.size() > buf.size()) {
+    out.error("dummy_type_fickle value is too long");
+    return;
+  }
+  memset(buf.data(), 0, buf.size());
+  memcpy(buf.data(), from.data(), from.size());
+  out.set_length(buf.size());
+}
+
+static void fickle_to_string(vsql::CustomArgWith<FickleParams> in,
+                             vsql::StringResult out) {
+  auto value = in.value();
+  size_t len = value.size();
+  while (len > 0 && value[len - 1] == 0) len--;
+  out.set(std::string_view(reinterpret_cast<const char *>(value.data()), len));
+}
+
+static int fickle_compare(vsql::CustomArgWith<FickleParams> a,
+                          vsql::CustomArgWith<FickleParams> b) {
+  auto va = a.value();
+  auto vb = b.value();
+  const size_t n = va.size() < vb.size() ? va.size() : vb.size();
+  const int c = n == 0 ? 0 : memcmp(va.data(), vb.data(), n);
+  if (c != 0) return c;
+  return va.size() < vb.size() ? -1 : (va.size() > vb.size() ? 1 : 0);
+}
+
+constexpr auto DUMMY_FICKLE_VECTOR =
+    vsql::make_type<kDummyFickle>()
+        .persisted_length(-1)
+        .max_decode_buffer_length(kFickleMaxLen)
+        .max_persisted_length(kFickleMaxLen)
+        .params<FickleParams, &FickleParams::parse, &FickleParams::to_strings>()
+        .int_to_params<&fickle_int_to_params>()
+        .resolve_params<&fickle_resolve_params>()
+        .from_string<&fickle_from_string>()
+        .to_string<&fickle_to_string>()
+        .compare<&fickle_compare>()
+        .build();
+
+// Helper fn_id 1 of the fickle profile; called by DUMMY_HELPER_INDEX.
+static constexpr uint32_t kFickleHelperFnId = 1;
+
+static bool helper_insert(Ctx * /*ctx*/, const Index &index,
+                          Segment::TrxRef /*trx_ref*/,
+                          IndexScanKey::KeyPartData *key_columns,
+                          IndexScanKey::KeyPartData * /*pkey_columns*/,
+                          IndexScanKey::KeyPartRef * /*key_ref*/,
+                          char * /*err*/, uint32_t /*err_len*/) {
+  if (key_columns != nullptr && key_columns[0].data != nullptr) {
+    double d = 0;
+    index.helper<double>(0, kFickleHelperFnId, &d, key_columns[0]);
+  }
+  return false;
+}
+
+static bool helper_begin(Ctx * /*ctx*/, const Index &index,
+                         MtrCtx::Ref /*mctx*/, const IndexScanDesc &scan_desc,
+                         Index::Cursor *cursor, bool *eof, char * /*err*/,
+                         uint32_t /*err_len*/) {
+  if (scan_desc.num_keys() > 0) {
+    const IndexScanKey scan_key = scan_desc[0];
+    if (scan_key.num_columns() > 0 && scan_key[0].data != nullptr) {
+      double d = 0;
+      index.helper<double>(0, kFickleHelperFnId, &d, scan_key[0]);
+    }
+  }
+  *cursor = new DummyCursor{};
+  *eof = true;
+  return false;
+}
+
+// clang-format off
+static constexpr auto DUMMY_HELPER_INDEX =
+    make_index_type<kDummyHelperIndex, DummyHNSWCtx>()
+        .lifecycle()
+            .create<&dummy_create>()
+            .load<&dummy_load>()
+            .drop<&dummy_drop>()
+
+        .dml()
+            .insert<&helper_insert>()
+            .mark_delete<&dummy_mark_delete>()
+            .purge<&dummy_purge>()
+
+        .scan()
+            .begin<&helper_begin>()
+            .position<&dummy_position>()
+            .fetch<&dummy_fetch>()
+            .validate<&dummy_validate>()
+            .save<&dummy_save>()
+            .restore<&dummy_restore>()
+            .end<&dummy_end>()
+
+        .global()
+            .capabilities(Index::Support::KNN)
+            .storage_props(Index::Storage::HAS_COLUMN_REF | Index::Storage::REF_LOOKUP)
+            .options<DummyHNSWOptions, &dummy_parse_options>()
+
+        .build();
+// clang-format on
+
+static void fickle_distance_impl(vsql::CustomArg /*a*/, vsql::CustomArg /*b*/,
+                                 vsql::RealResult out) {
+  out.set(0.0);
+}
+
+static void fickle_helper_impl(vsql::CustomArg /*a*/, vsql::RealResult out) {
+  out.set(0.0);
+}
+
+static constexpr auto FICKLE_DIST_FN =
+    vsql::make_func<&fickle_distance_impl>(kDummyFickleDist)
+        .returns(vsql::REAL)
+        .param(DUMMY_FICKLE_VECTOR)
+        .param(DUMMY_FICKLE_VECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto FICKLE_HELPER_FN =
+    make_index_function<&fickle_helper_impl>(kDummyFickleHelper)
+        .returns(vsql::REAL)
+        .param(DUMMY_FICKLE_VECTOR)
+        .deterministic()
+        .build();
+
+static const auto DUMMY_FICKLE_PROFILE =
+    make_index_profile(kDummyFickleProfile)
+        .for_type(kDummyFickle)
+        .using_index(kDummyHelperIndex)
+        .with_function<FICKLE_DIST_FN>(1, FunctionKind::Order)
+        .with_helper<FICKLE_HELPER_FN>(kFickleHelperFnId)
+        .ordering(Index::Ordering::ASC)
+        .default_for_type(true)
+        .build();
+
 // ============================================================================
 // Extension entry point
 // ============================================================================
 
-static auto INDEX_TYPE =
-    vsql::preview_index_builder::IndexTypeCapability().index_type(
-        DUMMY_HNSW_INDEX);
+static auto INDEX_TYPE = vsql::preview_index_builder::IndexTypeCapability()
+                             .index_type(DUMMY_HNSW_INDEX)
+                             .index_type(DUMMY_HELPER_INDEX);
 static auto INDEX_PROFILE =
     vsql::preview_index_builder::IndexProfileCapability()
         .index_profile(DUMMY_HNSW_L2_PROFILE)
         .index_profile(DUMMY_HNSW_DESC_PROFILE)
-        .index_profile(DUMMY_HNSW_NONE_PROFILE);
+        .index_profile(DUMMY_HNSW_NONE_PROFILE)
+        .index_profile(DUMMY_FICKLE_PROFILE);
 
 VEF_GENERATE_ENTRY_POINTS(vsql::make_extension()
                               .func(DUMMY_L2_FN)
+                              .func(FICKLE_DIST_FN)
                               .with(INDEX_TYPE)
                               .with(INDEX_PROFILE)
-                              .type(DUMMY_VECTOR))
+                              .type(DUMMY_VECTOR)
+                              .type(DUMMY_FICKLE_VECTOR))

@@ -16,6 +16,7 @@
 
 #include "villagesql/sql/metadata_modifier.h"
 
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <unordered_set>
@@ -768,6 +769,15 @@ bool Metadata_modifier::alter_columns(THD *thd [[maybe_unused]],
         // Custom → custom: types must be compatible.
         Field *old_field = find_field_in_table_sef(table, field.change);
         assert(old_field);
+        // A custom column whose stored parameters no longer resolve is opened
+        // without its type, so there is nothing to convert from.
+        if (!old_field->has_type_context()) {
+          villagesql_error(
+              "Cannot convert custom type column '%s': its type rejects the "
+              "stored parameters. Drop the column or convert it to VARBINARY",
+              MYF(0), field.change);
+          return true;
+        }
         if (!old_field->get_type_context()->is_compatible_with(
                 *field.custom_type_context)) {
           villagesql_error(
@@ -792,6 +802,7 @@ bool Metadata_modifier::alter_columns(THD *thd [[maybe_unused]],
       if (was_custom_type && !is_custom_type) {
         // Changing FROM custom TO non-custom - delete entry
         to_remove_.emplace_back(find_custom_column(field.change)->key());
+        converted_to_builtin_.insert(canonical_column_name(field.change));
       } else if (!was_custom_type && is_custom_type) {
         // Changing FROM non-custom TO custom - insert entry
         to_add_.emplace_back(
@@ -821,6 +832,65 @@ bool Metadata_modifier::alter_columns(THD *thd [[maybe_unused]],
           field.custom_type_context->extension_version(),
           field.custom_type_context->type_name(),
           field.custom_type_context->parameters().to_json());
+    }
+  }
+
+  // 5. A custom column whose type rejects its stored parameters is opened
+  // without its type (see MaybeInjectCustomType). Rebuilding the table with
+  // such a column kept would order its indexes by bytes, which corrupts them
+  // once the type accepts the parameters again. So the only ALTER allowed is
+  // one that drops each such column or converts it to a non-custom type.
+  if (table) {
+    for (const ColumnEntry *col : custom_columns) {
+      const Field *field =
+          find_field_in_table_sef(table, col->column_name().c_str());
+      if (field == nullptr || field->has_type_context()) continue;
+      has_column_without_type_ = true;
+      const std::string key = col->key().str();
+      const bool removed =
+          std::ranges::any_of(to_remove_, [&key](const ColumnEntry &entry) {
+            return entry.key().str() == key;
+          });
+      if (!removed) {
+        villagesql_error(
+            "Cannot alter table '%s': the type of column '%s' rejects its "
+            "stored parameters. Drop the column or convert it to VARBINARY, "
+            "or repair the extension",
+            MYF(0), table_name, col->column_name().c_str());
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool Metadata_modifier::check_converted_columns_not_custom_indexed(
+    const char *db, const char *table_name) {
+  if (converted_to_builtin_.empty()) return false;
+
+  auto &vclient = VictionaryClient::instance();
+  if (!vclient.is_initialized()) return false;
+
+  std::unordered_set<std::string> dropped;
+  for (const IndexEntry &entry : to_remove_indexes_)
+    dropped.insert(canonical_index_name(entry.index_name()));
+
+  auto guard = vclient.get_read_lock();
+  for (const IndexEntry *index :
+       vclient.GetCustomIndexesForTable(db, table_name)) {
+    if (index == nullptr ||
+        dropped.contains(canonical_index_name(index->index_name())))
+      continue;
+    for (const IndexColumnEntry *col :
+         vclient.GetColumnsForIndex(index->index_id)) {
+      if (col == nullptr || !converted_to_builtin_.contains(
+                                canonical_column_name(col->column_name)))
+        continue;
+      villagesql_error(
+          "Cannot convert column '%s' to a non-custom type: custom index '%s' "
+          "uses it. Drop the index in the same statement",
+          MYF(0), col->column_name.c_str(), index->index_name().c_str());
+      return true;
     }
   }
   return false;
@@ -1425,7 +1495,7 @@ bool Metadata_modifier::process_create(THD *thd,
 bool Metadata_modifier::process_alter(THD *thd,
                                       const HA_CREATE_INFO *create_info,
                                       Table_ref *table_list,
-                                      const Alter_info *alter_info,
+                                      Alter_info *alter_info,
                                       uint *tables_opened) {
   // Tmp tables are handles separately.
   if (!table_list || !table_list->table ||
@@ -1441,6 +1511,26 @@ bool Metadata_modifier::process_alter(THD *thd,
 
   if (custom_modifier.alter_columns(thd, table_list, alter_info)) {
     return true;
+  }
+
+  // An in-place rebuild assumes the rows are already in primary key order.
+  // When the primary key covers a column opened without its type, they are in
+  // the type's order, not byte order, and the rebuilt table is corrupt. A copy
+  // inserts each row, so it builds every index in the new order.
+  if (custom_modifier.has_column_without_type_) {
+    if (alter_info->requested_algorithm ==
+            Alter_info::ALTER_TABLE_ALGORITHM_INPLACE ||
+        alter_info->requested_algorithm ==
+            Alter_info::ALTER_TABLE_ALGORITHM_INSTANT) {
+      my_error(ER_ALTER_OPERATION_NOT_SUPPORTED, MYF(0),
+               alter_info->requested_algorithm ==
+                       Alter_info::ALTER_TABLE_ALGORITHM_INPLACE
+                   ? "ALGORITHM=INPLACE"
+                   : "ALGORITHM=INSTANT",
+               "ALGORITHM=COPY");
+      return true;
+    }
+    alter_info->requested_algorithm = Alter_info::ALTER_TABLE_ALGORITHM_COPY;
   }
 
   const char *db = table_list->db;
@@ -1462,6 +1552,11 @@ bool Metadata_modifier::process_alter(THD *thd,
   }
 
   if (custom_modifier.remove_indexes(thd, db, table_name, alter_info)) {
+    return true;
+  }
+
+  if (custom_modifier.check_converted_columns_not_custom_indexed(db,
+                                                                 table_name)) {
     return true;
   }
 

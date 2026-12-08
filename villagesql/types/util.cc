@@ -50,6 +50,7 @@
 #include "sql/sql_lex.h"
 #include "sql/sql_list.h"
 #include "sql/sql_show.h"  // append_identifier
+#include "sql/sql_table.h"
 #include "sql/sql_tmp_table.h"
 #include "sql/sql_udf.h"
 #include "sql/table.h"
@@ -222,8 +223,38 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
   TypeContextKey type_context_key =
       MakeTypeContextKey(*type_descriptor, parameters);
 
+  std::string params_error;
   const TypeContext *tc = vclient.type_contexts().acquire_or_create(
-      type_context_key, share.mem_root, type_descriptor);
+      type_context_key, share.mem_root, type_descriptor, &params_error);
+  if (tc == nullptr && !params_error.empty()) {
+    // The type rejects the column's stored parameters. A type whose values the
+    // extension stores keeps only a reference in the row, in a layout InnoDB
+    // knows only through the type, so the column cannot be read without it.
+    if (type_descriptor->storage_intf().has_value()) {
+      villagesql_error(
+          "Column %s.%s.%s: type '%s' rejects its stored parameters '%s' "
+          "(%s). Its values are stored by the extension, so the table cannot "
+          "be opened until the extension accepts them again",
+          MYF(0), db_name.c_str(), table_name.c_str(), column_name.c_str(),
+          type_descriptor->qualified_base_name().c_str(),
+          parameters.str().c_str(), params_error.c_str());
+      return true;
+    }
+    // Otherwise open the column as its VARBINARY backing field, without the
+    // type, so the table can still be read, dropped, or have the column
+    // dropped or converted. The table is read-only: a write could store bytes
+    // the type rejects, and an index on the column is ordered by the type's
+    // compare (MaybeInjectCustomIndex disables such indexes).
+    LogVSQL(WARNING_LEVEL,
+            "Column %s.%s.%s: type '%s' rejects its stored parameters '%s' "
+            "(%s). The table is opened read-only, with the column as VARBINARY "
+            "without the type.",
+            db_name.c_str(), table_name.c_str(), column_name.c_str(),
+            type_descriptor->qualified_base_name().c_str(),
+            parameters.str().c_str(), params_error.c_str());
+    share.db_options_in_use |= HA_OPTION_READ_ONLY_DATA;
+    return false;
+  }
   if (should_assert_if_null(tc)) {
     if (thd->is_error()) return true;
     // The size required (3rd param) could be wrong, but we have no way of
@@ -236,6 +267,28 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
 
   field->set_type_context(tc);
   return CheckFieldLengthMatchesType(field, tc);
+}
+
+// True if a key part of keyinfo is a custom column that MaybeInjectCustomType
+// opened without its type (a custom_columns entry but no type context).
+static bool KeyUsesColumnWithoutType(THD *thd, const TABLE_SHARE &share,
+                                     const KEY &keyinfo) {
+  // share.db can carry "<db>/<table>" here, as in MaybeInjectCustomType.
+  std::string db_name(share.db.str, share.db.length);
+  const size_t slash = db_name.find('/');
+  if (slash != std::string::npos) db_name.resize(slash);
+  const std::string table_name(share.table_name.str, share.table_name.length);
+
+  auto &vclient = VictionaryClient::instance();
+  if (!vclient.is_initialized()) return false;
+  auto guard = vclient.get_read_lock();
+  for (uint i = 0; i < keyinfo.user_defined_key_parts; i++) {
+    const Field *field = keyinfo.key_part[i].field;
+    if (field == nullptr || field->has_type_context()) continue;
+    const ColumnKey col_key(db_name, table_name, field->field_name);
+    if (vclient.columns().get(thd, col_key.str()) != nullptr) return true;
+  }
+  return false;
 }
 
 bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
@@ -256,6 +309,39 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
 
   std::string table_name(share.table_name.str, share.table_name.length);
   std::string index_name(keyinfo->name);
+
+  // MaybeInjectCustomType marks the TABLE_SHARE read-only when it opens a
+  // column without its type. An index on such a column is ordered by the
+  // type's compare, which is not available, so searching it can miss rows.
+  if (share.db_options_in_use & HA_OPTION_READ_ONLY_DATA) {
+    const uint key_nr = static_cast<uint>(keyinfo - share.key_info);
+    // share.primary_key is not set yet (prepare_share sets it), so go by name.
+    // The primary key comes first, so its key parts are already filled.
+    const KEY &first = share.key_info[0];
+    const bool primary_without_type =
+        strcmp(first.name, primary_key_name) == 0 &&
+        KeyUsesColumnWithoutType(thd, share, first);
+    if (key_nr == 0 && primary_without_type) {
+      // InnoDB stores the rows in primary key order, so the key stays: the
+      // server would otherwise treat the table as having none. Hiding it
+      // from the optimizer leaves reads to full scans of the clustered index,
+      // which never compare keys.
+      share.visible_indexes.clear_bit(key_nr);
+      LogVSQL(WARNING_LEVEL,
+              "Primary key on %s.%s is not used for lookups: it covers a "
+              "column opened without its type.",
+              db_name.c_str(), table_name.c_str());
+    } else if (primary_without_type ||
+               KeyUsesColumnWithoutType(thd, share, *keyinfo)) {
+      // A secondary index finds a row by searching the primary key, so when
+      // that key covers such a column, no index can be used.
+      share.keys_in_use.clear_bit(key_nr);
+      LogVSQL(WARNING_LEVEL,
+              "Index %s on %s.%s is disabled: it covers a column opened "
+              "without its type, or the table's primary key does.",
+              index_name.c_str(), db_name.c_str(), table_name.c_str());
+    }
+  }
 
   // An ALTER TABLE rebuild opens the table under a #sql-xxx name that matches
   // nothing in the victionary, and an in-place ALTER's keys (use_alter_target)

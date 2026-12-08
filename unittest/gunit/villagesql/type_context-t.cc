@@ -834,6 +834,11 @@ class TypeContextTest : public ::testing::Test {
   static bool init_default(villagesql::TypeContext &ctx, std::string &error) {
     return ctx.init_intrinsic_default(error);
   }
+
+  // Read the private resolve_error_ (TypeContextTest is a friend).
+  static const std::string &resolve_error(const villagesql::TypeContext &ctx) {
+    return ctx.resolve_error_;
+  }
 };
 
 TEST_F(TypeContextTest, FixedLengthTypeUsesDescriptorValues) {
@@ -874,7 +879,7 @@ TEST_F(TypeContextTest, ParameterizedTypeUsesResolvedValues) {
   EXPECT_EQ(ctx.max_decode_buffer_length(), 1536 * 32);
 }
 
-TEST_F(TypeContextTest, ResolveParamsFailureFallsBackToDescriptor) {
+TEST_F(TypeContextTest, ResolveParamsFailureIsReported) {
   static auto rp_fail_fd =
       make_resolve_params_fd("rp_fail", &resolve_params_fail_vdf);
 
@@ -892,11 +897,17 @@ TEST_F(TypeContextTest, ResolveParamsFailureFallsBackToDescriptor) {
       villagesql::TypeDescriptorKey("VVECTOR", "test_ext", "1.0.0"), params);
   villagesql::TypeContext ctx = make_context(key, &desc);
 
-  // resolve_params_fail returns error, so we fall back to descriptor values.
-  // max_decode_buffer_length is non-zero so this distinguishes the fallback
-  // from the member never being assigned (it defaults to 0).
-  EXPECT_EQ(ctx.persisted_length(), -1);
-  EXPECT_EQ(ctx.max_decode_buffer_length(), 256);
+  // The descriptor has no usable sizes for a parameterized type, so the
+  // context records the type's error instead of falling back to them.
+  EXPECT_EQ(resolve_error(ctx), "unsupported parameter combination");
+
+  // create() returns no context and hands the error to the caller, which
+  // decides what to do with the column.
+  std::string params_error;
+  EXPECT_EQ(villagesql::TableTraits<villagesql::TypeContext>::create(
+                key, &desc, &params_error),
+            nullptr);
+  EXPECT_EQ(params_error, "unsupported parameter combination");
 }
 
 TEST_F(TypeContextTest, EmptyParamsSkipsResolveCallback) {
@@ -1415,22 +1426,25 @@ TEST_F(TypeContextTest, FieldBufferLengthUsesMaxPersistedLengthWhenVariable) {
 
 // resolve_params can also fail by resolving a non-positive
 // max_decode_buffer_length, which sizes the decode scratch buffer. That is
-// treated the same as an outright VDF error: fall back to the descriptor's
-// values rather than trust a zero-sized buffer.
-TEST_F(TypeContextTest, NonPositiveDecodeBufferFallsBackToDescriptor) {
+// treated the same as an outright VDF error: the error is reported rather than
+// a zero-sized buffer trusted.
+TEST_F(TypeContextTest, NonPositiveDecodeBufferIsReported) {
   static auto rp_fd =
       make_resolve_params_fd("rp_zerodecode", &resolve_params_zero_decode_vdf);
   villagesql::TypeDescriptor desc = make_parameterized_desc("VVECTOR", &rp_fd);
-  villagesql::TypeContext ctx =
-      make_context(context_key("VVECTOR", "dimension=3"), &desc);
+  const villagesql::TypeContextKey key = context_key("VVECTOR", "dimension=3");
+  villagesql::TypeContext ctx = make_context(key, &desc);
 
-  // 256 is the descriptor's value and 0 is what resolve_params returned, so
-  // this distinguishes the fallback from the rejected result being used.
-  EXPECT_EQ(ctx.max_decode_buffer_length(), 256);
-  // The descriptor's persisted_length is the -1 placeholder a parameterized
-  // type registers, which is why falling back leaves the type unusable until
-  // the column is altered (see the TODO in resolve_cached_values()).
-  EXPECT_EQ(ctx.persisted_length(), -1);
+  const std::string expected =
+      "resolve_params resolved a non-positive max_decode_buffer_length (0); "
+      "it must be > 0";
+  EXPECT_EQ(resolve_error(ctx), expected);
+
+  std::string params_error;
+  EXPECT_EQ(villagesql::TableTraits<villagesql::TypeContext>::create(
+                key, &desc, &params_error),
+            nullptr);
+  EXPECT_EQ(params_error, expected);
 }
 
 TEST_F(TypeContextTest, AccessorsDelegateToDescriptor) {
