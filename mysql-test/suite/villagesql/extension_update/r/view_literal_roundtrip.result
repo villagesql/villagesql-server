@@ -1,0 +1,20 @@
+INSTALL EXTENSION update_test VERSION '1.0.0';
+CREATE VIEW v AS SELECT update_test.counter_double('4') AS d;
+SELECT view_definition FROM INFORMATION_SCHEMA.VIEWS
+WHERE table_schema = 'test' AND table_name = 'v';
+VIEW_DEFINITION
+select update_test.counter_double('v1:4') AS `d`
+SELECT * FROM v;
+d
+8
+ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
+# restart
+SELECT extension_name, extension_version, pending_version, pending_last_error
+FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+EXTENSION_NAME	EXTENSION_VERSION	PENDING_VERSION	PENDING_LAST_ERROR
+update_test	2.0.0	NULL	NULL
+SELECT * FROM v;
+d
+12
+DROP VIEW v;
+UNINSTALL EXTENSION update_test;
