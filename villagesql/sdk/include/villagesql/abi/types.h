@@ -1026,11 +1026,13 @@ typedef struct {
   const char *resolve_params_vdf_name;
 
   // OPTIONAL: Name of a VDF (from this extension's funcs[]) that produces the
-  // intrinsic default binary value for this type. The named VDF must have
-  // signature () -> STRING. The server supplies the resolved type
-  // parameters separately (see vef_type_params_t), so a variable-size type
-  // reads its length from there. Mutually exclusive with intrinsic_default_str
-  // (see below). NULL means the type has no intrinsic default.
+  // text form of the intrinsic default value for this type. The server runs
+  // the type's encode function (from_string) on it to produce the binary
+  // default. The named VDF must have signature () -> STRING. The server
+  // supplies the resolved type parameters separately (see vef_type_params_t),
+  // so a variable-size type reads its length from there. Mutually exclusive
+  // with intrinsic_default_str (see below). NULL means the type has no
+  // intrinsic default.
   const char *intrinsic_default_vdf_name;
 
   // OPTIONAL: A string literal to encode as the intrinsic default value.

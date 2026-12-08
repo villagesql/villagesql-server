@@ -184,6 +184,21 @@ class TypeBuilder {
                        Name>{s, embedded_funcs_};
   }
 
+  // Makes the type's binary form its primary form, as for MySQL's VECTOR (see
+  // vef_type_desc_t::binary_primary). The type must also declare from_binary()
+  // and to_binary(). binary_primary is a VEF_PROTOCOL_6 feature, so this raises
+  // the type's required protocol to VEF_PROTOCOL_6.
+  constexpr auto binary_primary() const {
+    detail::TypeBuilderState s = state_;
+    s.desc.vef_desc.binary_primary = true;
+    require_atleast_min(s.desc.vef_desc.protocol, VEF_PROTOCOL_6);
+    return TypeBuilder<HasFromString, HasToString, HasCompare, ParamsType,
+                       HasIntToParams, HasResolveParams, HasMaxPersistedLength,
+                       HasVariableLength, HasPersistedLength,
+                       HasIntrinsicDefaultStr, HasIntrinsicDefaultVdf, EFT,
+                       Name>{s, embedded_funcs_};
+  }
+
   // Upper bound on persisted_length across all valid parameterizations.
   // Required for parameterized types (parse + to_strings) — build()
   // static_asserts the pairing. Ignored for non-parameterized types
@@ -499,8 +514,9 @@ class TypeBuilder {
                        EFT, Name>{s, embedded_funcs_};
   }
 
-  // intrinsic_default_vdf: name of a separately-registered VDF that writes the
-  // default binary value for a NOT NULL column receiving NULL with IGNORE.
+  // intrinsic_default_vdf: name of a separately-registered VDF that returns the
+  // text form of the default value for a NOT NULL column receiving NULL with
+  // IGNORE. The server encodes it with from_string.
   // The named VDF must be registered separately with make_intrinsic_default().
   //
   // TODO(villagesql-beta): embed intrinsic_default inline once the vsql API

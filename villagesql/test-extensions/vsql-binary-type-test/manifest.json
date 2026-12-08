@@ -1,0 +1,7 @@
+{
+  "name": "vsql_binary_type_test",
+  "version": "0.0.1",
+  "description": "Test type BVECTOR whose binary form is its primary form (binary_primary), as for MySQL's VECTOR.",
+  "author": "VillageSQL Community",
+  "license": "GPL-2.0"
+}

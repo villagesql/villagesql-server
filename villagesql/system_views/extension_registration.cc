@@ -150,6 +150,10 @@ static std::string registration_to_json(const vef_registration_t *r) {
       w.Key("collect_aggregate_vdf");
       w.String(t->collect_aggregate_vdf_name);
     }
+    if (t->protocol >= VEF_PROTOCOL_6 && t->binary_primary) {
+      w.Key("binary_primary");
+      w.Bool(true);
+    }
     if (t->protocol >= VEF_PROTOCOL_3) {
       if (t->encode_vdf_name) {
         w.Key("encode_vdf");
