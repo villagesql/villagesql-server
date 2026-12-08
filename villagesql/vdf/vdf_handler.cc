@@ -504,7 +504,8 @@ bool vdf_handler::MaybeRerunPrerun() {
   bool needs_postrun = false;
   std::tie(failed, needs_postrun) = RunPrerun(thd);
   // cleanup() runs postrun for this statement, also when a step after prerun
-  // failed, but not when prerun itself failed.
+  // failed, but not when prerun itself failed. A failed prerun is retried on
+  // the next row, so that under INSERT IGNORE each row raises its own error.
   m_active = needs_postrun;
   return failed;
 }
