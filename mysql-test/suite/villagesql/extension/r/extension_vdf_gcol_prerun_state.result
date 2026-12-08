@@ -71,5 +71,41 @@ id	a
 1	7
 2	7
 3	7
-DROP TABLE ts, tv, tc, td;
+# A STORED generated column keeps the state across the rows of one
+# INSERT, and gets a fresh state for the next INSERT
+CREATE TABLE tr (id INT PRIMARY KEY, a INT,
+n INT AS (test_gcol_state.state_rows(a)) STORED);
+INSERT INTO tr (id, a) VALUES (1, 0), (2, 0), (3, 0);
+INSERT INTO tr (id, a) VALUES (4, 0), (5, 0);
+SELECT id, n FROM tr ORDER BY id;
+id	n
+1	1
+2	2
+3	3
+4	1
+5	2
+# A prerun that fails at row time gets no postrun, and the next
+# statement runs prerun again. INSERT 1 runs prerun when it opens the
+# table; INSERT 2 and 3 reuse the table and run prerun again before
+# their first row. Prerun is made to fail only for INSERT 2.
+# Counting after INSERT 1, we expect prerun 1 and postrun 1, both from
+# INSERT 3: a failed prerun is not counted and gets no postrun.
+CREATE TABLE tf (id INT PRIMARY KEY, a INT,
+g INT AS (test_gcol_state.state_probe(a)) STORED);
+INSERT INTO tf (id, a) VALUES (1, 10);
+SELECT test_gcol_state.fail_prerun(1) AS f;
+f
+1
+INSERT INTO tf (id, a) VALUES (2, 20);
+ERROR HY000: Can't initialize function 'state_probe'; prerun failed on request
+SELECT test_gcol_state.fail_prerun(0) AS f;
+f
+0
+INSERT INTO tf (id, a) VALUES (3, 30);
+SELECT id, a, g FROM tf ORDER BY id;
+id	a	g
+1	10	10
+3	30	30
+prerun: 1, postrun: 1
+DROP TABLE ts, tv, tc, td, tr, tf;
 UNINSTALL EXTENSION test_gcol_state;

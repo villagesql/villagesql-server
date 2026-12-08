@@ -67,5 +67,36 @@ INSERT INTO td (id) VALUES (2);
 INSERT INTO td (id) VALUES (3);
 SELECT id, a FROM td ORDER BY id;
 
-DROP TABLE ts, tv, tc, td;
+--echo # A STORED generated column keeps the state across the rows of one
+--echo # INSERT, and gets a fresh state for the next INSERT
+CREATE TABLE tr (id INT PRIMARY KEY, a INT,
+                 n INT AS (test_gcol_state.state_rows(a)) STORED);
+INSERT INTO tr (id, a) VALUES (1, 0), (2, 0), (3, 0);
+INSERT INTO tr (id, a) VALUES (4, 0), (5, 0);
+SELECT id, n FROM tr ORDER BY id;
+
+--echo # A prerun that fails at row time gets no postrun, and the next
+--echo # statement runs prerun again. INSERT 1 runs prerun when it opens the
+--echo # table; INSERT 2 and 3 reuse the table and run prerun again before
+--echo # their first row. Prerun is made to fail only for INSERT 2.
+--echo # Counting after INSERT 1, we expect prerun 1 and postrun 1, both from
+--echo # INSERT 3: a failed prerun is not counted and gets no postrun.
+CREATE TABLE tf (id INT PRIMARY KEY, a INT,
+                 g INT AS (test_gcol_state.state_probe(a)) STORED);
+INSERT INTO tf (id, a) VALUES (1, 10);
+--let $prerun_before = `SELECT test_gcol_state.prerun_count()`
+--let $postrun_before = `SELECT test_gcol_state.postrun_count()`
+SELECT test_gcol_state.fail_prerun(1) AS f;
+--error ER_CANT_INITIALIZE_UDF
+INSERT INTO tf (id, a) VALUES (2, 20);
+SELECT test_gcol_state.fail_prerun(0) AS f;
+INSERT INTO tf (id, a) VALUES (3, 30);
+SELECT id, a, g FROM tf ORDER BY id;
+--let $prerun_after = `SELECT test_gcol_state.prerun_count()`
+--let $postrun_after = `SELECT test_gcol_state.postrun_count()`
+--expr $prerun_delta = $prerun_after - $prerun_before
+--expr $postrun_delta = $postrun_after - $postrun_before
+--echo prerun: $prerun_delta, postrun: $postrun_delta
+
+DROP TABLE ts, tv, tc, td, tr, tf;
 UNINSTALL EXTENSION test_gcol_state;

@@ -16,7 +16,6 @@
 #include "villagesql/vdf/vdf_handler.h"
 
 #include <algorithm>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -339,9 +338,7 @@ bool vdf_handler::fix_fields(THD *thd, Item_result_field *func, uint arg_count,
            [](Item *arg) { return villagesql::HasPSParamWithoutValue(arg); }) &&
        villagesql::DeferUntilReprepare(thd));
   if (!defer_prerun && m_udf->vdf_func_desc->prerun != nullptr) {
-    bool failed = false;
-    std::tie(failed, prerun_completed) = RunPrerun(thd);
-    if (failed) return true;
+    if (RunPrerun(thd, &prerun_completed)) return true;
   }
 
   // Set return type_context if this VDF returns a custom type. Pass the
@@ -403,11 +400,11 @@ bool vdf_handler::fix_fields(THD *thd, Item_result_field *func, uint arg_count,
   return false;
 }
 
-std::pair<bool, bool> vdf_handler::RunPrerun(THD *thd) {
+bool vdf_handler::RunPrerun(THD *thd, bool *needs_postrun) {
   assert(m_udf->vdf_func_desc->prerun != nullptr);
-  bool needs_postrun = false;
-  // Every error returns this: failed, and whether needs postrun.
-  const auto fail = [&] { return std::make_pair(true, needs_postrun); };
+  if (needs_postrun) {
+    *needs_postrun = false;
+  }
   const vef_signature_t *signature = m_udf->vdf_func_desc->signature;
   const uint arg_count = m_arg_count;
 
@@ -421,7 +418,7 @@ std::pair<bool, bool> vdf_handler::RunPrerun(THD *thd) {
   if (arg_count > 0) {
     arg_types = pointer_cast<vef_type_t *>(
         (*THR_MALLOC)->Alloc(sizeof(vef_type_t) * arg_count));
-    if (!arg_types) return fail();
+    if (!arg_types) return true;
     for (uint i = 0; i < arg_count; i++) {
       auto *tc = m_args[i]->get_type_context();
       if (tc != nullptr) {
@@ -447,7 +444,7 @@ std::pair<bool, bool> vdf_handler::RunPrerun(THD *thd) {
         (*THR_MALLOC)->Alloc(sizeof(vef_invalue_t) * arg_count));
     auto *const_args = pointer_cast<const vef_invalue_t **>(
         (*THR_MALLOC)->Alloc(sizeof(vef_invalue_t *) * arg_count));
-    if (!is_const || !const_invalues || !const_args) return fail();
+    if (!is_const || !const_invalues || !const_args) return true;
     for (uint i = 0; i < arg_count; i++) {
       is_const[i] = IsPrerunConstArg(m_args[i]);
     }
@@ -455,7 +452,7 @@ std::pair<bool, bool> vdf_handler::RunPrerun(THD *thd) {
     if (marshal_args_typed(signature, m_udf->vdf_protocol, arg_count, m_args,
                            const_buffers.data(), const_invalues, is_const) ||
         thd->is_error()) {
-      return fail();
+      return true;
     }
     for (uint i = 0; i < arg_count; i++) {
       const_args[i] = is_const[i] ? &const_invalues[i] : nullptr;
@@ -476,20 +473,20 @@ std::pair<bool, bool> vdf_handler::RunPrerun(THD *thd) {
       prerun_result.type == VEF_RESULT_ERROR) {
     my_error(ER_CANT_INITIALIZE_UDF, MYF(0), m_udf->name.str,
              error_msg[0] ? error_msg : "prerun failed");
-    return fail();
+    return true;
   }
 
   // Store user_data for subsequent calls
   m_vdf_args.user_data = prerun_result.user_data;
-  needs_postrun = true;
+  if (needs_postrun) *needs_postrun = true;
 
   // Handle buffer size request. The vdf_fail_after_prerun debug point forces
   // a failure here so tests can check that postrun still runs.
   DBUG_EXECUTE_IF("vdf_fail_after_prerun", {
     my_error(ER_OUT_OF_RESOURCES, MYF(0));
-    return fail();
+    return true;
   });
-  return {MaybeResizeBuffer(prerun_result.result_buffer_size), needs_postrun};
+  return MaybeResizeBuffer(prerun_result.result_buffer_size);
 }
 
 bool vdf_handler::MaybeRerunPrerun() {
@@ -500,9 +497,8 @@ bool vdf_handler::MaybeRerunPrerun() {
     m_active = true;
     return false;
   }
-  bool failed = false;
   bool needs_postrun = false;
-  std::tie(failed, needs_postrun) = RunPrerun(thd);
+  bool failed = RunPrerun(thd, &needs_postrun);
   // cleanup() runs postrun for this statement, also when a step after prerun
   // failed, but not when prerun itself failed. A failed prerun is retried on
   // the next row, so that under INSERT IGNORE each row raises its own error.

@@ -17,7 +17,6 @@
 #define VILLAGESQL_VDF_VDF_HANDLER_H
 
 #include <cstddef>
-#include <utility>
 
 #include "my_inttypes.h"
 #include "villagesql/sdk/include/villagesql/abi/types.h"
@@ -113,10 +112,10 @@ class vdf_handler {
   void RunPostrun();
 
   // Call the VDF's prerun function and keep the user_data it returns. The
-  // function must have a prerun. Returns {failed, needs_postrun}: failed is
-  // true on error, and needs_postrun is true once prerun has succeeded, so
-  // that its state gets a postrun even if a later step here fails.
-  std::pair<bool, bool> RunPrerun(THD *thd);
+  // function must have a prerun. Returns true on error. Sets *needs_postrun
+  // to true once prerun has succeeded, so that its state gets a postrun even
+  // if a later step here fails.
+  bool RunPrerun(THD *thd, bool *needs_postrun);
 
   // A generated column, DEFAULT or CHECK constraint expression is resolved
   // once, when its table is opened, and the same handler is used by every
