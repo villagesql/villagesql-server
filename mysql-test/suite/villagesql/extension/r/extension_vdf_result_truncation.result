@@ -78,6 +78,11 @@ len
 # A built-in function sized from the VDF result
 SELECT LENGTH(r) AS len FROM (SELECT UPPER(rlen_ext.unbounded_str(100)) r) x;
 ERROR 22001: Data too long for column 'r' at row 1
+# A scalar subquery that selects a VDF result: the subquery's result is
+# as wide as the VDF's, 4 characters.
+SELECT LENGTH(r) AS len
+FROM (SELECT (SELECT rlen_ext.unbounded_str(100) FROM t LIMIT 1) AS r) x;
+ERROR 22001: Data too long for column 'r' at row 2
 # INSERT ... SELECT stores nothing, although the target column is TEXT.
 CREATE TABLE w (s TEXT);
 INSERT INTO w SELECT r FROM (SELECT rlen_ext.unbounded_str(100) r) x;
@@ -105,6 +110,18 @@ FROM t;
 len	rn
 100	1
 100	2
+# GROUP BY and a window PARTITION BY over a non-constant VDF call store
+# the value in a temporary table. t has two rows, id 1 and 2, so
+# unbounded_str(id * 100) gives 100 and 200 'y' characters. It is sized
+# from its argument, so the column holding the value is only 14
+# characters wide. The cut is reported.
+SELECT LENGTH(ANY_VALUE(rlen_ext.unbounded_str(id * 100))) AS len
+FROM t GROUP BY rlen_ext.unbounded_str(id * 100);
+ERROR 22001: Data too long for column 'rlen_ext.unbounded_str((t.id * 100))' at row 1
+SELECT LENGTH(rlen_ext.unbounded_str(id * 100)) AS len,
+COUNT(*) OVER (PARTITION BY rlen_ext.unbounded_str(id * 100)) AS c
+FROM t;
+ERROR 22001: Data too long for column 'rlen_ext.unbounded_str((t.id * 100))' at row 1
 # Comparing a column with a long VDF value is not a store: no error.
 CREATE TABLE k (s VARCHAR(4));
 INSERT INTO k VALUES ('yyyy');
@@ -173,6 +190,12 @@ len
 4
 Warnings:
 Warning	1265	Data truncated for column 'r' at row 1
+SELECT LENGTH(r) AS len
+FROM (SELECT (SELECT rlen_ext.unbounded_str(100) FROM t LIMIT 1) AS r) x;
+len
+4
+Warnings:
+Warning	1265	Data truncated for column 'r' at row 2
 SELECT /*+ NO_MERGE(x) */ LENGTH(r) AS len
 FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t) x;
 len
@@ -181,6 +204,26 @@ len
 Warnings:
 Warning	1265	Data truncated for column 'r' at row 1
 Warning	1265	Data truncated for column 'r' at row 1
+# The GROUP BY and PARTITION BY queries from the strict section. Cut to 14
+# characters, both values become the same 14 'y's, so GROUP BY returns one
+# group instead of two, and PARTITION BY puts both rows into one partition
+# (c = 2).
+SELECT LENGTH(ANY_VALUE(rlen_ext.unbounded_str(id * 100))) AS len
+FROM t GROUP BY rlen_ext.unbounded_str(id * 100);
+len
+100
+Warnings:
+Warning	1265	Data truncated for column 'rlen_ext.unbounded_str((t.id * 100))' at row 1
+Warning	1265	Data truncated for column 'rlen_ext.unbounded_str((t.id * 100))' at row 1
+SELECT LENGTH(rlen_ext.unbounded_str(id * 100)) AS len,
+COUNT(*) OVER (PARTITION BY rlen_ext.unbounded_str(id * 100)) AS c
+FROM t;
+len	c
+100	2
+200	2
+Warnings:
+Warning	1265	Data truncated for column 'rlen_ext.unbounded_str((t.id * 100))' at row 1
+Warning	1265	Data truncated for column 'rlen_ext.unbounded_str((t.id * 100))' at row 1
 # The recursive CTE from the strict section: here reporting is off, so
 # the value is cut with a warning.
 WITH RECURSIVE c (n, r) AS (

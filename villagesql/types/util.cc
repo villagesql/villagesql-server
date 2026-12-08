@@ -2531,22 +2531,24 @@ void MaybeReportVdfResultTruncation(Item *item, Field *field,
     return;
   }
   // Walk the tree, so a built-in function sized from a VDF result (such as
-  // UPPER(vdf(...))) is caught too. Built-in functions size their results from
-  // their arguments, so a cut here comes from a VDF or a classic UDF. When both
-  // are in the expression the cut is reported even if only the UDF part was too
-  // long: no query written for MySQL contains a VDF, so none relies on the
-  // silent cut. This runs only after a cut.
-  const bool has_vdf = WalkItem(item, enum_walk::PREFIX, [](Item *sub) {
-    if (sub->type() == Item::FUNC_ITEM &&
-        down_cast<Item_func *>(sub)->functype() == Item_func::UDF_FUNC) {
-      return down_cast<Item_udf_func *>(sub)->is_vdf();
-    }
-    if (sub->type() == Item::SUM_FUNC_ITEM &&
-        down_cast<Item_sum *>(sub)->sum_func() == Item_sum::UDF_SUM_FUNC) {
-      return down_cast<Item_udf_sum *>(sub)->is_vdf();
-    }
-    return false;
-  });
+  // UPPER(vdf(...))) is caught too. Walk also into subqueries, so a scalar
+  // subquery that selects a VDF result is caught as well. Built-in functions
+  // size their results from their arguments, so a cut here comes from a VDF or
+  // a classic UDF. When both are in the expression the cut is reported even if
+  // only the UDF part was too long: no query written for MySQL contains a VDF,
+  // so none relies on the silent cut. This runs only after a cut.
+  const bool has_vdf =
+      WalkItem(item, enum_walk::SUBQUERY_PREFIX, [](Item *sub) {
+        if (sub->type() == Item::FUNC_ITEM &&
+            down_cast<Item_func *>(sub)->functype() == Item_func::UDF_FUNC) {
+          return down_cast<Item_udf_func *>(sub)->is_vdf();
+        }
+        if (sub->type() == Item::SUM_FUNC_ITEM &&
+            down_cast<Item_sum *>(sub)->sum_func() == Item_sum::UDF_SUM_FUNC) {
+          return down_cast<Item_udf_sum *>(sub)->is_vdf();
+        }
+        return false;
+      });
   if (!has_vdf) return;
   const ulong row = thd->get_stmt_da()->current_row_for_condition();
   if (thd->is_strict_mode() && !thd->lex->is_ignore()) {

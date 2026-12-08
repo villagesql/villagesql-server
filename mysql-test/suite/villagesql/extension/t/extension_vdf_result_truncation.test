@@ -109,6 +109,12 @@ SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t) 
 --error ER_DATA_TOO_LONG
 SELECT LENGTH(r) AS len FROM (SELECT UPPER(rlen_ext.unbounded_str(100)) r) x;
 
+--echo # A scalar subquery that selects a VDF result: the subquery's result is
+--echo # as wide as the VDF's, 4 characters.
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(r) AS len
+FROM (SELECT (SELECT rlen_ext.unbounded_str(100) FROM t LIMIT 1) AS r) x;
+
 --echo # INSERT ... SELECT stores nothing, although the target column is TEXT.
 CREATE TABLE w (s TEXT);
 --error ER_DATA_TOO_LONG
@@ -126,6 +132,19 @@ DROP TABLE w;
 SELECT LENGTH(rlen_ext.unbounded_str(100)) AS len
 FROM t GROUP BY rlen_ext.unbounded_str(100);
 SELECT LENGTH(rlen_ext.unbounded_str(100)) AS len, ROW_NUMBER() OVER () AS rn
+FROM t;
+
+--echo # GROUP BY and a window PARTITION BY over a non-constant VDF call store
+--echo # the value in a temporary table. t has two rows, id 1 and 2, so
+--echo # unbounded_str(id * 100) gives 100 and 200 'y' characters. It is sized
+--echo # from its argument, so the column holding the value is only 14
+--echo # characters wide. The cut is reported.
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(ANY_VALUE(rlen_ext.unbounded_str(id * 100))) AS len
+FROM t GROUP BY rlen_ext.unbounded_str(id * 100);
+--error ER_DATA_TOO_LONG
+SELECT LENGTH(rlen_ext.unbounded_str(id * 100)) AS len,
+       COUNT(*) OVER (PARTITION BY rlen_ext.unbounded_str(id * 100)) AS c
 FROM t;
 
 --echo # Comparing a column with a long VDF value is not a store: no error.
@@ -188,8 +207,20 @@ SET @@sql_mode = '';
 SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(100) r) x;
 WITH c AS (SELECT rlen_ext.unbounded_str(100) r) SELECT LENGTH(r) AS len FROM c;
 SELECT LENGTH(r) AS len FROM (SELECT UPPER(rlen_ext.unbounded_str(100)) r) x;
+SELECT LENGTH(r) AS len
+FROM (SELECT (SELECT rlen_ext.unbounded_str(100) FROM t LIMIT 1) AS r) x;
 SELECT /*+ NO_MERGE(x) */ LENGTH(r) AS len
 FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t) x;
+
+--echo # The GROUP BY and PARTITION BY queries from the strict section. Cut to 14
+--echo # characters, both values become the same 14 'y's, so GROUP BY returns one
+--echo # group instead of two, and PARTITION BY puts both rows into one partition
+--echo # (c = 2).
+SELECT LENGTH(ANY_VALUE(rlen_ext.unbounded_str(id * 100))) AS len
+FROM t GROUP BY rlen_ext.unbounded_str(id * 100);
+SELECT LENGTH(rlen_ext.unbounded_str(id * 100)) AS len,
+       COUNT(*) OVER (PARTITION BY rlen_ext.unbounded_str(id * 100)) AS c
+FROM t;
 
 --echo # The recursive CTE from the strict section: here reporting is off, so
 --echo # the value is cut with a warning.
