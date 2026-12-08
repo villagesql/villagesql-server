@@ -1,0 +1,28 @@
+# A view stores a custom type literal as the type's to_string text and runs
+# from_string on that text each time the view is used. COUNTER's to_string
+# writes a version prefix ("v1:4"), so its from_string must read that prefix
+# back, from the version that wrote it and from every later version.
+
+INSTALL EXTENSION update_test VERSION '1.0.0';
+
+CREATE VIEW v AS SELECT update_test.counter_double('4') AS d;
+
+# The view holds v1's text form of the literal.
+SELECT view_definition FROM INFORMATION_SCHEMA.VIEWS
+  WHERE table_schema = 'test' AND table_name = 'v';
+
+# v1's counter_double is N*2.
+SELECT * FROM v;
+
+ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
+
+--source include/restart_mysqld.inc
+
+SELECT extension_name, extension_version, pending_version, pending_last_error
+  FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+
+# v2 reads the text that v1 wrote. v2's counter_double is N*3.
+SELECT * FROM v;
+
+DROP VIEW v;
+UNINSTALL EXTENSION update_test;
