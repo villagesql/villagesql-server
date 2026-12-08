@@ -1,0 +1,151 @@
+# A type whose binary form is its primary form (binary_primary) reads every
+# value in the binary charset as its binary form: a parameter bound as bytes,
+# a _binary string, a binary user variable, a VARBINARY column and LOAD DATA
+# ... CHARACTER SET binary. A string in any other charset is an error: text
+# goes in only through BVECTOR::from_string(), as for MySQL's VECTOR.
+#
+# BVECTOR (vsql_binary_type_test) is four float32; its binary form is the 16
+# little-endian bytes. [1.5,2,3.25,4] is 0x0000C03F000000400000504000008040.
+
+--source include/no_ps_protocol.inc
+
+INSTALL EXTENSION vsql_binary_type_test;
+
+CREATE TABLE t (id INT PRIMARY KEY, v BVECTOR);
+
+--echo # Text, through from_string
+INSERT INTO t VALUES (1, BVECTOR::from_string('[1.5,2,3.25,4]'));
+
+--echo # A hex literal
+INSERT INTO t VALUES (2, 0x0000C03F000000400000504000008040);
+
+--echo # A _binary string, quoted and of hex digits
+INSERT INTO t VALUES (3, _binary 0x0000C03F000000400000504000008040);
+INSERT INTO t VALUES (4, _binary X'0000C03F000000400000504000008040');
+
+--echo # A prepared-statement parameter bound as bytes
+PREPARE s FROM 'INSERT INTO t VALUES (?, ?)';
+SET @id = 5, @v = 0x0000C03F000000400000504000008040;
+EXECUTE s USING @id, @v;
+SET @id = 6, @v = CAST(0x0000C03F000000400000504000008040 AS BINARY);
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+
+--echo # A VARBINARY column
+CREATE TABLE b (id INT PRIMARY KEY, v VARBINARY(16));
+INSERT INTO b VALUES (7, 0x0000C03F000000400000504000008040);
+INSERT INTO t SELECT id, v FROM b;
+DROP TABLE b;
+
+--echo # LOAD DATA ... CHARACTER SET binary
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--eval SELECT 8, 0x0000C03F000000400000504000008040 INTO OUTFILE '$MYSQLTEST_VARDIR/tmp/binary_primary_input.dat'
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--eval LOAD DATA INFILE '$MYSQLTEST_VARDIR/tmp/binary_primary_input.dat' INTO TABLE t CHARACTER SET binary (id, v)
+--remove_file $MYSQLTEST_VARDIR/tmp/binary_primary_input.dat
+
+SELECT id, BVECTOR::to_string(v) AS v FROM t ORDER BY id;
+
+--echo # A comparison and a function argument
+SELECT id FROM t WHERE v = _binary 0x0000C03F000000400000504000008040
+  ORDER BY id LIMIT 1;
+SELECT bvector_l2(_binary 0x0000C03F000000400000504000008040,
+                  BVECTOR::from_string('[1.5,2,3.25,5]')) AS d;
+
+--echo # A parameter bound as bytes, as a function argument, is not prepared
+--echo # again on EXECUTE
+PREPARE s FROM 'SELECT id, bvector_l2(v, ?) AS d FROM t WHERE id = 1';
+--let $before = query_get_value(SHOW SESSION STATUS LIKE 'Com_stmt_reprepare', Value, 1)
+SET @q = 0x0000C03F000000400000504000008040;
+EXECUTE s USING @q;
+SET @q = 0x0000C03F000000400000504000000000;
+EXECUTE s USING @q;
+SET @q = 0x0000C03F00000040000050400000C040;
+EXECUTE s USING @q;
+--let $after = query_get_value(SHOW SESSION STATUS LIKE 'Com_stmt_reprepare', Value, 1)
+--disable_query_log
+--eval SELECT $after - $before AS reprepares
+--enable_query_log
+DEALLOCATE PREPARE s;
+
+--echo # A user variable in the binary charset, stored from a procedure called
+--echo # twice
+DELIMITER |;
+CREATE PROCEDURE p(i INT, q VARBINARY(16))
+BEGIN
+  SET @q = q;
+  INSERT INTO t VALUES (i, @q);
+END|
+DELIMITER ;|
+CALL p(9, 0x0000C03F000000400000504000008040);
+CALL p(10, 0x0000C03F000000400000504000000000);
+DROP PROCEDURE p;
+
+--echo # A procedure's local variable is not converted implicitly, as for any
+--echo # custom type
+DELIMITER |;
+CREATE PROCEDURE p(i INT, q VARBINARY(16))
+BEGIN
+  INSERT INTO t VALUES (i, q);
+END|
+DELIMITER ;|
+--error ER_VILLAGESQL_GENERIC_ERROR
+CALL p(11, 0x0000C03F000000400000504000008040);
+DROP PROCEDURE p;
+SELECT id, BVECTOR::to_string(v) AS v FROM t WHERE id IN (9, 10) ORDER BY id;
+
+--echo # Text in the binary charset is read as the binary form, so it is a bad
+--echo # value unless it happens to be 16 bytes. No note names from_binary().
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+INSERT INTO t VALUES (20, _binary '[1.5,2,3.25,4]');
+SHOW WARNINGS;
+SET NAMES binary;
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+INSERT INTO t VALUES (21, '[1.5,2,3.25,4]');
+SET NAMES utf8mb4;
+PREPARE s FROM 'INSERT INTO t VALUES (?, ?)';
+SET @id = 22, @v = CAST('[1.5,2,3.25,4]' AS BINARY);
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+EXECUTE s USING @id, @v;
+SHOW WARNINGS;
+DEALLOCATE PREPARE s;
+--error ER_WRONG_VALUE
+SELECT id FROM t WHERE v = _binary '[1.5,2,3.25,4]';
+
+--echo # Text in a text charset is rejected wherever it arrives, even with the
+--echo # length of the binary form: a literal, a comparison, a function argument,
+--echo # a parameter, a VARCHAR column and LOAD DATA
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO t VALUES (24, '[1.5,2,3.25,4]');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO t VALUES (25, 'ABCDEFGHIJKLMNOP');
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT id FROM t WHERE v = '[1.5,2,3.25,4]';
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT bvector_l2(v, '[1.5,2,3.25,4]') AS d FROM t WHERE id = 1;
+PREPARE s FROM 'INSERT INTO t VALUES (?, ?)';
+SET @id = 26, @v = '[1.5,2,3.25,4]';
+--error ER_VILLAGESQL_GENERIC_ERROR
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+CREATE TABLE c (id INT PRIMARY KEY, v VARCHAR(64));
+INSERT INTO c VALUES (27, '[1.5,2,3.25,4]');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO t SELECT id, v FROM c;
+DROP TABLE c;
+--write_file $MYSQLTEST_VARDIR/tmp/binary_primary_input_text.dat
+28	[1.5,2,3.25,4]
+EOF
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--error ER_VILLAGESQL_GENERIC_ERROR
+--eval LOAD DATA INFILE '$MYSQLTEST_VARDIR/tmp/binary_primary_input_text.dat' INTO TABLE t (id, v)
+--remove_file $MYSQLTEST_VARDIR/tmp/binary_primary_input_text.dat
+
+--echo # Bytes of the wrong length
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+INSERT INTO t VALUES (23, 0x0000C03F);
+
+SELECT COUNT(*) FROM t WHERE id >= 20;
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_binary_type_test;
