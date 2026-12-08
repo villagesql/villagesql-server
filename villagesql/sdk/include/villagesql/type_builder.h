@@ -187,7 +187,7 @@ class TypeBuilder {
         nullptr,  // to_binary_vdf_name: only set via vsql's to_binary()
         nullptr,  // collect_aggregate_vdf_name: only via vsql's
                   // collect_aggregate()
-        false,    // binary_primary
+        false,    // binary_primary: only set via vsql's binary_primary()
     };
     return desc;
   }

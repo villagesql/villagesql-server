@@ -1775,6 +1775,7 @@ TEST_F(TypeContextTest, ToBinaryDecodesToBinaryCharset) {
   static auto fd = make_to_binary_fd("PAIR::to_binary", &reverse_to_binary_vdf);
   villagesql::TypeDescriptor desc = make_pair_desc(16);
   desc.set_to_binary_fn(villagesql::DecodeFunction(&fd));
+  desc.set_binary_primary(true);
   villagesql::TypeContext ctx = make_context(
       villagesql::TypeContextKey("PAIR", "test_ext", "1.0.0"), &desc);
   ASSERT_TRUE(ctx.to_binary_op().has_value());
@@ -1799,6 +1800,7 @@ TEST_F(TypeContextTest, ToBinaryOverrunIsExtensionError) {
       make_to_binary_fd("PAIR::to_binary", &over_reporting_to_binary_vdf);
   villagesql::TypeDescriptor desc = make_pair_desc(8);
   desc.set_to_binary_fn(villagesql::DecodeFunction(&fd));
+  desc.set_binary_primary(true);
   villagesql::TypeContext ctx = make_context(
       villagesql::TypeContextKey("PAIR", "test_ext", "1.0.0"), &desc);
 

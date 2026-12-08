@@ -1,0 +1,24 @@
+call mtr.add_suppression("Failed to load VEF extension");
+call mtr.add_suppression("binary_primary requires");
+# A type with a binary form registers with binary_primary
+INSTALL EXTENSION vsql_binary_type_test;
+SELECT NEGOTIATED_PROTOCOL,
+JSON_EXTRACT(REGISTRATION_JSON, '$.types[0].name') AS type_name,
+JSON_EXTRACT(REGISTRATION_JSON, '$.types[0].binary_primary') AS binary_primary,
+JSON_EXTRACT(REGISTRATION_JSON, '$.types[0].from_binary_vdf') AS from_binary,
+JSON_EXTRACT(REGISTRATION_JSON, '$.types[0].to_binary_vdf') AS to_binary
+FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'vsql_binary_type_test';
+NEGOTIATED_PROTOCOL	type_name	binary_primary	from_binary	to_binary
+6	"BVECTOR"	true	"BVECTOR::from_binary"	"BVECTOR::to_binary"
+UNINSTALL EXTENSION vsql_binary_type_test;
+# A type without a binary form cannot set binary_primary
+Creating extension bad_binary_primary using SDK...
+Created bad_binary_primary.veb
+INSTALL EXTENSION bad_binary_primary;
+ERROR HY000: Failed to install extension 'bad_binary_primary': type 'BAD_BINARY_PRIMARY' failed validation
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name = 'bad_binary_primary';
+EXTENSION_NAME
+# Verify the error log names the reason
+Found the binary_primary rejection in the error log
