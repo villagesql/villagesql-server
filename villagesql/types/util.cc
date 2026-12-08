@@ -708,6 +708,15 @@ static void ReportNoBinaryForm(const TypeContext &tc) {
       MYF(0), tc.qualified_name().c_str());
 }
 
+// Raise the error for a string in a text charset given to a type whose binary
+// form is primary. Such a type reads a string only as its binary form, so text
+// goes in only through TYPE::from_string(), as for MySQL's VECTOR.
+static void ReportTextForBinaryPrimary(const TypeContext &tc) {
+  villagesql_error(
+      "Type '%s' takes its binary form; to give text, use %s::from_string()",
+      MYF(0), tc.qualified_name().c_str(), tc.type_name().c_str());
+}
+
 // How an error message shows a value: a value in the binary charset as the hex
 // literal that writes it, so it cannot be mistaken for text; any other value as
 // MySQL shows a string. As in MySQL's own messages, a long value shows only its
@@ -727,7 +736,10 @@ static ErrConvString ErrValue(const String &value) {
 // bytes themselves; a value is read from its binary form otherwise only through
 // TYPE::from_binary(). Any other value is text, also in the binary charset: a
 // _binary string, a literal under SET NAMES binary, a parameter bound as a BLOB
-// and a VARBINARY column all carry text from clients that send it so.
+// and a VARBINARY column all carry text from clients that send it so. A type
+// whose binary form is its primary form (TypeDescriptor::binary_primary())
+// reads every value in the binary charset as its binary form instead, and
+// rejects a value in any other charset (EncodeByForm()).
 enum class ValueForm { kText, kBinary };
 
 // After the warning or error for a bad value of tc's type, push a note naming
@@ -738,7 +750,8 @@ enum class ValueForm { kText, kBinary };
 static void NoteBinaryFormHint(const TypeContext &tc, const String &value,
                                ValueForm form) {
   if (form != ValueForm::kText || !InBinaryCharset(value) ||
-      !ReadsBinaryForm(tc) || !tc.from_binary_op().has_value()) {
+      !ReadsBinaryForm(tc) || !tc.from_binary_op().has_value() ||
+      tc.descriptor()->binary_primary()) {
     return;
   }
   push_warning_printf(current_thd, Sql_condition::SL_NOTE,
@@ -750,8 +763,11 @@ static void NoteBinaryFormHint(const TypeContext &tc, const String &value,
 
 // Encode from for owner's custom type, an Item or a Field, in the given form:
 // the binary form with the type's encode from it when the type reads that form
-// (ReadsBinaryForm()), any other value converted to utf8mb4 first. Text in the
-// binary charset must be valid UTF-8, and is never read as the binary form.
+// (ReadsBinaryForm()), any other value converted to utf8mb4 first. For a type
+// whose binary form is primary (TypeDescriptor::binary_primary()), a value in
+// the binary charset is the binary form and a value in any other charset is an
+// error; for any other type a value in the binary charset is text, must be
+// valid UTF-8, and is never read as the binary form.
 // Returns the encoded String*, or nullptr with status saying why, and outcome
 // how the encode itself ended. *given is set to the value the type was given,
 // held in from or *converted, so an error message can quote the value as the
@@ -766,11 +782,20 @@ static String *EncodeByForm(Owner *owner, const String &from, ValueForm form,
     status = EncodeStatus::kOom;  // my_error already called
     return nullptr;
   }
-  const bool reads_binary_form = ReadsBinaryForm(*owner->get_type_context());
+  const TypeContext &tc = *owner->get_type_context();
+  const bool reads_binary_form = ReadsBinaryForm(tc);
+  if (form == ValueForm::kText && tc.descriptor()->binary_primary()) {
+    if (!InBinaryCharset(from)) {
+      ReportTextForBinaryPrimary(tc);
+      status = EncodeStatus::kErrorRaised;
+      return nullptr;
+    }
+    form = ValueForm::kBinary;
+  }
   String *encoded;
   if (form == ValueForm::kBinary && reads_binary_form) {
     if (!encoder->has_binary_encode()) {
-      ReportNoBinaryForm(*owner->get_type_context());
+      ReportNoBinaryForm(tc);
       status = EncodeStatus::kErrorRaised;
       return nullptr;
     }
