@@ -191,6 +191,12 @@ class Metadata_modifier {
   bool add_indexes(THD *thd, const char *db, const char *table_name,
                    const Alter_info *alter_info);
 
+  // Checks that each custom index of `table` that the statement keeps can
+  // still index the columns the statement changes: a changed key column must
+  // still be of the type its index profile names.
+  // Returns false on success, true on error.
+  bool check_kept_indexes(const Alter_info *alter_info, const TABLE *table);
+
   // Stage removal of custom indexes named in alter_info->drop_list (DROP INDEX
   // via ALTER TABLE). Looks up each dropped key in VictionaryClient and queues
   // its IndexKey and all child IndexColumnKeys for deletion.

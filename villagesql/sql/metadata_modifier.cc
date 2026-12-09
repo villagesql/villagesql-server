@@ -140,6 +140,28 @@ static const EntryType *resolve_unique_descriptor(const Map &map,
   return matches[0];
 }
 
+// Returns true and reports an error if a column of type col_type_name in
+// extension col_ext_name (both empty if the column is not of a custom type)
+// cannot be indexed with `profile`.
+static bool check_profile_column_type(const char *field_name,
+                                      const std::string &col_type_name,
+                                      const std::string &col_ext_name,
+                                      const IndexProfileDescriptor &profile) {
+  if (!col_type_name.empty() &&
+      canonical_type_name(col_type_name) ==
+          canonical_type_name(profile.type_name()) &&
+      canonical_extension_name(col_ext_name) ==
+          canonical_extension_name(profile.type_ref().extension_name()))
+    return false;
+  villagesql_error(
+      "Column '%s' is not of type '%s' (extension '%s') required by index "
+      "profile '%s'",
+      MYF(0), field_name, profile.type_name().c_str(),
+      profile.type_ref().extension_name().c_str(),
+      profile.profile_name().c_str());
+  return true;
+}
+
 // Finds the default profile registered for (col_type, index_type) pair and
 // sets out_* on success. Returns true and sets a villagesql_error if the column
 // type cannot be determined or no default profile is registered for the pair.
@@ -339,20 +361,9 @@ bool Metadata_modifier::add_indexes(THD *thd [[maybe_unused]], const char *db,
               }
             }
           }
-          if (col_type_name.empty() ||
-              canonical_type_name(col_type_name) !=
-                  canonical_type_name(prof_desc->type_name()) ||
-              canonical_extension_name(col_ext_name) !=
-                  canonical_extension_name(
-                      prof_desc->type_ref().extension_name())) {
-            villagesql_error(
-                "Column '%s' is not of type '%s' (extension '%s') required"
-                " by index profile '%s'",
-                MYF(0), field_name, prof_desc->type_name().c_str(),
-                prof_desc->type_ref().extension_name().c_str(),
-                profile_name.c_str());
+          if (check_profile_column_type(field_name, col_type_name, col_ext_name,
+                                        *prof_desc))
             return true;
-          }
           // TODO(villagesql-indexing): Validate that the requested sort
           // direction (kp->is_ascending()) is supported by
           // prof_desc->ordering(). Return an error if the profile's ordering
@@ -821,6 +832,48 @@ bool Metadata_modifier::alter_columns(THD *thd [[maybe_unused]],
           field.custom_type_context->extension_version(),
           field.custom_type_context->type_name(),
           field.custom_type_context->parameters().to_json());
+    }
+  }
+  return false;
+}
+
+bool Metadata_modifier::check_kept_indexes(const Alter_info *alter_info,
+                                           const TABLE *table) {
+  const TABLE_SHARE *share = table->s;
+  for (uint k = 0; k < share->keys; k++) {
+    const KEY &key = share->key_info[k];
+    if (key.custom_index_context == nullptr) continue;
+
+    bool dropped = false;
+    for (const Alter_drop *drop : alter_info->drop_list) {
+      if (drop->type == Alter_drop::KEY &&
+          canonical_index_name(drop->name) == canonical_index_name(key.name)) {
+        dropped = true;
+        break;
+      }
+    }
+    if (dropped) continue;
+
+    for (uint i = 0; i < key.user_defined_key_parts; i++) {
+      const KEY_PART_INFO &key_part = key.key_part[i];
+      const IndexProfileDescriptor *profile = key_part.custom_index_profile;
+      if (profile == nullptr) continue;
+      const char *old_name = share->field[key_part.fieldnr - 1]->field_name;
+      // The column as this statement changes it, if it does.
+      for (const Create_field &field : alter_info->create_list) {
+        if (field.change == nullptr ||
+            !column_names_equal(field.change, old_name))
+          continue;
+        std::string col_type_name, col_ext_name;
+        if (field.custom_type_context != nullptr) {
+          col_type_name = field.custom_type_context->type_name();
+          col_ext_name = field.custom_type_context->extension_name();
+        }
+        if (check_profile_column_type(field.field_name, col_type_name,
+                                      col_ext_name, *profile))
+          return true;
+        break;
+      }
     }
   }
   return false;
@@ -1458,6 +1511,10 @@ bool Metadata_modifier::process_alter(THD *thd,
       renaming_table ? alter_info->new_table_name.str : table_name;
 
   if (custom_modifier.add_indexes(thd, new_db, new_table_name, alter_info)) {
+    return true;
+  }
+
+  if (custom_modifier.check_kept_indexes(alter_info, table_list->table)) {
     return true;
   }
 

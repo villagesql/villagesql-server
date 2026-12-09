@@ -1,0 +1,76 @@
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_index_test;
+INSTALL EXTENSION vsql_ext_index_test;
+# --- An in-row custom type ---
+CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector, n INT,
+INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw));
+INSERT INTO t1 VALUES (1, '[1,2,3,4]', 1), (2, NULL, 2);
+ALTER TABLE t1 MODIFY a VARBINARY(16);
+ERROR HY000: Column 'a' is not of type 'dummy_type_vector' (extension 'vsql_index_test') required by index profile 'dummy_profile_hnsw_l2'
+ALTER TABLE t1 MODIFY a VARCHAR(64);
+ERROR HY000: Column 'a' is not of type 'dummy_type_vector' (extension 'vsql_index_test') required by index profile 'dummy_profile_hnsw_l2'
+ALTER TABLE t1 MODIFY a BLOB;
+ERROR HY000: Column 'a' is not of type 'dummy_type_vector' (extension 'vsql_index_test') required by index profile 'dummy_profile_hnsw_l2'
+ALTER TABLE t1 CHANGE a b VARBINARY(16);
+ERROR HY000: Column 'b' is not of type 'dummy_type_vector' (extension 'vsql_index_test') required by index profile 'dummy_profile_hnsw_l2'
+ALTER TABLE t1 MODIFY a INT;
+ERROR HY000: Cannot convert custom type column 'a' to non-string type
+# The same type, and a change to another column, keep the index
+ALTER TABLE t1 MODIFY a dummy_type_vector COMMENT 'kept';
+ALTER TABLE t1 MODIFY n BIGINT;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id` int NOT NULL,
+  `a` vsql_index_test.dummy_type_vector DEFAULT NULL COMMENT 'kept',
+  `n` bigint DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, a, n FROM t1 ORDER BY id;
+id	a	n
+1	[0,0,0,0]	1
+2	NULL	2
+INSERT INTO t1 VALUES (3, NULL, 3);
+SELECT COUNT(*) FROM t1;
+COUNT(*)
+3
+DROP TABLE t1;
+# Dropping the index in the same statement allows another type
+CREATE TABLE t2 (id INT PRIMARY KEY, a dummy_type_vector,
+INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw));
+INSERT INTO t2 VALUES (1, NULL);
+ALTER TABLE t2 DROP INDEX idx_a, MODIFY a VARBINARY(16);
+SHOW CREATE TABLE t2;
+Table	Create Table
+t2	CREATE TABLE `t2` (
+  `id` int NOT NULL,
+  `a` varbinary(16) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+DROP TABLE t2;
+# --- A custom type with column storage ---
+CREATE TABLE t3 (id INT PRIMARY KEY, a ext_index_wide_blob,
+INDEX idx_a (a ext_index_default) USING EXTENDED(ext_index));
+INSERT INTO t3 (id) VALUES (1), (2);
+ALTER TABLE t3 MODIFY a VARBINARY(64);
+ERROR HY000: Column 'a' is not of type 'ext_index_wide_blob' (extension 'vsql_ext_index_test') required by index profile 'ext_index_default'
+ALTER TABLE t3 MODIFY a TEXT;
+ERROR HY000: Column 'a' is not of type 'ext_index_wide_blob' (extension 'vsql_ext_index_test') required by index profile 'ext_index_default'
+SHOW CREATE TABLE t3;
+Table	Create Table
+t3	CREATE TABLE `t3` (
+  `id` int NOT NULL,
+  `a` vsql_ext_index_test.ext_index_wide_blob DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_a` (`a` `vsql_ext_index_test`.`ext_index_default`) USING EXTENDED(`vsql_ext_index_test`.`ext_index`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+INSERT INTO t3 (id) VALUES (3);
+SELECT COUNT(*) FROM t3;
+COUNT(*)
+3
+DROP TABLE t3;
+UNINSTALL EXTENSION vsql_ext_index_test;
+UNINSTALL EXTENSION vsql_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
