@@ -1,0 +1,31 @@
+call mtr.add_suppression("built against the dev ABI");
+# With the variable OFF, a dev ABI extension is refused
+SET PERSIST vsql_allow_preview_extensions = OFF;
+INSTALL EXTENSION vsql_noop_test;
+ERROR HY000: Failed to load VEF extension 'vsql_noop_test': extension is built against the dev ABI but vsql_allow_preview_extensions is OFF
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name = 'vsql_noop_test';
+COUNT(*)
+0
+# With the variable ON, it installs at the dev protocol
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_noop_test;
+SELECT NEGOTIATED_PROTOCOL = @@villagesql_vef_server_protocol AS is_dev
+FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'vsql_noop_test';
+is_dev
+1
+# SET ... = OFF is rejected while a dev ABI extension is installed
+SET PERSIST vsql_allow_preview_extensions = OFF;
+ERROR HY000: Cannot set vsql_allow_preview_extensions = OFF while preview extensions are installed. Uninstall all preview extensions first.
+# Starting with the variable OFF fails, as for any installed extension
+# that cannot load
+RESET PERSIST vsql_allow_preview_extensions;
+Pattern "extension is built against the dev ABI but vsql_allow_preview_extensions is OFF" found
+# Starting with the variable ON loads it again
+# restart
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'vsql_noop_test';
+COUNT(*)
+1
+UNINSTALL EXTENSION vsql_noop_test;

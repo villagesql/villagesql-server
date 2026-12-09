@@ -36,6 +36,7 @@
 --echo # Copy VEB to server's VEB directory
 --exec cp $test_dir/build/abi_v5_test.veb $veb_dir/
 
+--let $released_protocol = 1
 --source abi_v5_test_logic.inc
 
 # Built against the stable SDK, the extension registers protocol 5.

@@ -1,0 +1,46 @@
+# Test that vsql_allow_preview_extensions covers extensions built against the
+# dev ABI, even when they use no preview capabilities. vsql_noop_test is built
+# with the dev SDK and declares nothing. Released protocols need no opt-in,
+# which the abi_v5 suite covers.
+
+call mtr.add_suppression("built against the dev ABI");
+
+--echo # With the variable OFF, a dev ABI extension is refused
+SET PERSIST vsql_allow_preview_extensions = OFF;
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION vsql_noop_test;
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name = 'vsql_noop_test';
+
+--echo # With the variable ON, it installs at the dev protocol
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_noop_test;
+SELECT NEGOTIATED_PROTOCOL = @@villagesql_vef_server_protocol AS is_dev
+FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'vsql_noop_test';
+
+--echo # SET ... = OFF is rejected while a dev ABI extension is installed
+--error ER_VILLAGESQL_GENERIC_ERROR
+SET PERSIST vsql_allow_preview_extensions = OFF;
+
+--echo # Starting with the variable OFF fails, as for any installed extension
+--echo # that cannot load
+RESET PERSIST vsql_allow_preview_extensions;
+let SEARCH_FILE = $MYSQLTEST_VARDIR/log/dev_abi_opt_in_start.err;
+--error 0,1
+--remove_file $SEARCH_FILE
+--source include/shutdown_mysqld.inc
+# 42: under ASan the abort exits before sys-var teardown, so LSAN reports the
+# harmless leak and forces exitcode=42.
+--error 1,42
+--exec $MYSQLD_CMD --vsql-allow-preview-extensions=OFF --log-error=$SEARCH_FILE
+let SEARCH_PATTERN = extension is built against the dev ABI but vsql_allow_preview_extensions is OFF;
+--source include/search_pattern.inc
+--remove_file $SEARCH_FILE
+
+--echo # Starting with the variable ON loads it again
+--source include/start_mysqld.inc
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'vsql_noop_test';
+
+UNINSTALL EXTENSION vsql_noop_test;
