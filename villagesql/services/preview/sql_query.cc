@@ -15,6 +15,7 @@
 
 #include "villagesql/services/preview/sql_query.h"
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -23,9 +24,12 @@
 #include "mysql/service_command.h"
 #include "mysql/service_srv_session.h"
 #include "mysql/strings/m_ctype.h"
+#include "mysql_com.h"
+#include "mysqld_error.h"
 #include "sql/sql_class.h"
 #include "sql/sql_error.h"
 #include "sql/srv_session.h"
+#include "sql_string.h"
 #include "villagesql/include/error.h"
 #include "villagesql/services/preview/thread_worker.h"
 
@@ -68,6 +72,7 @@ struct vef_sql_result_t {
 // static_cast from void*.
 struct CtxBase {
   vef_sql_result_t *result{nullptr};
+  bool conversion_failed{false};
 };
 
 // Context for the streaming for_each_row path.
@@ -85,7 +90,37 @@ struct ForEachCtx : CtxBase {
   std::vector<unsigned long> row_lengths;
 };
 
+namespace {
+// Charset of the text cells returned to extensions, like a client's
+// character_set_results.
+const CHARSET_INFO *const kResultCharset = &my_charset_utf8mb4_bin;
+}  // namespace
+
 namespace villagesql::services {
+
+QueryTextStatus copy_query_result_text(const char *value, size_t length,
+                                       const CHARSET_INFO *cs,
+                                       std::string *out) {
+  String converted;
+  if (cs != nullptr && cs != &my_charset_bin) {
+    const String source(value, length, cs);
+    if (!source.is_valid_string(cs)) return QueryTextStatus::kInvalid;
+    // A valid value in the result charset, under any collation, needs no
+    // conversion.
+    if (cs->cset != kResultCharset->cset) {
+      uint errors = 0;
+      if (converted.copy(value, length, cs, kResultCharset, &errors))
+        return QueryTextStatus::kOutOfMemory;
+      if (errors != 0) return QueryTextStatus::kInvalid;
+      value = converted.ptr();
+      length = converted.length();
+    }
+  }
+  // TODO(villagesql-production): Figure out how to handle a possible
+  // std::bad_alloc.
+  out->assign(value, length);
+  return QueryTextStatus::kOk;
+}
 
 namespace {
 
@@ -140,12 +175,42 @@ static int cb_get_null(void *ctx) {
   return 0;
 }
 
+static int copy_result_text(CtxBase *ctx, const char *value, size_t length,
+                            const CHARSET_INFO *cs, std::string *out) {
+  const auto status = copy_query_result_text(value, length, cs, out);
+  if (status == QueryTextStatus::kOk) return 0;
+
+  // The server stops the query when a callback fails, and expects the error in
+  // its diagnostics area. It then reports the error through cb_handle_error.
+  // An allocation failure has already been reported by the allocator.
+  ctx->conversion_failed = true;
+  if (status == QueryTextStatus::kInvalid) {
+    // As MySQL does for this error, show up to 3 bytes from the first invalid
+    // one. A value that is well formed but has no utf8mb4 equivalent is shown
+    // whole.
+    size_t valid_length = 0;
+    bool length_error = false;
+    if (validate_string(cs, value, length, &valid_length, &length_error)) {
+      char hex[7];
+      octet2hex(
+          hex, value + valid_length,
+          static_cast<unsigned>(std::min<size_t>(length - valid_length, 3)));
+      my_error(ER_INVALID_CHARACTER_STRING, MYF(0), cs->csname, hex);
+    } else {
+      const ErrConvString err(value, length, cs);
+      my_error(ER_INVALID_CHARACTER_STRING, MYF(0), cs->csname, err.ptr());
+    }
+  }
+  return 1;
+}
+
 static int cb_get_string(void *ctx, const char *value, size_t length,
-                         const CHARSET_INFO *) {
+                         const CHARSET_INFO *cs) {
   auto *c = static_cast<ExecCtx *>(ctx);
   auto &row = c->result->rows.back();
   if (c->col_idx < row.size()) {
-    row[c->col_idx].value.assign(value, length);
+    if (copy_result_text(c, value, length, cs, &row[c->col_idx].value))
+      return 1;
     row[c->col_idx].is_null = false;
     ++c->col_idx;
   }
@@ -307,10 +372,11 @@ static int fe_get_null(void *ctx) {
 }
 
 static int fe_get_string(void *ctx, const char *value, size_t length,
-                         const CHARSET_INFO *) {
+                         const CHARSET_INFO *cs) {
   auto *c = static_cast<ForEachCtx *>(ctx);
   if (c->col_idx < c->num_columns) {
-    c->values[c->col_idx].assign(value, length);
+    if (copy_result_text(c, value, length, cs, &c->values[c->col_idx]))
+      return 1;
     c->is_null[c->col_idx] = false;
     ++c->col_idx;
   }
@@ -430,6 +496,7 @@ static vef_sql_result_t *sql_execute(vef_sql_session_t *session,
                               &my_charset_utf8mb4_general_ci, &kCallbacks,
                               CS_TEXT_REPRESENTATION, &ctx);
 
+  if (ctx.conversion_failed) result->rows.clear();
   collect_warnings(session->handle->thd, result.get());
 
   return result.release();
