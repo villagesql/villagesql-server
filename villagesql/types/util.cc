@@ -27,6 +27,7 @@
 #include "my_alloc.h"
 #include "my_base.h"
 #include "mysql/components/services/log_builtins.h"
+#include "mysql_com.h"
 #include "mysqld_error.h"
 #include "sql/create_field.h"
 #include "sql/dd/cache/dictionary_client.h"
@@ -2622,6 +2623,25 @@ vef_type_id InferArgTypeId(const Item *item) {
 
 const CHARSET_INFO *VdfValueCharset(vef_type_id id) {
   return id == VEF_TYPE_STRING ? &my_charset_utf8mb4_bin : &my_charset_bin;
+}
+
+void ReportInvalidCharacterString(const CHARSET_INFO *cs, const char *s,
+                                  size_t length) {
+  size_t valid_length = 0;
+  bool length_error = false;
+  if (validate_string(cs, s, length, &valid_length, &length_error)) {
+    // As MySQL does for this error, show up to 3 bytes from the first invalid
+    // one.
+    char hex[7];
+    octet2hex(
+        hex, s + valid_length,
+        static_cast<unsigned>(std::min<size_t>(length - valid_length, 3)));
+    my_error(ER_INVALID_CHARACTER_STRING, MYF(0), cs->csname, hex);
+    return;
+  }
+  // Well formed, but with a character that has no utf8mb4 equivalent.
+  const ErrConvString err(s, length, cs);
+  my_error(ER_INVALID_CHARACTER_STRING, MYF(0), cs->csname, err.ptr());
 }
 
 String *ReadVdfValue(vef_type_id id, Item *arg, String *buffer) {

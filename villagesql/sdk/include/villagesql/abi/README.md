@@ -52,7 +52,10 @@ A `VEF_TYPE_STRING` value is text in utf8mb4. From `VEF_PROTOCOL_5`, the server
 converts a STRING argument from whatever charset it is in; an argument in the
 binary charset must already be valid UTF-8, or the statement fails. An
 extension at an older protocol gets an argument's bytes as they are. A STRING
-result must be utf8mb4, and the server labels it `utf8mb4_bin`.
+result must be utf8mb4, and the server labels it `utf8mb4_bin`. From
+`VEF_PROTOCOL_5`, a VDF's STRING result that is not valid utf8mb4 fails the
+statement with `ER_INVALID_CHARACTER_STRING`; an extension at an older protocol
+has its result's bytes passed on as they are.
 
 A `VEF_TYPE_BINARY` value (protocol >= `VEF_PROTOCOL_5`) is raw bytes. A BINARY
 argument arrives exactly as the caller supplied it, whatever its charset, and a

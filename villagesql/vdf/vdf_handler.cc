@@ -829,6 +829,14 @@ String *vdf_handler::val_str(String *str, String *save_str,
                   : reinterpret_cast<char *>(result.binary_buf);
       } else {
         res = result.alt_str_buf ? *result.alt_str_buf : result.str_buf;
+        // A STRING result must be utf8mb4. An extension built before
+        // VEF_PROTOCOL_5 had no BINARY type, so its result's bytes pass
+        // through.
+        if (m_udf->vdf_protocol >= VEF_PROTOCOL_5 &&
+            !String(res, result.actual_len, charset).is_valid_string(charset)) {
+          ReportInvalidCharacterString(charset, res, result.actual_len);
+          return nullptr;
+        }
       }
       return result_string(res, result.actual_len, str, save_str, charset);
     }
