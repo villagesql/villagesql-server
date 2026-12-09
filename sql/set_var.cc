@@ -592,6 +592,8 @@ bool throw_bounds_warning(THD *thd, const char *name, bool fixed, double v) {
 }
 
 const CHARSET_INFO *sys_var::charset(THD *thd) {
+  // VillageSQL: a component-declared value charset takes precedence.
+  if (m_value_charset != nullptr) return m_value_charset;
   return is_os_charset ? thd->variables.character_set_filesystem
                        : system_charset_info;
 }

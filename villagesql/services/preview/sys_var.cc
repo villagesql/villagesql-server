@@ -36,6 +36,7 @@
 #include "sql/auth/auth_common.h"
 #include "sql/auth/sql_security_ctx.h"
 #include "sql/persisted_variable.h"
+#include "sql/server_component/component_sys_var_service_imp.h"
 #include "sql/sql_class.h"
 #include "sql/sql_lex.h"
 #include "sql/sql_plugin_var.h"
@@ -393,7 +394,9 @@ class ExtensionSetThd {
 // accepts only INT_RESULT, so this path would reject even a well-formed "42".
 static bool sys_var_set(const char *component_name, const char *name,
                         const char *scope, const char *val) {
-  if (val == nullptr) return true;
+  if (val == nullptr || !String(val, strlen(val), &my_charset_utf8mb4_bin)
+                             .is_valid_string(&my_charset_utf8mb4_bin))
+    return true;
 
   // An unregistered name is refused, and so is an INT variable: it cannot be
   // set from a string and belongs to sys_var_set_int().
@@ -425,7 +428,7 @@ static bool sys_var_set(const char *component_name, const char *name,
           !str_conv->convert_from_buffer(&h_name, name, strlen(name),
                                          "utf8mb3") &&
           !str_conv->convert_from_buffer(&h_value, val, strlen(val),
-                                         "utf8mb3")) {
+                                         "utf8mb4")) {
         std::lock_guard<std::mutex> set_lock(g_extension_set_mutex);
         ExtensionSetThd set_thd;
         if (set_thd.get() != nullptr)
@@ -504,15 +507,6 @@ bool on_populate_sys_var(const PopulateContext &ctx,
   PluginRegistry registry;
   if (!registry.is_valid()) {
     error_message = "on_populate_sys_var: failed to acquire registry";
-    LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
-    return true;
-  }
-
-  my_service<SERVICE_TYPE(component_sys_variable_register)> reg_svc(
-      "component_sys_variable_register", registry);
-  if (!reg_svc.is_valid()) {
-    error_message =
-        "on_populate_sys_var: component_sys_variable_register unavailable";
     LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
     return true;
   }
@@ -645,9 +639,11 @@ bool on_populate_sys_var(const PopulateContext &ctx,
     DBUG_EXECUTE_IF("villagesql_fail_register_second_sys_var",
                     { inject_failure = (i == 1); });
     if (inject_failure ||
-        reg_svc->register_variable(extension_name.c_str(), v->name, flags,
-                                   v->comment ? v->comment : "", nullptr,
-                                   update_fn, check_arg, value_ptr)) {
+        mysql_component_sys_variable_imp::register_variable_with_charset(
+            extension_name.c_str(), v->name, flags,
+            v->comment ? v->comment : "", nullptr, update_fn, check_arg,
+            value_ptr,
+            v->type == VEF_VAR_STR ? &my_charset_utf8mb4_bin : nullptr)) {
       // This variable never registered, so drop its entry before the rollback
       // below, which unregisters by name. release_kept_vars() above left no
       // other entry under this name.
