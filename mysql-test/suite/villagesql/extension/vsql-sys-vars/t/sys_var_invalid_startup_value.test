@@ -1,8 +1,6 @@
 # A startup value for an extension string variable that is not valid UTF-8
 # fails the extension load, which fails server startup.
 
---source include/have_debug.inc
-
 # The failed startup logs these on purpose.
 call mtr.add_suppression("is not valid utf8mb4");
 call mtr.add_suppression("Failed to register system variable");
