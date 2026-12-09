@@ -116,6 +116,8 @@ QueryTextStatus copy_query_result_text(const char *value, size_t length,
       length = converted.length();
     }
   }
+  // TODO(villagesql-production): Figure out how to handle a possible
+  // std::bad_alloc.
   out->assign(value, length);
   return QueryTextStatus::kOk;
 }
