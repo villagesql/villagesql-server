@@ -582,8 +582,8 @@ bool mysql_component_sys_variable_imp::register_variable_with_charset(
       if (initial != nullptr && !String(initial, strlen(initial), value_charset)
                                      .is_valid_string(value_charset)) {
         LogVSQL(ERROR_LEVEL,
-                "Initial value of system variable '%s' is not valid %s",
-                var_name, value_charset->csname);
+                "Initial value of system variable '%s.%s' is not valid %s",
+                component_name, var_name, value_charset->csname);
         if (opts) my_cleanup_options(opts);
         goto end;
       }
