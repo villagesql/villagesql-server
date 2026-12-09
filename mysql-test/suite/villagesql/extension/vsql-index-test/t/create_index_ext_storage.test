@@ -3,7 +3,6 @@
 # value, so creation should succeed. Regression test for
 # https://github.com/villagesql/villagesql-server/issues/1034.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_ext_index_test;
 
 --echo # --- Case 1: inline index on a wide externally-stored column ---
@@ -27,5 +26,3 @@ DROP TABLE t1;
 DROP TABLE t2;
 
 UNINSTALL EXTENSION vsql_ext_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -4,8 +4,6 @@
 
 --let $slow_log = $MYSQLTEST_VARDIR/tmp/vsql_slow_ddl.log
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 --error 0,1
 --remove_file $slow_log
 
@@ -51,8 +49,5 @@ SET GLOBAL vsql_slow_query_log.enabled = OFF;
 --exec sh -c "grep -c 'REVOKE SELECT' $slow_log; true"
 
 UNINSTALL EXTENSION vsql_slow_query_log;
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
 
 --remove_file $slow_log

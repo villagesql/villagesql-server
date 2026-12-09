@@ -2,7 +2,6 @@
 # Inline index options use the same grammar paths as standalone CREATE INDEX.
 # A failed CREATE TABLE leaves no table behind.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 # Inline USING EXTENDED -- unqualified type name
@@ -70,5 +69,3 @@ SHOW CREATE TABLE t8;
 DROP TABLE t8;
 
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -13,8 +13,6 @@
 call mtr.add_suppression("Could not unregister .* variable");
 call mtr.add_suppression("Keeping extension .* loaded: some of its capabilities");
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 --echo # Shutdown with variables that cannot be unregistered
 INSTALL EXTENSION vsql_config_vars_test;
 INSTALL EXTENSION vsql_session_var_test;
@@ -40,6 +38,4 @@ UNINSTALL EXTENSION vsql_session_var_test;
 UNINSTALL EXTENSION vsql_usage_counter;
 --remove_file $MYSQL_TMP_DIR/vsql_config_vars_test.marker
 
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
 --source include/wait_until_count_sessions.inc

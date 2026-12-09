@@ -1,4 +1,5 @@
 call mtr.add_suppression("vsql_allow_preview_extensions");
+SET PERSIST vsql_allow_preview_extensions = OFF;
 # A load that fails after vef_register runs neither hook: preview
 # capabilities are off, so the load fails between vef_register and the
 # point where on_init would run
@@ -39,5 +40,4 @@ RESET PERSIST vsql_config_vars_test.label;
 # UNINSTALL runs on_deinit the same way
 UNINSTALL EXTENSION vsql_config_vars_test;
 on_deinit label=configured
-SET PERSIST vsql_allow_preview_extensions = OFF;
 RESET PERSIST vsql_allow_preview_extensions;

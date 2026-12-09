@@ -2,7 +2,6 @@
 # Verifies that add_calls and null_calls increment correctly and are
 # gone after uninstall.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_usage_counter;
 
 --echo # Both counters start at zero
@@ -50,6 +49,3 @@ UNINSTALL EXTENSION vsql_usage_counter;
 SELECT COUNT(*) = 0 AS no_status_vars_after_uninstall
 FROM performance_schema.global_status
 WHERE VARIABLE_NAME LIKE 'vsql_usage_counter.%';
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

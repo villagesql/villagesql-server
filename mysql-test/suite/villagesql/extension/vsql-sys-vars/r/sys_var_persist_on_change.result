@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_range_clamp_test;
 # Defaults
 SELECT @@global.vsql_range_clamp_test.min_setting;
@@ -27,5 +26,3 @@ SELECT @@global.vsql_range_clamp_test.max_setting;
 200
 RESET PERSIST vsql_range_clamp_test.min_setting;
 UNINSTALL EXTENSION vsql_range_clamp_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -7,7 +7,6 @@
 #   dummy_profile_hnsw_desc - DESC
 #   dummy_profile_hnsw_none - NONE (unordered)
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 CREATE TABLE src (id INT PRIMARY KEY,
@@ -30,5 +29,3 @@ ALTER TABLE dst FORCE;
 
 DROP TABLE dst, src;
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

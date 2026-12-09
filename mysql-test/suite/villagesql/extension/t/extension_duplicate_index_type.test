@@ -7,8 +7,6 @@
 call mtr.add_suppression("Failed to load VEF extension");
 call mtr.add_suppression("already exists");
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 --let $extension_name = dup_index_type
 --let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/dup_index_type.cc
 --let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/index_build_common.h
@@ -21,6 +19,3 @@ INSTALL EXTENSION dup_index_type;
 --echo # Verify extension was NOT installed.
 SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS
 WHERE extension_name = 'dup_index_type';
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -14,7 +14,6 @@
 #   DROP TABLE
 #   SHOW CREATE TABLE rendering of all of the above
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 --echo # --- Initial state: empty ---
@@ -143,5 +142,3 @@ DROP TABLE t_roundtrip;
 --source include/villagesql/query_custom_indexes.inc
 
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

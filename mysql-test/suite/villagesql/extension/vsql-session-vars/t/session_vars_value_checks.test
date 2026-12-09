@@ -2,8 +2,6 @@
 # clamping and type checking. Per-session semantics and access paths are
 # covered by session_vars_basic.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 INSTALL EXTENSION vsql_session_var_test;
 
 # Reset this connection's session values to their defaults so the reads below
@@ -24,6 +22,3 @@ SELECT @@session.vsql_session_var_test.session_int_var;
 SET SESSION vsql_session_var_test.session_int_var = "hello";
 
 UNINSTALL EXTENSION vsql_session_var_test;
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

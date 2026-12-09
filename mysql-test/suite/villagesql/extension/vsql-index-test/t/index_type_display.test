@@ -8,7 +8,6 @@
 # are checked here. A plain B-tree on the same table must still report BTREE.
 #
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 CREATE TABLE t1 (
@@ -48,5 +47,3 @@ ORDER BY INDEX_NAME;
 DROP TABLE t1;
 
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
