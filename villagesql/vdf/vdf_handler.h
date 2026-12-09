@@ -80,6 +80,8 @@ class vdf_handler {
   char *m_resolved_result_buffer{nullptr};
   size_t m_resolved_result_buffer_size{0};
   char *m_error_msg{nullptr};
+  // True once this statement is ready to call the VDF, after its prerun if it
+  // has one. cleanup() then runs postrun, if any.
   bool m_active{false};
   // True once fix_fields has run prerun, or the function has none. False only
   // when fix_fields deferred prerun, at a first PREPARE.
@@ -108,6 +110,19 @@ class vdf_handler {
 
   // Call the VDF's postrun function, if any, and clear user_data.
   void RunPostrun();
+
+  // Call the VDF's prerun function and keep the user_data it returns. The
+  // function must have a prerun. Returns true on error. Sets *needs_postrun
+  // to true once prerun has succeeded, so that its state gets a postrun even
+  // if a later step here fails.
+  bool RunPrerun(THD *thd, bool *needs_postrun);
+
+  // A generated column, DEFAULT or CHECK constraint expression is resolved
+  // once, when its table is opened, and the same handler is used by every
+  // statement on the table. cleanup() ran postrun at the end of the previous
+  // statement, so run prerun again before the first row of the current
+  // statement. Returns true on error.
+  bool MaybeRerunPrerun();
 };
 
 // A statement that calls a VDF can be prepared again at EXECUTE. Preparing
