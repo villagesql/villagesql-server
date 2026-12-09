@@ -4069,7 +4069,14 @@ dberr_t row_drop_table_for_mysql(const char *name, trx_t *trx, bool nonatomic,
       dict_drop_temporary_table_index(index, page);
     }
   }
+  // VillageSQL: Release dictionary mutex for DDL logging.
+  if (!table->is_temporary()) {
+    dict_sys_mutex_exit();
+  }
   err = villagesql::innodb::Custom_column::drop(table, trx->id);
+  if (!table->is_temporary()) {
+    dict_sys_mutex_enter();
+  }
 
   if (err != DB_SUCCESS) {
     goto funct_exit;

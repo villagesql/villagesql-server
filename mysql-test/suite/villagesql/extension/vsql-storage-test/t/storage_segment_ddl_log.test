@@ -1,0 +1,176 @@
+# DDL logging of storage segments created and dropped by an extension.
+#
+# A STORED_INT column creates a segment through the storage API when its table
+# is created, and drops it when the table is dropped. The tables here live in
+# a general tablespace, as the segments of a file-per-table tablespace are not
+# freed on DROP TABLE.
+#
+#   CREATE TABLE crash after the log was written -> rolled back, segments freed
+#   DROP TABLE crash before commit               -> rolled back, data intact
+#   DROP TABLE crash after commit, before post
+#   DDL                                          -> segments freed by replay
+#
+# innodb_print_ddl_logs makes the replay of a FREE SEGMENTS record visible in
+# the error log, where the test counts them. The count is cumulative over the
+# restarts of this test and relative to the log content at its start.
+
+--source include/have_debug.inc
+--source include/not_valgrind.inc
+--source include/not_crashrep.inc
+
+# Start from a freshly restarted server so that the crashes do not discard
+# information accumulated by preceding tests sharing this mysqld.
+--source include/restart_mysqld.inc
+
+# The error log is not reset between runs or tests sharing this mysqld, so
+# the replays are counted relative to the number already in the log.
+--perl
+use strict;
+my $dir = $ENV{MYSQLTEST_VARDIR};
+my $n = 0;
+open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
+while (<$fh>) { $n++ if /DDL log replay : \[DDL record: FREE SEGMENTS/; }
+close($fh);
+open(my $bf, ">", "$dir/tmp/free_segments_replay_base.txt") or die $!;
+print $bf "$n\n";
+close($bf);
+EOF
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_storage_test;
+CREATE TABLESPACE ts1 ADD DATAFILE 'ts1.ibd';
+
+--echo # The DDL log is empty
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+
+--echo #
+--echo # Committed create and drop leave nothing in the DDL log
+--echo #
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+INSERT INTO t1 VALUES (1, '111'), (2, '222');
+SELECT id, n FROM t1 ORDER BY id;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+DROP TABLE t1;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+
+--echo #
+--echo # Crash during CREATE TABLE after the segments were logged: the table is
+--echo # rolled back and the segments are freed by the replay.
+--echo #
+--source include/expect_crash.inc
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_after_free_segments_log_1';
+--error CR_SERVER_LOST
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SHOW TABLES LIKE 't1';
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+
+--perl
+use strict;
+my $dir = $ENV{MYSQLTEST_VARDIR};
+my $n = 0;
+open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
+while (<$fh>) { $n++ if /DDL log replay : \[DDL record: FREE SEGMENTS/; }
+close($fh);
+open(my $bf, "<", "$dir/tmp/free_segments_replay_base.txt") or die $!;
+my $base = <$bf>;
+close($bf);
+chomp($base);
+print "FREE SEGMENTS replays since start: ", $n - $base, "\n";
+EOF
+
+--echo # The tablespace is usable and the table can be created again
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+INSERT INTO t1 VALUES (1, '111'), (2, '222');
+SELECT id, n FROM t1 ORDER BY id;
+
+--echo #
+--echo # Crash during DROP TABLE before it commits: the drop is rolled back and
+--echo # the segments are not freed, so the data is intact and nothing is
+--echo # replayed.
+--echo #
+--source include/expect_crash.inc
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_before_drop_log_1';
+--error CR_SERVER_LOST
+DROP TABLE t1;
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SELECT id, n FROM t1 ORDER BY id;
+CHECK TABLE t1;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+
+--perl
+use strict;
+my $dir = $ENV{MYSQLTEST_VARDIR};
+my $n = 0;
+open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
+while (<$fh>) { $n++ if /DDL log replay : \[DDL record: FREE SEGMENTS/; }
+close($fh);
+open(my $bf, "<", "$dir/tmp/free_segments_replay_base.txt") or die $!;
+my $base = <$bf>;
+close($bf);
+chomp($base);
+print "FREE SEGMENTS replays since start: ", $n - $base, "\n";
+EOF
+
+--echo #
+--echo # Crash after DROP TABLE committed, before the post DDL step: the
+--echo # segments are freed by the replay at startup.
+--echo #
+--source include/expect_crash.inc
+SET SESSION debug = '+d,ddl_log_before_post_ddl';
+--error CR_SERVER_LOST
+DROP TABLE t1;
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SHOW TABLES LIKE 't1';
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+
+--perl
+use strict;
+my $dir = $ENV{MYSQLTEST_VARDIR};
+my $n = 0;
+open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
+while (<$fh>) { $n++ if /DDL log replay : \[DDL record: FREE SEGMENTS/; }
+close($fh);
+open(my $bf, "<", "$dir/tmp/free_segments_replay_base.txt") or die $!;
+my $base = <$bf>;
+close($bf);
+chomp($base);
+print "FREE SEGMENTS replays since start: ", $n - $base, "\n";
+EOF
+
+--echo # The tablespace is usable after the replay
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+INSERT INTO t1 VALUES (3, '333');
+SELECT id, n FROM t1 ORDER BY id;
+CHECK TABLE t1;
+
+--echo # Cleanup
+--remove_file $MYSQLTEST_VARDIR/tmp/free_segments_replay_base.txt
+DROP TABLE t1;
+DROP TABLESPACE ts1;
+UNINSTALL EXTENSION vsql_storage_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
