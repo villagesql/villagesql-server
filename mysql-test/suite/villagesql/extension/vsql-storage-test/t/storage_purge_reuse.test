@@ -1,0 +1,64 @@
+# Purge of a deleted row must not touch a new row with the same primary key.
+#
+# Purge removes the delete-marked clustered record of a deleted row, then frees
+# its extended column values from a copy of the row. An INSERT of the same
+# primary key after the removal is a new record with its own values, which
+# purge must leave alone, whether the insert commits or rolls back.
+#
+# Purge is stopped after it has removed the record, before it frees the values.
+
+--source include/have_debug.inc
+--source include/have_debug_sync.inc
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_storage_test;
+
+--let $rollback = 0
+while ($rollback < 2) {
+  --echo #
+  --echo # Insert committed: 0, rolled back: 1. Now $rollback
+  --echo #
+  CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
+    ENGINE=InnoDB;
+  INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
+
+  --echo # Delete a row while purge is stopped
+  SET GLOBAL innodb_purge_stop_now = ON;
+  DELETE FROM t1 WHERE id = 2;
+
+  --echo # Purge removes the record and waits before freeing its values
+  SET GLOBAL debug = '+d,villagesql_purge_clust_before_free';
+  SET GLOBAL innodb_purge_run_now = ON;
+  SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_removed';
+  SET GLOBAL debug = '-d,villagesql_purge_clust_before_free';
+
+  --echo # Insert the same primary key
+  START TRANSACTION;
+  INSERT INTO t1 VALUES (2, 21, '2222');
+  if ($rollback) {
+    ROLLBACK;
+  }
+  if (!$rollback) {
+    COMMIT;
+  }
+
+  --echo # Purge frees the values of the deleted row
+  SET DEBUG_SYNC = 'now SIGNAL purge_clust_continue';
+  --source include/wait_innodb_all_purged.inc
+  SET DEBUG_SYNC = 'RESET';
+
+  SELECT id, g, n FROM t1 ORDER BY id;
+  SELECT id, g FROM t1 FORCE INDEX (k_g) ORDER BY g;
+
+  --echo # Every row still has its value: an update frees each old one
+  UPDATE t1 SET n = '999';
+  SELECT id, n FROM t1 ORDER BY id;
+  CHECK TABLE t1;
+
+  DROP TABLE t1;
+  --inc $rollback
+}
+
+UNINSTALL EXTENSION vsql_storage_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;

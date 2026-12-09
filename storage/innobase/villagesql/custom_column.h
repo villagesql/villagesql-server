@@ -229,18 +229,19 @@ class Custom_column {
                              const upd_t *upd, const dtuple_t *row_entry,
                              bool del_mark);
 
-  // Purges extended columns for a record specified by a cursor.
-  // Used during purge when a full row_entry is not readily available.
+  // Frees the extended column values of a deleted row whose clustered record
+  // purge has removed.
   // @param table The table.
-  // @param pcur Cursor pointing to the record.
+  // @param row Copy of the row, built before the record was removed.
   // @return DB_SUCCESS or an error code.
-  static dberr_t purge_at_pcur(const dict_table_t *table, btr_pcur_t *pcur);
+  static dberr_t purge_deleted(const dict_table_t *table, const dtuple_t *row);
 
   // Rolls back inserted extended columns for a given row.
   // Used when rolling back an entire row insertion.
   // @param table The table.
   // @param row_entry The row being rolled back.
-  // @param pcur Cursor pointing to the record.
+  // @param pcur Cursor pointing to the record, or nullptr if the record is
+  //             already removed.
   // @return DB_SUCCESS or an error code.
   static dberr_t rollback_inserted(const dict_table_t *table,
                                    const dtuple_t *row_entry, btr_pcur_t *pcur);
