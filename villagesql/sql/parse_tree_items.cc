@@ -22,6 +22,7 @@
 #include "lex_string.h"
 #include "sql/item_create.h"
 #include "sql/parse_tree_nodes.h"
+#include "sql/sp.h"
 #include "sql/sql_class.h"
 #include "sql/sql_udf.h"
 #include "villagesql/include/error.h"
@@ -156,6 +157,33 @@ bool try_itemize_unqualified_vdf(Parse_context *pc, const LEX_STRING &func,
                                  PT_item_list *opt_expr_list, Item **res,
                                  bool *error) {
   *error = false;
+
+  // Resolve the stored-function namespace before acquiring a VDF reference.
+  // A stored routine can retain its parsed statements in the routine cache;
+  // an unused VDF reference there would prevent uninstalling the extension.
+  THD *thd = pc->thd;
+  if (thd->db().str != nullptr || thd->lex->sphead != nullptr) {
+    // Ordinary names with no VDF candidate use MySQL's stored-function path.
+    // A name containing :: still needs to distinguish a stored function from
+    // an unknown type method before reporting the method-specific error.
+    const auto name_view = to_string_view(func);
+    if (name_view.find("::") == std::string_view::npos &&
+        !villagesql::func_exists_unqualified(name_view))
+      return false;
+
+    LEX_CSTRING db;
+    if (thd->lex->copy_db_to(&db.str, &db.length)) {
+      *error = true;
+      return true;
+    }
+    sp_name name(db, func, false);
+    bool exists;
+    if (sp_function_exists(thd, &name, &exists)) {
+      *error = true;
+      return true;
+    }
+    if (exists) return false;
+  }
 
   std::string ambiguous_extensions;
   const villagesql::FuncDescriptor *vdf_desc =

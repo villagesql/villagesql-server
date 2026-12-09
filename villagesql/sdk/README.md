@@ -21,6 +21,21 @@ This SDK contains:
 - CMake files - Used to build extension libraries and package veb files.
 - A template project that can be the starting point for a VillageSQL Extension.
 
+## SQL function name resolution
+
+An unqualified call such as `func()` resolves in this order: MySQL native
+functions, loadable UDFs, stored functions in the statement's default schema,
+and then extension functions (VDFs). A stored function takes precedence even
+if it rejects the arguments or the caller lacks EXECUTE permission. Multiple
+extensions providing the same unqualified VDF name produce an ambiguity error
+only when no stored function takes precedence.
+
+An explicitly qualified call such as `extension.func()` prefers that
+extension's VDF. If it has no matching VDF, normal `schema.func()` stored-function
+resolution applies. This allows callers to select a particular extension even
+when a schema with the same name contains a stored function of that name.
+VDFs can also be called without a default schema when their name is unambiguous.
+
 ## Protocol Versions
 
 The VEF uses an explicit protocol version to manage compatibility between the
