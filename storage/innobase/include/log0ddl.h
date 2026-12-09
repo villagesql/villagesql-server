@@ -1,6 +1,7 @@
 /*****************************************************************************
 
 Copyright (c) 2017, 2026, Oracle and/or its affiliates.
+Copyright (c) 2026 VillageSQL Contributors
 
 Portions of this file contain modifications contributed and copyrighted by
 Google, Inc. Those modifications are gratefully acknowledged and are described
@@ -71,8 +72,36 @@ enum class Log_Type : uint32_t {
   ALTER_UNENCRYPT_TABLESPACE_LOG,
 
   /** Biggest log type */
-  BIGGEST_LOG = ALTER_UNENCRYPT_TABLESPACE_LOG
+  BIGGEST_LOG = ALTER_UNENCRYPT_TABLESPACE_LOG,
+
+  // TODO(villagesql-rebase): Verify that the MySQL log types above do not
+  // reach the VillageSQL range below when rebasing/updating MySQL. On a
+  // conflict, do not change the VillageSQL values since they are persisted in
+  // mysql.innodb_ddl_log and must stay recovery compatible across VillageSQL
+  // versions. Move the conflicting MySQL types instead and declare the data
+  // directory no longer recovery compatible with base MySQL.
+
+  /** Smallest VillageSQL log type. VillageSQL types start far from the MySQL
+  range to avoid clashing with types added by future MySQL versions. */
+  VILLAGESQL_SMALLEST_LOG = 1000,
+
+  /** Free the segments of a VillageSQL extension storage root page. The
+  record uses the page_no for the root page and the index_id for the marker
+  identifying the segments. */
+  FREE_SEGMENTS_LOG = 1000,
+
+  /** Biggest VillageSQL log type */
+  VILLAGESQL_BIGGEST_LOG = FREE_SEGMENTS_LOG
 };
+
+/** Check if a DDL log type is in the MySQL or the VillageSQL range.
+@param[in]    type    log type
+@return true if the type is valid. */
+inline bool is_valid_type(Log_Type type) {
+  return (type >= Log_Type::SMALLEST_LOG && type <= Log_Type::BIGGEST_LOG) ||
+         (type >= Log_Type::VILLAGESQL_SMALLEST_LOG &&
+          type <= Log_Type::VILLAGESQL_BIGGEST_LOG);
+}
 
 /** DDL log record */
 class DDL_Record {
@@ -229,8 +258,7 @@ class DDL_Record {
 };
 
 inline bool DDL_Record::validate() const {
-  ut_a(m_type >= Log_Type::SMALLEST_LOG);
-  ut_a(m_type <= Log_Type::BIGGEST_LOG);
+  ut_a(is_valid_type(m_type));
   return true;
 }
 
@@ -429,6 +457,21 @@ class Log_DDL {
   dberr_t write_free_tree_log(trx_t *trx, const dict_index_t *index,
                               bool is_drop_table);
 
+  /** Write DDL log for freeing the segments of an extension storage root
+  page. Does nothing and sets logged to false if DDL logging is skipped, for
+  example for temporary tablespaces. The caller must then free the segments.
+  @param[in,out]        trx             transaction
+  @param[in]    space_id        tablespace id
+  @param[in]    root_page_no    root page no
+  @param[in]    marker          marker identifying the segments
+  @param[in]    is_drop         true if segments are being dropped, false if
+                                they are being created
+  @param[out]   logged          true if the log was written
+  @return       DB_SUCCESS or error */
+  dberr_t write_free_segments_log(trx_t *trx, space_id_t space_id,
+                                  page_no_t root_page_no, uint64_t marker,
+                                  bool is_drop, bool *logged);
+
   /** Write DDL log for deleting tablespace file
   @param[in,out]        trx             transaction
   @param[in]    table           dict table
@@ -515,6 +558,25 @@ class Log_DDL {
   @return DB_SUCCESS or error */
   dberr_t insert_free_tree_log(trx_t *trx, const dict_index_t *index,
                                uint64_t id, ulint thread_id);
+
+  /** Insert a FREE_SEGMENTS log record
+  @param[in,out]        trx             transaction
+  @param[in]    id              log id
+  @param[in]    thread_id       thread id
+  @param[in]    space_id        tablespace id
+  @param[in]    root_page_no    root page no
+  @param[in]    marker          marker identifying the segments
+  @return DB_SUCCESS or error */
+  dberr_t insert_free_segments_log(trx_t *trx, uint64_t id, ulint thread_id,
+                                   space_id_t space_id, page_no_t root_page_no,
+                                   uint64_t marker);
+
+  /** Replay FREE_SEGMENTS log(free the segments if they exist)
+  @param[in]    space_id        tablespace id
+  @param[in]    root_page_no    root page no
+  @param[in]    marker          marker identifying the segments */
+  void replay_free_segments_log(space_id_t space_id, page_no_t root_page_no,
+                                uint64_t marker);
 
   /** Replay FREE log(free B-tree if exist)
   @param[in]    space_id        tablespace id
@@ -643,13 +705,13 @@ class Log_DDL {
 
   /** Get next autoinc counter by increasing 1 for innodb_ddl_log
   @return       new next counter */
-  inline uint64_t next_id();
+  uint64_t next_id();
 
   /** Check if we need to skip ddl log for a table.
   @param[in]    table   dict table
   @param[in]    thd     mysql thread
   @return true if should skip, otherwise false */
-  inline bool skip(const dict_table_t *table, THD *thd);
+  bool skip(const dict_table_t *table, THD *thd);
 
  private:
   /** Whether in recover(replay) ddl log in startup. */

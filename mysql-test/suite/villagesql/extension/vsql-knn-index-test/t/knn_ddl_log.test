@@ -1,0 +1,222 @@
+# DDL logging of the mapping B-tree of a KNN index.
+#
+# The index declares HAS_COLUMN_REF, so it has a mapping B-tree besides the
+# entries held by the extension. The B-tree is freed through a FREE record of
+# the DDL log, like the B-tree of any other index. The tables here live in a
+# general tablespace, as the B-trees of a file-per-table tablespace are not
+# freed on DROP TABLE.
+#
+#   CREATE INDEX          record deleted on commit, replayed if rolled back
+#   DROP INDEX            record replayed after commit, dropped if rolled back
+#   DROP TABLE, TRUNCATE  the records of the primary key and of the index are
+#                         replayed after commit
+#
+# innodb_print_ddl_logs makes the replay of a FREE record visible in the error
+# log, where the test counts them. knn_ddl_log_replays.inc prints the count
+# since its previous call, as the log is not reset between runs or tests
+# sharing this mysqld.
+#
+# The KNN test extension keeps its entries only in memory, so the KNN result is
+# not checked after a restart.
+
+--source include/have_debug.inc
+--source include/not_valgrind.inc
+--source include/not_crashrep.inc
+
+# Start from a freshly restarted server so that the crashes do not discard
+# information accumulated by preceding tests sharing this mysqld.
+--source include/restart_mysqld.inc
+
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLESPACE ts1 ADD DATAFILE 'ts1.ibd';
+SET GLOBAL innodb_print_ddl_logs = ON;
+
+--perl
+use strict;
+my $dir = $ENV{MYSQLTEST_VARDIR};
+my $n = 0;
+open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
+while (<$fh>) { $n++ if /DDL log replay : \[DDL record: FREE,/; }
+close($fh);
+open(my $bf, ">", "$dir/tmp/knn_free_replay_base.txt") or die $!;
+print $bf "$n\n";
+close($bf);
+EOF
+
+--echo #
+--echo # CREATE INDEX: the record is deleted when the statement commits
+--echo #
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR) TABLESPACE ts1;
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[4,0,0,0]');
+SET @base = vsql_knn_index_test.kvec_entry_count();
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+--echo #
+--echo # DROP INDEX: the record is replayed after the statement commits
+--echo #
+ALTER TABLE t DROP INDEX idx_v;
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+--echo #
+--echo # Crash during CREATE INDEX after the B-tree was logged: the index is
+--echo # rolled back and the B-tree is freed by the replay.
+--echo #
+--source include/expect_crash.inc
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_after_free_tree_log_1';
+--error CR_SERVER_LOST
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SHOW CREATE TABLE t;
+SELECT id FROM t ORDER BY id;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+--echo # The tablespace is usable and the index can be created again
+SET @base = vsql_knn_index_test.kvec_entry_count();
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 2;
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+--echo #
+--echo # Crash during DROP INDEX before it commits: the drop is rolled back and
+--echo # the B-tree is not freed.
+--echo #
+--source include/expect_crash.inc
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_after_free_tree_log_1';
+--error CR_SERVER_LOST
+ALTER TABLE t DROP INDEX idx_v;
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SHOW CREATE TABLE t;
+SELECT id FROM t ORDER BY id;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+--echo #
+--echo # Crash after DROP INDEX committed, before the post DDL step: the B-tree
+--echo # is freed by the replay at startup.
+--echo #
+--source include/expect_crash.inc
+SET SESSION debug = '+d,ddl_log_before_post_ddl';
+--error CR_SERVER_LOST
+ALTER TABLE t DROP INDEX idx_v;
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SHOW CREATE TABLE t;
+SELECT id FROM t ORDER BY id;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+--echo #
+--echo # Crash during DROP TABLE before it commits: the drop is rolled back and
+--echo # nothing is replayed.
+--echo #
+--source include/expect_crash.inc
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_after_free_tree_log_1';
+--error CR_SERVER_LOST
+DROP TABLE t;
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SHOW CREATE TABLE t;
+SELECT id FROM t ORDER BY id;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+--echo #
+--echo # Crash after DROP TABLE committed, before the post DDL step: the B-trees
+--echo # of the primary key and of the index are freed by the replay at startup.
+--echo #
+--source include/expect_crash.inc
+SET SESSION debug = '+d,ddl_log_before_post_ddl';
+--error CR_SERVER_LOST
+DROP TABLE t;
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SHOW TABLES LIKE 't';
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+--echo #
+--echo # DROP TABLE with an index: the records are replayed after the statement
+--echo # commits and the extension releases its entries
+--echo #
+SET @base = vsql_knn_index_test.kvec_entry_count();
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR) TABLESPACE ts1;
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[4,0,0,0]');
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+DROP TABLE t;
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+--echo #
+--echo # TRUNCATE TABLE with an index: the table is dropped and created again
+--echo #
+SET @base = vsql_knn_index_test.kvec_entry_count();
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR) TABLESPACE ts1;
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[4,0,0,0]');
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+TRUNCATE TABLE t;
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+--source suite/villagesql/extension/vsql-knn-index-test/t/knn_ddl_log_replays.inc
+
+--echo # The index is usable after TRUNCATE
+INSERT INTO t VALUES (4, '[1,0,0,0]'), (5, '[3,0,0,0]');
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 2;
+DROP TABLE t;
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+
+--echo # Cleanup
+--remove_file $MYSQLTEST_VARDIR/tmp/knn_free_replay_base.txt
+SET GLOBAL innodb_print_ddl_logs = OFF;
+DROP TABLESPACE ts1;
+UNINSTALL EXTENSION vsql_knn_index_test;
