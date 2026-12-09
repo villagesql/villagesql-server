@@ -1,0 +1,38 @@
+# A startup value for an extension string variable that is not valid UTF-8
+# fails the extension load, which fails server startup.
+
+# The failed startup logs these on purpose.
+call mtr.add_suppression("is not valid utf8mb4");
+call mtr.add_suppression("Failed to register system variable");
+call mtr.add_suppression("Failed to load VEF extension");
+call mtr.add_suppression("Extension loading failed");
+call mtr.add_suppression("Failed to initialize");
+call mtr.add_suppression("Aborting");
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_config_vars_test;
+
+--let $veb_dir = `SELECT @@veb_dir`
+# 'caf' followed by a latin1 e-acute byte, which is not valid UTF-8.
+--let $bad_value = `SELECT CAST(0x636166E9 AS BINARY)`
+
+--source include/shutdown_mysqld.inc
+--remove_file $MYSQL_TMP_DIR/vsql_config_vars_test.marker
+--let $restart_parameters = --veb-dir=$veb_dir --loose-vsql_config_vars_test.label=$bad_value
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR $bad_value BAD_VALUE
+--source include/start_mysqld_expecting_crash.inc
+
+--let $grep_file = $MYSQLTEST_VARDIR/log/mysqld.1.err
+--let $grep_pattern = Initial value of system variable 'vsql_config_vars_test.label' is not valid utf8mb4
+--source include/wait_for_pattern_in_file.inc
+--echo # Error log names the variable and the reason
+
+--let $restart_parameters = restart: --veb-dir=$veb_dir
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--source include/start_mysqld.inc
+SELECT @@global.vsql_config_vars_test.label;
+
+UNINSTALL EXTENSION vsql_config_vars_test;
+--remove_file $MYSQL_TMP_DIR/vsql_config_vars_test.marker
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
