@@ -1,0 +1,108 @@
+# restart
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_storage_test;
+CREATE TABLESPACE ts1 ADD DATAFILE 'ts1.ibd';
+# The DDL log is empty
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+ddl_log_rows
+0
+SET SESSION debug = '-d,skip_dd_table_access_check';
+#
+# Committed create and drop leave nothing in the DDL log
+#
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+INSERT INTO t1 VALUES (1, '111'), (2, '222');
+SELECT id, n FROM t1 ORDER BY id;
+id	n
+1	111
+2	222
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+ddl_log_rows
+0
+SET SESSION debug = '-d,skip_dd_table_access_check';
+DROP TABLE t1;
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+ddl_log_rows
+0
+SET SESSION debug = '-d,skip_dd_table_access_check';
+#
+# Crash during CREATE TABLE after the segments were logged: the table is
+# rolled back and the segments are freed by the replay.
+#
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_after_free_segments_log_1';
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+ERROR HY000: Lost connection to MySQL server during query
+# restart: --innodb-print-ddl-logs=ON
+SHOW TABLES LIKE 't1';
+Tables_in_test (t1)
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+ddl_log_rows
+0
+SET SESSION debug = '-d,skip_dd_table_access_check';
+FREE SEGMENTS replays since start: 1
+# The tablespace is usable and the table can be created again
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+INSERT INTO t1 VALUES (1, '111'), (2, '222');
+SELECT id, n FROM t1 ORDER BY id;
+id	n
+1	111
+2	222
+#
+# Crash during DROP TABLE before it commits: the drop is rolled back and
+# the segments are not freed, so the data is intact and nothing is
+# replayed.
+#
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_before_drop_log_1';
+DROP TABLE t1;
+ERROR HY000: Lost connection to MySQL server during query
+# restart: --innodb-print-ddl-logs=ON
+SELECT id, n FROM t1 ORDER BY id;
+id	n
+1	111
+2	222
+CHECK TABLE t1;
+Table	Op	Msg_type	Msg_text
+test.t1	check	status	OK
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+ddl_log_rows
+0
+SET SESSION debug = '-d,skip_dd_table_access_check';
+FREE SEGMENTS replays since start: 1
+#
+# Crash after DROP TABLE committed, before the post DDL step: the
+# segments are freed by the replay at startup.
+#
+SET SESSION debug = '+d,ddl_log_before_post_ddl';
+DROP TABLE t1;
+ERROR HY000: Lost connection to MySQL server during query
+# restart: --innodb-print-ddl-logs=ON
+SHOW TABLES LIKE 't1';
+Tables_in_test (t1)
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+ddl_log_rows
+0
+SET SESSION debug = '-d,skip_dd_table_access_check';
+FREE SEGMENTS replays since start: 2
+# The tablespace is usable after the replay
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+INSERT INTO t1 VALUES (3, '333');
+SELECT id, n FROM t1 ORDER BY id;
+id	n
+3	333
+CHECK TABLE t1;
+Table	Op	Msg_type	Msg_text
+test.t1	check	status	OK
+# Cleanup
+DROP TABLE t1;
+DROP TABLESPACE ts1;
+UNINSTALL EXTENSION vsql_storage_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;

@@ -20,16 +20,23 @@
 #include <iterator>
 #include <new>
 
+#include <current_thd.h>
+
 #include "buf0buf.h"
+#include "fil0fil.h"
 #include "fil0types.h"
 #include "fsp0fsp.h"
+#include "handler/ha_innodb.h"
 #include "log0chkp.h"
+#include "log0ddl.h"
 #include "mach0data.h"
 #include "mtr0log.h"
 #include "mtr0mtr.h"
 #include "page0page.h"
+#include "trx0trx.h"
 #include "ut0dbg.h"
 
+#include "log_ddl.h"
 #include "villagesql/sdk/include/villagesql/abi/preview/storage.h"
 
 // Lookup table mapping ABI latch types (VEF_STORAGE_PAGE_LATCH_*)
@@ -111,6 +118,43 @@ extern "C" void vef_storage_mtr_commit(vef_storage_mtr_ref_t ref) {
 
 // Storage Segment Interface Implementation
 
+// Segment root page layout: |N|seg-1..seg-N|marker|DATA|. The marker holds the
+// FSEG_ID of the first segment, which is unique and never reused in a
+// tablespace. It identifies the owner of the root page for DDL log replay and
+// is zero once the segments are freed. The headers of segments not yet created
+// are zeroed, so a drop after a partial create skips them.
+static uint16_t vef_segment_header_offset(uint8_t seg_no) {
+  return VEF_STORAGE_PAGE_HEADER_SIZE + VEF_STORAGE_SEGMENT_NUM_SEGMENTS_SIZE +
+         seg_no * VEF_STORAGE_SEGMENT_HEADER_SIZE;
+}
+
+static uint16_t vef_segment_marker_offset(uint8_t num_segments) {
+  return vef_segment_header_offset(num_segments);
+}
+
+static constexpr uint32_t kMaxSegmentHeadersSize =
+    255 * VEF_STORAGE_SEGMENT_HEADER_SIZE;
+static const unsigned char kZeroHeaders[kMaxSegmentHeadersSize] = {};
+
+// Starts an mtr for page work in the tablespace. Temporary tablespaces are not
+// redo logged.
+static void vef_segment_mtr_start(mtr_t *mtr, space_id_t space_id) {
+  mtr->start();
+  if (fsp_is_system_temporary(space_id) || fsp_is_session_temporary(space_id)) {
+    mtr->set_log_mode(MTR_LOG_NO_REDO);
+  }
+}
+
+// The trx of the current statement, used for DDL logging. Null if the caller
+// has no trx, in which case the segments are not DDL logged.
+static trx_t *vef_ddl_trx(vef_storage_trx_ref_t trx_ref [[maybe_unused]]) {
+  THD *thd = current_thd;
+  if (thd == nullptr) return nullptr;
+  trx_t *trx = thd_to_trx(thd);
+  ut_ad(trx == nullptr || trx->id == trx_ref);
+  return trx;
+}
+
 extern "C" int vef_storage_segment_create(
     vef_storage_space_ref_t space_ref, uint8_t num_segments,
     vef_storage_trx_ref_t trx_ref, vef_storage_page_num_t *root_page_num_p,
@@ -130,11 +174,10 @@ extern "C" int vef_storage_segment_create(
   log_free_check();
 
   mtr_t mtr;
-  mtr.start();
+  vef_segment_mtr_start(&mtr, space_ref);
 
   // First segment: allocate root page
-  uint16_t seg_offset =
-      VEF_STORAGE_PAGE_HEADER_SIZE + VEF_STORAGE_SEGMENT_NUM_SEGMENTS_SIZE;
+  uint16_t seg_offset = vef_segment_header_offset(0);
   buf_block_t *block = fseg_create(space_ref, 0, seg_offset, &mtr);
 
   if (block == nullptr) {
@@ -151,20 +194,48 @@ extern "C" int vef_storage_segment_create(
   *root_page_num_p = root_page_num;
 
   unsigned char *page_data = buf_block_get_frame(block);
-  // Write number of segments
-  num_allocated = 1;
-  mlog_write_ulint(page_data + VEF_STORAGE_PAGE_HEADER_SIZE, num_allocated,
+
+  // Zero the headers of the segments yet to be created.
+  if (num_segments > 1) {
+    mlog_write_string(page_data + vef_segment_header_offset(1), kZeroHeaders,
+                      (num_segments - 1) * VEF_STORAGE_SEGMENT_HEADER_SIZE,
+                      &mtr);
+  }
+
+  // Write the marker and the number of segments.
+  const page_size_t page_size(UNIV_PAGE_SIZE, UNIV_PAGE_SIZE, false);
+  fseg_inode_t *inode = fseg_inode_get(page_data + seg_offset, space_ref,
+                                       page_size, &mtr, nullptr);
+  const uint64_t marker = mach_read_from_8(inode + FSEG_ID);
+  mlog_write_ull(page_data + vef_segment_marker_offset(num_segments), marker,
+                 &mtr);
+  mlog_write_ulint(page_data + VEF_STORAGE_PAGE_HEADER_SIZE, num_segments,
                    MLOG_1BYTE, &mtr);
+  num_allocated = 1;
   mtr.commit();
+
+  // Log the segments so that they are freed if the transaction rolls back or
+  // the server crashes before it commits.
+  bool logged = false;
+  trx_t *trx = vef_ddl_trx(trx_ref);
+  if (trx != nullptr && log_ddl != nullptr) {
+    dberr_t derr = log_ddl->write_free_segments_log(
+        trx, space_ref, root_page_num, marker, false, &logged);
+    if (derr != DB_SUCCESS) {
+      (void)villagesql::innodb::segment_free(space_ref, root_page_num, marker);
+      if (error_msg != nullptr && error_msg_len > 0) {
+        snprintf(error_msg, error_msg_len, "Failed to write DDL log");
+      }
+      return VEF_STORAGE_ERROR_GENERAL;
+    }
+  }
 
   // Create remaining segments
   while (num_allocated < num_segments) {
     log_free_check();
-    mtr.start();
+    vef_segment_mtr_start(&mtr, space_ref);
 
-    seg_offset = VEF_STORAGE_PAGE_HEADER_SIZE +
-                 VEF_STORAGE_SEGMENT_NUM_SEGMENTS_SIZE +
-                 num_allocated * VEF_STORAGE_SEGMENT_HEADER_SIZE;
+    seg_offset = vef_segment_header_offset(num_allocated);
 
     block = fseg_create(space_ref, root_page_num, seg_offset, &mtr);
 
@@ -178,18 +249,15 @@ extern "C" int vef_storage_segment_create(
                  "Segment allocation failed after %u of %u segments",
                  num_allocated, num_segments);
       }
-      // TODO(villagesql-indexing): Remove after DDL logging is implemented.
-      // This is best effort to clean the segments and won't work if server
-      // crashes before or while performing this step. The segments would leak
-      // in worst case.
-      (void)vef_storage_segment_drop(space_ref, trx_ref, root_page_num, nullptr,
-                                     0);
+      // Without a DDL log, for example in a temporary tablespace, clean up
+      // here.
+      if (!logged) {
+        (void)villagesql::innodb::segment_free(space_ref, root_page_num,
+                                               marker);
+      }
       return VEF_STORAGE_ERROR_OUT_OF_SPACE;
     }
     num_allocated++;
-    page_data = buf_block_get_frame(block);
-    mlog_write_ulint(page_data + VEF_STORAGE_PAGE_HEADER_SIZE, num_allocated,
-                     MLOG_1BYTE, &mtr);
     mtr.commit();
   }
   return VEF_STORAGE_SUCCESS;
@@ -201,12 +269,15 @@ static int vef_drop_one_segment(vef_storage_space_ref_t space_ref,
                                 vef_storage_page_num_t root_page_num,
                                 uint8_t seg_no, buf_block_t **root_block_p,
                                 mtr_t *mtr) {
-  uint16_t seg_offset = VEF_STORAGE_PAGE_HEADER_SIZE +
-                        VEF_STORAGE_SEGMENT_NUM_SEGMENTS_SIZE +
-                        seg_no * VEF_STORAGE_SEGMENT_HEADER_SIZE;
+  uint16_t seg_offset = vef_segment_header_offset(seg_no);
 
   unsigned char *page_data = buf_block_get_frame(*root_block_p);
   unsigned char *seg_header = page_data + seg_offset;
+
+  // Segment was never created.
+  if (mach_read_from_4(seg_header + FSEG_HDR_PAGE_NO) == 0) {
+    return VEF_STORAGE_SUCCESS;
+  }
 
   auto free_step = [&]() {
     // Free all pages except the segment header for first segment holding the
@@ -219,7 +290,7 @@ static int vef_drop_one_segment(vef_storage_space_ref_t space_ref,
     // Commit and restart mtr between steps, reloading the root page each time.
     mtr->commit();
     log_free_check();
-    mtr->start();
+    vef_segment_mtr_start(mtr, space_ref);
 
     page_size_t page_size(UNIV_PAGE_SIZE, UNIV_PAGE_SIZE, false);
     page_id_t page_id(space_ref, root_page_num);
@@ -247,9 +318,7 @@ extern "C" int vef_storage_segment_drop(vef_storage_space_ref_t space_ref,
                                         vef_storage_page_num_t root_page_num,
                                         char *error_msg,
                                         uint32_t error_msg_len) {
-  (void)trx_ref;
-  log_free_check();
-
+  // Read the marker identifying the segments.
   mtr_t mtr;
   mtr.start();
 
@@ -257,7 +326,7 @@ extern "C" int vef_storage_segment_drop(vef_storage_space_ref_t space_ref,
   page_id_t page_id(space_ref, root_page_num);
 
   buf_block_t *block =
-      buf_page_get(page_id, page_size, RW_X_LATCH, UT_LOCATION_HERE, &mtr);
+      buf_page_get(page_id, page_size, RW_S_LATCH, UT_LOCATION_HERE, &mtr);
 
   if (block == nullptr) {
     ib::warn(ER_VILLAGESQL_GENERIC_MESSAGE)
@@ -272,45 +341,55 @@ extern "C" int vef_storage_segment_drop(vef_storage_space_ref_t space_ref,
     return VEF_STORAGE_ERROR_PAGE_LOAD;
   }
 
-  unsigned char *page_data = buf_block_get_frame(block);
-  uint8_t num_segments =
+  const unsigned char *page_data = buf_block_get_frame(block);
+  const uint8_t num_segments =
       mach_read_from_1(page_data + VEF_STORAGE_PAGE_HEADER_SIZE);
+  const uint64_t marker =
+      mach_read_from_2(page_data + FIL_PAGE_TYPE) != FIL_PAGE_TYPE_SYS ||
+              num_segments == 0
+          ? 0
+          : mach_read_from_8(page_data +
+                             vef_segment_marker_offset(num_segments));
+  mtr.commit();
 
-  if (num_segments == 0) {
-    mtr.commit();
+  // Not a segment root or already dropped.
+  if (marker == 0) {
     return VEF_STORAGE_SUCCESS;
   }
 
-  auto num_total = num_segments;
+  // Defer the drop until the transaction commits.
+  trx_t *trx = vef_ddl_trx(trx_ref);
 
-  do {
-    --num_segments;
+  // Dropping a table in its own tablespace removes the tablespace, so there is
+  // no need to free the segments. If the drop is rolled back, nothing changed.
+  if (trx != nullptr && trx_get_dict_operation(trx) == TRX_DICT_OP_TABLE &&
+      fsp_is_file_per_table(space_ref, fil_space_get_flags(space_ref))) {
+    return VEF_STORAGE_SUCCESS;
+  }
 
-    int err = vef_drop_one_segment(space_ref, root_page_num, num_segments,
-                                   &block, &mtr);
-
-    if (err != 0) {
-      auto num_dropped = num_total - (num_segments + 1);
-      ib::warn(ER_VILLAGESQL_GENERIC_MESSAGE)
-          << "InnoDB: Segment drop failed after dropping " << num_dropped
-          << " of " << static_cast<uint32_t>(num_total) << " segments.";
-      mtr.commit();
+  if (trx != nullptr && log_ddl != nullptr) {
+    bool logged = false;
+    dberr_t derr = log_ddl->write_free_segments_log(
+        trx, space_ref, root_page_num, marker, true, &logged);
+    if (derr != DB_SUCCESS) {
       if (error_msg != nullptr && error_msg_len > 0) {
-        snprintf(error_msg, error_msg_len,
-                 "Segment drop failed after dropping %u of %u segments",
-                 static_cast<uint32_t>(num_dropped),
-                 static_cast<uint32_t>(num_total));
+        snprintf(error_msg, error_msg_len, "Failed to write DDL log");
       }
-      return VEF_STORAGE_ERROR_PAGE_LOAD;
+      return VEF_STORAGE_ERROR_GENERAL;
     }
+    if (logged) {
+      return VEF_STORAGE_SUCCESS;
+    }
+  }
 
-    page_data = buf_block_get_frame(block);
-    mlog_write_ulint(page_data + VEF_STORAGE_PAGE_HEADER_SIZE, num_segments,
-                     MLOG_1BYTE, &mtr);
-  } while (num_segments > 0);
-
-  mtr.commit();
-  return VEF_STORAGE_SUCCESS;
+  // Not DDL logged, for example a temporary tablespace: free immediately.
+  int err = villagesql::innodb::segment_free(space_ref, root_page_num, marker);
+  if (err != VEF_STORAGE_SUCCESS && error_msg != nullptr && error_msg_len > 0) {
+    snprintf(error_msg, error_msg_len,
+             "Segment drop failed for root page %u in space %u", root_page_num,
+             space_ref);
+  }
+  return err;
 }
 
 // Page Interface Implementation
@@ -538,3 +617,69 @@ static fn_ptr vef_storage_symbols[] = {
 };
 
 void vef_storage_api_wrapper_init() { (void)vef_storage_symbols; }
+
+namespace villagesql::innodb {
+
+int segment_free(space_id_t space_id, page_no_t root_page_num,
+                 uint64_t marker) {
+  log_free_check();
+
+  mtr_t mtr;
+  vef_segment_mtr_start(&mtr, space_id);
+
+  page_size_t page_size(UNIV_PAGE_SIZE, UNIV_PAGE_SIZE, false);
+  page_id_t page_id(space_id, root_page_num);
+
+  buf_block_t *block =
+      buf_page_get(page_id, page_size, RW_X_LATCH, UT_LOCATION_HERE, &mtr);
+
+  if (block == nullptr) {
+    ib::warn(ER_VILLAGESQL_GENERIC_MESSAGE)
+        << "InnoDB: Segment drop failed while loading root page with page ID: "
+        << page_id;
+    mtr.commit();
+    return VEF_STORAGE_ERROR_PAGE_LOAD;
+  }
+
+  unsigned char *page_data = buf_block_get_frame(block);
+
+  // The root page is no longer a segment root if it was freed and reused.
+  if (mach_read_from_2(page_data + FIL_PAGE_TYPE) != FIL_PAGE_TYPE_SYS) {
+    mtr.commit();
+    return VEF_STORAGE_SUCCESS;
+  }
+
+  const uint8_t num_segments =
+      mach_read_from_1(page_data + VEF_STORAGE_PAGE_HEADER_SIZE);
+  const uint16_t marker_offset = vef_segment_marker_offset(num_segments);
+
+  // Already dropped, or the page was reused by another segment root.
+  if (num_segments == 0 || marker == 0 ||
+      mach_read_from_8(page_data + marker_offset) != marker) {
+    mtr.commit();
+    return VEF_STORAGE_SUCCESS;
+  }
+
+  for (uint8_t seg_no = num_segments; seg_no > 0;) {
+    --seg_no;
+    int err =
+        vef_drop_one_segment(space_id, root_page_num, seg_no, &block, &mtr);
+
+    if (err != VEF_STORAGE_SUCCESS) {
+      ib::warn(ER_VILLAGESQL_GENERIC_MESSAGE)
+          << "InnoDB: Segment drop failed after dropping "
+          << (num_segments - (seg_no + 1)) << " of "
+          << static_cast<uint32_t>(num_segments) << " segments.";
+      mtr.commit();
+      return err;
+    }
+  }
+
+  // Stamp the marker in the mtr that frees the root page.
+  page_data = buf_block_get_frame(block);
+  mlog_write_ull(page_data + marker_offset, 0, &mtr);
+  mtr.commit();
+  return VEF_STORAGE_SUCCESS;
+}
+
+}  // namespace villagesql::innodb
