@@ -380,9 +380,7 @@ void agg_clear_wrapper(vef_context_t *ctx, vef_vdf_args_t *args) {
   msg[0] = '\0';
   result.error_msg = msg;
 
-  VDF_EXCEPTIONS_TRY(&result) {
-    Func(*static_cast<State *>(args->user_data));
-  }
+  VDF_EXCEPTIONS_TRY(&result) { Func(*static_cast<State *>(args->user_data)); }
   VDF_EXCEPTIONS_CATCH(&result);
 }
 
