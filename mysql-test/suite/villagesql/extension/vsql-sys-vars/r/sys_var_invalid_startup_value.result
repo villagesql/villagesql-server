@@ -1,0 +1,18 @@
+call mtr.add_suppression("is not valid utf8mb4");
+call mtr.add_suppression("Failed to register system variable");
+call mtr.add_suppression("Failed to load VEF extension");
+call mtr.add_suppression("Extension loading failed");
+call mtr.add_suppression("Failed to initialize");
+call mtr.add_suppression("Aborting");
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_config_vars_test;
+# restart_abort: --veb-dir=MYSQLTEST_VARDIR/mysqld.1/veb/ --loose-vsql_config_vars_test.label=BAD_VALUE
+include/wait_for_pattern_in_file.inc [Initial value of system variable 'vsql_config_vars_test.label' is not valid utf8mb4]
+# Error log names the variable and the reason
+# restart: --veb-dir=MYSQLTEST_VARDIR/mysqld.1/veb/
+SELECT @@global.vsql_config_vars_test.label;
+@@global.vsql_config_vars_test.label
+default_label
+UNINSTALL EXTENSION vsql_config_vars_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
