@@ -71,6 +71,8 @@ struct CurrentTypeSnapshot {
   // fixed-length parameterized types, where it bounds persisted_length.
   int64_t max_persisted_length{0};
   bool variable_length{false};
+  // Whether the type's binary form is its primary form (binary_primary).
+  bool binary_primary{false};
 };
 
 struct DependentColumnSnapshot {
