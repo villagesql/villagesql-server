@@ -196,7 +196,7 @@ void fault_blob_decode(vsql::CustomArg in, vsql::StringResult out) {
   auto data = in.value();
   if (data.size() < static_cast<size_t>(kFaultBlobSize)) {
     char msg[VEF_MAX_ERROR_LEN];
-    snprintf(msg, VEF_MAX_ERROR_LEN, "Argument too short: %d", data.size());
+    snprintf(msg, VEF_MAX_ERROR_LEN, "Argument too short: %ld", data.size());
     out.error(msg);
     return;  // error: truncated value
   }
@@ -217,7 +217,7 @@ void fault_blob_decode(vsql::CustomArg in, vsql::StringResult out) {
 
   auto buf = out.buffer();
   if (buf.size() < len) {
-    out.set_len(len);
+    out.set_length(len);
     return;  // error: output buffer too small
   }
 
