@@ -101,6 +101,7 @@ Enable one in the running server with `INSTALL EXTENSION <name>`, where `<name>`
 
 ```sql
 INSTALL EXTENSION vsql_simple;
+INSTALL EXTENSION vsql_complex;
 ```
 
 An extension that uses preview features fails to install with `extension requires preview capabilities but vsql_allow_preview_extensions is OFF`. Turn the setting on, then install it again:
