@@ -7,7 +7,7 @@ call mtr.add_suppression("Aborting");
 SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_config_vars_test;
 # restart_abort: --veb-dir=MYSQLTEST_VARDIR/mysqld.1/veb/ --loose-vsql_config_vars_test.label=BAD_VALUE
-include/wait_for_pattern_in_file.inc [Initial value of system variable 'label' is not valid utf8mb4]
+include/wait_for_pattern_in_file.inc [Initial value of system variable 'vsql_config_vars_test.label' is not valid utf8mb4]
 # Error log names the variable and the reason
 # restart: --veb-dir=MYSQLTEST_VARDIR/mysqld.1/veb/
 SELECT @@global.vsql_config_vars_test.label;
