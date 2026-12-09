@@ -59,7 +59,7 @@ constexpr vef_type_t to_vef_type(const char *name) {
 template <typename State>
 void auto_prerun(vef_context_t *ctx, vef_prerun_args_t *,
                  vef_prerun_result_t *result) {
-  VDF_EXCEPTIONS_TRY {
+  VDF_EXCEPTIONS_TRY(result) {
     result->user_data = new State{};
     result->type = VEF_RESULT_VALUE;
   }
@@ -70,7 +70,9 @@ void auto_prerun(vef_context_t *ctx, vef_prerun_args_t *,
 template <typename State>
 void auto_postrun(vef_context_t *ctx, vef_postrun_args_t *args,
                   vef_postrun_result_t *postrun_result) {
-  VDF_EXCEPTIONS_TRY { delete static_cast<State *>(args->user_data); }
+  VDF_EXCEPTIONS_TRY(postrun_result) {
+    delete static_cast<State *>(args->user_data);
+  }
   VDF_EXCEPTIONS_CATCH(postrun_result);
 }
 
@@ -378,7 +380,9 @@ void agg_clear_wrapper(vef_context_t *ctx, vef_vdf_args_t *args) {
   msg[0] = '\0';
   result.error_msg = msg;
 
-  VDF_EXCEPTIONS_TRY { Func(*static_cast<State *>(args->user_data)); }
+  VDF_EXCEPTIONS_TRY(&result) {
+    Func(*static_cast<State *>(args->user_data));
+  }
   VDF_EXCEPTIONS_CATCH(&result);
 }
 
@@ -387,7 +391,7 @@ template <typename State, auto Func, size_t NumParams>
 struct AggAccumulateWrapper {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       invoke_impl(ctx, args, result, std::make_index_sequence<NumParams>{});
     }
     VDF_EXCEPTIONS_CATCH(result);
@@ -417,7 +421,7 @@ struct AggResultWithOutputWrapper {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
     const auto &state = *static_cast<const State *>(args->user_data);
-    VDF_EXCEPTIONS_TRY { Func(state, ResultWrapper(result)); }
+    VDF_EXCEPTIONS_TRY(result) { Func(state, ResultWrapper(result)); }
     VDF_EXCEPTIONS_CATCH(result);
   }
 };
@@ -491,7 +495,7 @@ template <auto Func, size_t NumParams>
 struct Wrapper {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       invoke_impl(ctx, args, result, std::make_index_sequence<NumParams>{});
     }
     VDF_EXCEPTIONS_CATCH(result);
@@ -544,7 +548,9 @@ struct VarArgsWrapper {
 
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY { Func(::vsql::VarArgs(args), ResultParam(result)); }
+    VDF_EXCEPTIONS_TRY(result) {
+      Func(::vsql::VarArgs(args), ResultParam(result));
+    }
     VDF_EXCEPTIONS_CATCH(result);
   }
 };
@@ -560,7 +566,7 @@ template <auto Func, typename State, size_t NumParams>
 struct WrapperTypedState {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       invoke_impl(ctx, args, result, std::make_index_sequence<NumParams>{});
     }
     VDF_EXCEPTIONS_CATCH(result);
@@ -604,7 +610,7 @@ template <auto Func, size_t NumParams>
 struct WrapperVoidStarState {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       invoke_impl(ctx, args, result, std::make_index_sequence<NumParams>{});
     }
     VDF_EXCEPTIONS_CATCH(result);
@@ -645,7 +651,7 @@ template <auto Func, size_t NumParams>
 struct WrapperVoidStarRefState {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       invoke_impl(ctx, args, result, std::make_index_sequence<NumParams>{});
     }
     VDF_EXCEPTIONS_CATCH(result);
@@ -674,43 +680,6 @@ struct WrapperVoidStarRefState {
   }
 };
 
-// Pre-fills result->type / result->error_msg with a default
-// "failed to encode '<input>'" warning, truncating long inputs. Both encode
-// wrappers call this before invoking the extension's from_string so that an
-// extension that early-returns without setting an outcome still surfaces a
-// useful warning.
-//
-// TODO(villagesql-beta): tighten the contract so every from_string (and
-// every other wrapped type-op once they're migrated to typed result
-// wrappers) is expected to explicitly call out.set_length / set_null /
-// warning / error on every path. This default-WARNING fallback exists today
-// because some in-tree extensions (vsql-complex, vsql-simple, vsql-test-only,
-// vsql-storage-test) early-return on failure paths without calling anything;
-// once they're updated to be explicit, drop this synthesis and treat
-// "extension didn't set a result" as an SDK bug.
-inline void set_default_encode_failure(vef_vdf_result_t *result,
-                                       const vef_invalue_t &arg) {
-  result->type = VEF_RESULT_WARNING;
-  constexpr size_t kMaxInputDisplay = 64;
-  size_t display_len = arg.str_len;
-  const char *ellipsis = "";
-  if (display_len > kMaxInputDisplay) {
-    display_len = kMaxInputDisplay;
-    ellipsis = "...";
-  }
-  snprintf(result->error_msg, VEF_MAX_ERROR_LEN, "failed to encode '%.*s%s'",
-           static_cast<int>(display_len), arg.str_value, ellipsis);
-}
-
-// The binary form's counterpart: the bytes are not quotable text, so the
-// default warning gives their length instead.
-inline void set_default_binary_encode_failure(vef_vdf_result_t *result,
-                                              const vef_invalue_t &arg) {
-  result->type = VEF_RESULT_WARNING;
-  snprintf(result->error_msg, VEF_MAX_ERROR_LEN, "failed to encode %zu bytes",
-           arg.binary_len);
-}
-
 // The input an encode function is given: the text form (std::string_view, a
 // STRING argument) or the binary form (Span<const unsigned char>, a BINARY
 // argument).
@@ -723,16 +692,6 @@ In encode_input(const vef_invalue_t &arg) {
                   "encode input must be std::string_view or "
                   "Span<const unsigned char>");
     return {arg.str_value, arg.str_len};
-  }
-}
-
-template <typename In>
-void set_default_encode_failure_for(vef_vdf_result_t *result,
-                                    const vef_invalue_t &arg) {
-  if constexpr (std::is_same_v<In, Span<const unsigned char>>) {
-    set_default_binary_encode_failure(result, arg);
-  } else {
-    set_default_encode_failure(result, arg);
   }
 }
 
@@ -755,25 +714,12 @@ struct TypeEncodeVdfWrapper {
       result->type = VEF_RESULT_NULL;
       return;
     }
-    set_default_encode_failure_for<In>(result, arg);
-    VDF_EXCEPTIONS_TRY { Func(encode_input<In>(arg), CustomResult(result)); }
+    VDF_EXCEPTIONS_TRY(result) {
+      Func(encode_input<In>(arg), CustomResult(result));
+    }
     VDF_EXCEPTIONS_CATCH(result);
   }
 };
-
-// Pre-fills result->type / result->error_msg with a default "failed to
-// decode value" ERROR. The decode wrappers call this before invoking the
-// extension's to_string or to_binary so that an extension that early-returns
-// without setting an outcome still surfaces a useful error.
-//
-// TODO(villagesql-beta): tighten the contract so every to_string and to_binary
-// explicitly sets an outcome (set_length / set / set_null / warning / error)
-// on every path, then drop this synthesis and treat the silent-return case as
-// an SDK bug. Mirrors the same TODO on set_default_encode_failure.
-inline void set_default_decode_failure(vef_vdf_result_t *result) {
-  result->type = VEF_RESULT_ERROR;
-  snprintf(result->error_msg, VEF_MAX_ERROR_LEN, "failed to decode value");
-}
 
 // TypeDecodeVdfWrapper: wraps TypeDecodeFunc or TypeDecodeBinaryFunc into a
 // VDF. VDF signature: (CUSTOM(type)) -> STRING, or (CUSTOM(type)) -> BINARY.
@@ -794,8 +740,7 @@ struct TypeDecodeVdfWrapper {
       result->type = VEF_RESULT_NULL;
       return;
     }
-    set_default_decode_failure(result);
-    VDF_EXCEPTIONS_TRY { Func(CustomArg(&arg), Out(result)); }
+    VDF_EXCEPTIONS_TRY(result) { Func(CustomArg(&arg), Out(result)); }
     VDF_EXCEPTIONS_CATCH(result);
   }
 };
@@ -812,7 +757,7 @@ struct TypeCompareVdfWrapper {
       result->type = VEF_RESULT_NULL;
       return;
     }
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       result->int_value = Func(CustomArg(&a), CustomArg(&b));
       result->type = VEF_RESULT_VALUE;
     }
@@ -826,7 +771,7 @@ template <auto Func>
 struct TypeHashVdfWrapper {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       vef_invalue_t arg = get_invalue(ctx, args, 0);
       if (arg.is_null) {
         result->type = VEF_RESULT_NULL;
@@ -861,7 +806,7 @@ struct TypeEncodeWithCacheVdfWrapper {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
     vef_invalue_t arg;
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       arg = get_invalue(ctx, args, 0);
       if (arg.is_null) {
         result->type = VEF_RESULT_NULL;
@@ -881,12 +826,11 @@ struct TypeEncodeWithCacheVdfWrapper {
     //     below.
     MaybeParams<P> maybe_params;
     const bool input_params_known = result->type_params.count > 0;
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       if (input_params_known) {
         maybe_params =
             MaybeParams<P>(type_params_cache_for<P>().get(result->type_params));
       }
-      set_default_encode_failure_for<In>(result, arg);
       Func(maybe_params, encode_input<In>(arg), CustomResult(result));
     }
     VDF_EXCEPTIONS_CATCH(result);
@@ -933,13 +877,12 @@ struct TypeDecodeWithCacheVdfWrapper {
 
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       vef_invalue_t arg = get_invalue(ctx, args, 0);
       if (arg.is_null) {
         result->type = VEF_RESULT_NULL;
         return;
       }
-      set_default_decode_failure(result);
       Func(CustomArgWith<P>(&arg), Out(result));
     }
     VDF_EXCEPTIONS_CATCH(result);
@@ -954,7 +897,7 @@ struct TypeCompareWithCacheVdfWrapper {
 
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       vef_invalue_t a = get_invalue(ctx, args, 0);
       vef_invalue_t b = get_invalue(ctx, args, 1);
       if (a.is_null || b.is_null) {
@@ -976,7 +919,7 @@ struct TypeHashWithCacheVdfWrapper {
 
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       vef_invalue_t arg = get_invalue(ctx, args, 0);
       if (arg.is_null) {
         result->type = VEF_RESULT_NULL;
@@ -996,7 +939,7 @@ struct IntrinsicDefaultWrapper {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t * /*args*/,
                      vef_vdf_result_t *result) {
     static thread_local std::string buf;
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       buf = Func(result->error_msg);
       if (result->error_msg[0] != '\0') {
         result->type = VEF_RESULT_ERROR;
@@ -1018,7 +961,7 @@ struct IntrinsicDefaultWithCacheWrapper {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t * /*args*/,
                      vef_vdf_result_t *result) {
     static thread_local std::string buf;
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       const P &p = type_params_cache_for<P>().get(result->type_params);
       buf = Func(p, result->error_msg);
       if (result->error_msg[0] != '\0') {
@@ -1141,7 +1084,7 @@ template <IntToTypeParamsFunc Func>
 struct IntToParamsWrapper {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY { invoke_impl(ctx, args, result); }
+    VDF_EXCEPTIONS_TRY(result) { invoke_impl(ctx, args, result); }
     VDF_EXCEPTIONS_CATCH(result);
   }
 
@@ -1196,7 +1139,7 @@ struct ResolveParamsWrapper {
 
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    VDF_EXCEPTIONS_TRY { invoke_impl(ctx, args, result); }
+    VDF_EXCEPTIONS_TRY(result) { invoke_impl(ctx, args, result); }
     VDF_EXCEPTIONS_CATCH(result);
   }
 

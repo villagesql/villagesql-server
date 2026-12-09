@@ -160,6 +160,10 @@ bool InferFromConstant(THD * /*thd*/, int64_t max_persisted_length,
                        encode_vdf->name,
                        err_msg[0] != '\0' ? err_msg : "unknown error");
       return true;
+    case VEF_RESULT_NOT_SET:
+      villagesql_error("VDF did not set ref_return_value_type in %s", MYF(0),
+                       encode_vdf->name);
+      return true;
   }
 
   // VEF_RESULT_VALUE path. If the wrapper didn't write any inferred params,
