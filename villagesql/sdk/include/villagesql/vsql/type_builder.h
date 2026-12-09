@@ -45,8 +45,7 @@
 //
 //   constexpr auto TVECTOR = vsql::make_type<kTVectorTypeName>()
 //       .max_persisted_length(/* upper bound across all valid params */)
-//       .params<TVectorParams, &TVectorParams::parse,
-//               &TVectorParams::to_strings>()
+//       .params<TVectorParams>()
 //       .int_to_params<&my_int_to_params_fn>()
 //       .resolve_params<&my_resolve_params_fn>()
 //       .from_string<&my_from_string_fn>()
@@ -93,6 +92,24 @@
 
 namespace vsql {
 
+namespace detail {
+
+// True when P declares the static functions .params<P>() requires:
+// P::parse and P::to_strings.
+template <typename P, typename = void>
+struct has_params_functions : std::false_type {};
+template <typename P>
+struct has_params_functions<
+    P, std::void_t<decltype(&P::parse), decltype(&P::to_strings)>>
+    : std::true_type {};
+
+// Always false, but depends on V, so a static_assert on it fires only when
+// the template using it is instantiated.
+template <auto V>
+inline constexpr bool always_false_value = false;
+
+}  // namespace detail
+
 // =============================================================================
 // TypeObject — the built type, usable as a type reference
 // =============================================================================
@@ -108,7 +125,7 @@ struct TypeObject {
   villagesql::type_builder::TypeDescriptor descriptor;
   EmbeddedFuncsTuple embedded_funcs;
   // Init fns bound to TypeParamsCache<P> at extension registration. Set by
-  // .params<P, &Parse, &ToStrings>(); read by the registration loop in
+  // .params<P>(); read by the registration loop in
   // detail/vef_register.h.
   void (*params_init_fn)() = nullptr;
   void (*params_to_strings_init_fn)() = nullptr;
@@ -210,39 +227,87 @@ class TypeBuilder {
   // Parameterized type support
   // -------------------------------------------------------------------------
 
-  // Bind the params parse function and its inverse params_to_strings function
-  // to TypeParamsCache<P>. Must be called before int_to_params() or
-  // resolve_params().
+  // Declares the type parameterized, with P as its params struct. Must be
+  // called before int_to_params() or resolve_params().
   //
-  // P is the params struct type. Required signatures:
-  //   ParseFunc:            P  fn(const std::map<std::string,std::string>&)
-  //   ParamsToStringsFunc:  void fn(const P&,
-  //                                 std::map<std::string,std::string>&)
+  //   .params<P>()
   //
-  // ParamsToStringsFunc is the inverse of ParseFunc and is needed by paths
-  // that produce a typed P at runtime (e.g., constant-string from_string
-  // pre-execute at fix_fields time) and need to publish the equivalent
-  // string-form params back to the server.
-  template <typename P, auto ParseFunc, auto ParamsToStringsFunc>
+  // P must declare two static member functions:
+  //   static P parse(const std::map<std::string, std::string>&);
+  //   static void to_strings(const P&, std::map<std::string, std::string>&);
+  //
+  // parse turns the type's parameter text into a P. to_strings is its
+  // inverse, needed by paths that produce a typed P at runtime (e.g.,
+  // constant-string from_string pre-execute at fix_fields time) and need to
+  // publish the equivalent string-form params back to the server.
+  //
+  // The SDK keeps one cache of parsed parameters per P, shared by every type
+  // that uses P. Since the functions belong to P, the same text always gives
+  // the same P. Types that read their parameters differently need different
+  // params structs.
+  //
+  // The older spelling .params<P, &P::parse, &P::to_strings>() is deprecated
+  // but still accepted, so extensions written against earlier SDKs keep
+  // compiling. Any other functions are rejected.
+  template <typename P>
   constexpr auto params() const {
     static_assert(!HasFromString && !HasToString && !HasCompare,
                   "vsql::TypeBuilder: .params<P>() must be called before "
                   ".from_string(), .to_string(), and .compare()");
-    static_assert(
-        std::is_same_v<decltype(ParamsToStringsFunc),
-                       func_builder::ParamsToStringsFunc<P>>,
-        "params<P, &Parse, &ToStrings>(): third argument must have signature "
-        "void fn(const P&, std::map<std::string,std::string>&)");
-    detail::TypeBuilderState s = state_;
-    s.params_init_fn = &detail::bind_params_cache<P, ParseFunc>;
-    s.params_to_strings_init_fn =
-        &detail::bind_params_to_strings_cache<P, ParamsToStringsFunc>;
-    require_atleast_min(s.desc.vef_desc.protocol, VEF_PROTOCOL_3);
-    return TypeBuilder<HasFromString, HasToString, HasCompare, P,
-                       HasIntToParams, HasResolveParams, HasMaxPersistedLength,
-                       HasVariableLength, HasPersistedLength,
-                       HasIntrinsicDefaultStr, HasIntrinsicDefaultVdf, EFT,
-                       Name>{s, embedded_funcs_};
+    static_assert(detail::has_params_functions<P>::value,
+                  "params<P>(): P must declare static member functions "
+                  "P::parse and P::to_strings");
+    // if detail::has_params_functions<P>::value is false, the static_assert
+    // above will fire, so the code below is never instantiated. The compiler
+    // still needs to know to not parse the code below then, so we wrap it
+    // in if constexpr.
+    if constexpr (detail::has_params_functions<P>::value) {
+      static_assert(
+          std::is_same_v<decltype(&P::parse), func_builder::ParamsParseFunc<P>>,
+          "params<P>(): P::parse must have signature static P "
+          "parse(const std::map<std::string,std::string>&)");
+      static_assert(
+          std::is_same_v<decltype(&P::to_strings),
+                         func_builder::ParamsToStringsFunc<P>>,
+          "params<P>(): P::to_strings must have signature static void "
+          "to_strings(const P&, std::map<std::string,std::string>&)");
+      detail::TypeBuilderState s = state_;
+      s.params_init_fn = &detail::bind_params_cache<P, &P::parse>;
+      s.params_to_strings_init_fn =
+          &detail::bind_params_to_strings_cache<P, &P::to_strings>;
+      require_atleast_min(s.desc.vef_desc.protocol, VEF_PROTOCOL_3);
+      return TypeBuilder<HasFromString, HasToString, HasCompare, P,
+                         HasIntToParams, HasResolveParams,
+                         HasMaxPersistedLength, HasVariableLength,
+                         HasPersistedLength, HasIntrinsicDefaultStr,
+                         HasIntrinsicDefaultVdf, EFT, Name>{s, embedded_funcs_};
+    }
+  }
+
+  // The older spelling, kept so extensions written against earlier SDKs keep
+  // compiling. Only P's own functions are accepted.
+  template <typename P, auto Parse, auto ToStrings>
+  [[deprecated("use .params<P>(); it takes P::parse and P::to_strings from P")]]
+  constexpr auto params() const {
+    if constexpr (detail::has_params_functions<P>::value) {
+      static_assert(Parse == &P::parse,
+                    "params<P, &Parse, &ToStrings>(): Parse must be &P::parse. "
+                    "A type's parse function is always its params struct's "
+                    "P::parse. Prefer .params<P>().");
+      static_assert(ToStrings == &P::to_strings,
+                    "params<P, &Parse, &ToStrings>(): ToStrings must be "
+                    "&P::to_strings. A type's to_strings function is always "
+                    "its params struct's P::to_strings. Prefer .params<P>().");
+    }
+    return params<P>();
+  }
+
+  // Rejects .params<P, &P::parse>() with a readable message instead of a
+  // compiler's "no matching function" error.
+  template <typename P, auto Func>
+  constexpr auto params() const {
+    static_assert(detail::always_false_value<Func>, "params<P>(): pass only P");
+    return params<P>();
   }
 
   // int_to_params: VDF that converts MYTYPE(N) integer to a params string.
@@ -282,7 +347,7 @@ class TypeBuilder {
   // resolve idempotently.
   //
   // All parameter error checking should be done here. The parse function
-  // (registered via .params<P, &parse_fn>()) runs against the canonicalized
+  // (P::parse, registered via .params<P>()) runs against the canonicalized
   // output of resolve_params, so by the time parse sees the params they are
   // already known to be valid.
   //
@@ -529,10 +594,10 @@ class TypeBuilder {
     static_assert(HasCompare,
                   "vsql::TypeBuilder: compare() is required before build()");
     static_assert(!HasIntToParams || !std::is_void_v<ParamsType>,
-                  "vsql::TypeBuilder: params<P, &parse_fn>() is required when "
+                  "vsql::TypeBuilder: params<P>() is required when "
                   "int_to_params() is used");
     static_assert(!HasResolveParams || !std::is_void_v<ParamsType>,
-                  "vsql::TypeBuilder: params<P, &parse_fn>() is required when "
+                  "vsql::TypeBuilder: params<P>() is required when "
                   "resolve_params() is used");
     static_assert(
         std::is_void_v<ParamsType> || HasResolveParams,

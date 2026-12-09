@@ -62,7 +62,7 @@ int faketype_compare(vsql::CustomArg a, vsql::CustomArg b) {
 
 static constexpr const char kFakeTypeName[] = "FAKETYPE";
 
-// .params<FakeParams, &FakeParams::parse>() is deliberately omitted so that
+// .params<FakeParams>() is deliberately omitted so that
 // the params cache is never bound. vef_register should detect this and fail.
 constexpr auto FAKETYPE = vsql::make_type<kFakeTypeName>()
                               .persisted_length(64)

@@ -1,0 +1,37 @@
+# .params<P>() uses P's own static members P::parse and P::to_strings. The
+# SDK keeps one cache of parsed parameters per params struct, so two types
+# that shared P but parsed it differently used to read each other's
+# parameters. The older spelling .params<P, &Parse, &ToStrings>() is still
+# accepted, but only with &P::parse and &P::to_strings. Each case below is a
+# build error.
+
+--let $extension_name = params_parse_not_member
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/params_parse_not_member.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--let $build_failure_grep = Parse must be &P::parse
+--source include/villagesql/create_extension_sdk_expect_build_failure.inc
+
+--let $extension_name = params_to_strings_not_member
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/params_to_strings_not_member.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--let $build_failure_grep = ToStrings must be &P::to_strings
+--source include/villagesql/create_extension_sdk_expect_build_failure.inc
+
+--let $extension_name = params_one_function
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/params_one_function.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--let $build_failure_grep = pass only P
+--source include/villagesql/create_extension_sdk_expect_build_failure.inc
+
+--let $extension_name = params_no_member_functions
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/params_no_member_functions.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--let $build_failure_grep = P must declare static member functions
+--source include/villagesql/create_extension_sdk_expect_build_failure.inc
+
+# P::parse inherited from a base struct returns the base type.
+--let $extension_name = params_parse_inherited
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/params_parse_inherited.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--let $build_failure_grep = P::parse must have signature
+--source include/villagesql/create_extension_sdk_expect_build_failure.inc

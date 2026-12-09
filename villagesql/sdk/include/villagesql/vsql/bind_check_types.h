@@ -70,7 +70,7 @@ class BindArgType {
 
   // This argument's parameters as your own params struct, or nullptr when they
   // are not known (or not registered). P must be the type registered with
-  // .params<P, &P::parse, &P::to_strings>() on the type builder.
+  // .params<P>() on the type builder.
   template <typename P>
   const P *params() const {
     if (!has_params()) return nullptr;
@@ -178,7 +178,7 @@ class BindResult {
       error(
           "the parameters type passed to set_return() or set_arg() is not "
           "registered with any custom type in this extension (the type needs "
-          ".params<P, &P::parse, &P::to_strings>())");
+          ".params<P>())");
       return;
     }
     std::map<std::string, std::string> m;
