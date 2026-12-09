@@ -941,10 +941,12 @@ class VictionaryClient {
 
   // ===== Transaction lifecycle - operates on ALL tables =====
 
-  // Commit all uncommitted entries across all tables for this transaction
+  // Commit all uncommitted entries across all tables for this transaction.
+  // Takes the write lock; the caller must not hold the lock.
   void commit_all_tables(THD *thd);
 
-  // Rollback all uncommitted entries across all tables for this transaction
+  // Rollback all uncommitted entries across all tables for this transaction.
+  // Takes the write lock; the caller must not hold the lock.
   void rollback_all_tables(THD *thd);
 
   // A position in this THD's uncommitted entries across all tables.
@@ -1032,18 +1034,32 @@ class VictionaryClient {
   // Check if initialized
   bool is_initialized() const { return m_initialized.load(); }
 
-  // Assert that write lock is held (for debugging)
+  // The lock assertions below check what the calling thread holds, not
+  // whether any thread holds the lock. They are no-ops in release builds.
+
+  // Assert that this thread holds the write lock.
   void assert_write_lock_held() const {
-    // Try to acquire read lock - should fail if we have write lock
-    assert(mysql_rwlock_tryrdlock(&m_lock) != 0 &&
-           "Write lock not held - able to acquire read lock");
+#ifndef NDEBUG
+    assert(t_write_held && "Write lock not held by this thread");
+#endif
   }
 
-  // Assert that read or write lock is held (for debugging)
+  // Assert that this thread holds the read lock or the write lock.
   void assert_read_or_write_lock_held() const {
-    // Try to acquire write lock - should fail if we have any lock
-    assert(mysql_rwlock_trywrlock(&m_lock) != 0 &&
-           "No lock held - able to acquire write lock");
+#ifndef NDEBUG
+    assert((t_write_held || t_read_held) &&
+           "Neither read nor write lock held by this thread");
+#endif
+  }
+
+  // Assert that this thread holds neither the read lock nor the write lock.
+  // Use it before taking the lock in a method that callers must not reach
+  // while holding it, where re-acquiring would self-deadlock.
+  void assert_lock_not_held() const {
+#ifndef NDEBUG
+    assert(!t_write_held && !t_read_held &&
+           "Victionary lock already held by this thread");
+#endif
   }
 
  private:
@@ -1142,29 +1158,63 @@ class VictionaryClient {
   friend class WriteLockGuard;
 
   // ===== Private locking methods (use public RAII guards instead) =====
+  // Neither acquire method allows the lock to be already held by this thread:
+  // see the comment on m_lock.
   void acquire_read_lock() const {
     assert((m_initialized.load() || m_initializing.load()) &&
            "VictionaryClient not initialized or initializing");
+    assert_lock_not_held();
     [[maybe_unused]] int result = mysql_rwlock_rdlock(&m_lock);
     assert(result == 0 && "Failed to acquire read lock");
+#ifndef NDEBUG
+    t_read_held = true;
+#endif
   }
 
   void acquire_write_lock() {
     assert((m_initialized.load() || m_initializing.load()) &&
            "VictionaryClient not initialized or initializing");
+    assert_lock_not_held();
     [[maybe_unused]] int result = mysql_rwlock_wrlock(&m_lock);
     assert(result == 0 && "Failed to acquire write lock");
+#ifndef NDEBUG
+    t_write_held = true;
+#endif
   }
 
   void release_lock() const {
     assert((m_initialized.load() || m_initializing.load()) &&
            "VictionaryClient not initialized or initializing");
+#ifndef NDEBUG
+    // The acquire methods ensure this thread holds at most one of the two.
+    assert((t_write_held || t_read_held) &&
+           "Releasing a lock this thread does not hold");
+    t_write_held = false;
+    t_read_held = false;
+#endif
     [[maybe_unused]] int result = mysql_rwlock_unlock(&m_lock);
     assert(result == 0 && "Failed to release lock");
   }
 
-  // Single lock protecting ALL maps
+  // Single lock protecting ALL maps. Lock and unlock it only through
+  // acquire_read_lock(), acquire_write_lock() and release_lock(), so that
+  // the debug ownership tracking below stays accurate.
+  //
+  // A thread may hold it at most once, in one mode. Taking the write lock
+  // while holding any lock deadlocks. Taking a second read lock usually
+  // succeeds, but deadlocks if a writer starts waiting between the two
+  // reads: the writer waits for the first read lock to be released, and the
+  // second read waits behind the writer. Whether that happens depends on the
+  // platform's rwlock policy, so debug builds reject both cases.
   mutable mysql_rwlock_t m_lock;
+
+#ifndef NDEBUG
+  // What the current thread holds of m_lock, for the lock assertions.
+  // VictionaryClient is a singleton, so per-thread state is enough.
+  static inline thread_local bool t_read_held = false;
+  static inline thread_local bool t_write_held = false;
+#endif
+
   std::atomic<bool> m_initialized{false};
   std::atomic<bool> m_initializing{false};
 

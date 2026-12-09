@@ -144,6 +144,9 @@ std::vector<const SpParamEntry *> VictionaryClient::GetCustomSpParamsForSP(
 }
 
 void VictionaryClient::commit_all_tables(THD *thd) {
+  // Callers must release any victionary lock first: taking the write lock
+  // below while this thread holds the lock would self-deadlock.
+  assert_lock_not_held();
   if (!m_initialized.load() || !thd) return;
 
   // Every transaction commit reaches this point. Without pending operations
@@ -183,12 +186,12 @@ void VictionaryClient::commit_all_tables(THD *thd) {
 }
 
 void VictionaryClient::rollback_all_tables(THD *thd) {
+  // Callers must release any victionary lock first: taking the write lock
+  // below while this thread holds the lock would self-deadlock.
+  assert_lock_not_held();
   if (!m_initialized.load() || !thd) return;
 
   // See commit_all_tables(): nothing pending means nothing to discard.
-  // TODO(villagesql-general): Look into an assert_lock_not_held() before the
-  // early returns here and in commit_all_tables(); they hide a caller that
-  // holds the victionary lock unless something is pending.
   if (!has_uncommitted_operations()) {
 #ifndef NDEBUG
     auto guard = get_read_lock();

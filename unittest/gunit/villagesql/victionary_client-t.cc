@@ -18,6 +18,7 @@
 
 #include <chrono>
 #include <future>
+#include <thread>
 
 #include "mysql/strings/m_ctype.h"
 #include "sql/mysqld.h"
@@ -268,18 +269,137 @@ TEST_F(VictionaryClientTest, LockGuardEarlyReturn) {
   EXPECT_GE(stats.misses, 0);
 }
 
-// Test nested lock acquisition (read after read is allowed with rwlock)
-TEST_F(VictionaryClientTest, NestedReadLocks) {
-  // rwlocks allow multiple readers
-  auto guard1 = client_->get_read_lock();
-  auto guard2 = client_->get_read_lock();
-
-  // Both locks should be held, operations should work
-  const PropertyEntry *entry = client_->properties().get_committed("version");
-  EXPECT_EQ(entry, nullptr);
-
-  // Both guards will release when they go out of scope
+// The lock assertions track what this thread holds through the guards, so
+// releasing a guard must clear what it set.
+TEST_F(VictionaryClientTest, LockAssertionsFollowGuards) {
+  client_->assert_lock_not_held();
+  {
+    auto guard = client_->get_read_lock();
+    client_->assert_read_or_write_lock_held();
+  }
+  client_->assert_lock_not_held();
+  {
+    auto guard = client_->get_write_lock();
+    client_->assert_write_lock_held();
+    client_->assert_read_or_write_lock_held();
+  }
+  client_->assert_lock_not_held();
 }
+
+// Another thread holding the lock does not count as this thread holding it.
+TEST_F(VictionaryClientTest, AssertLockNotHeldIgnoresOtherThreads) {
+  std::promise<void> locked;
+  std::promise<void> done;
+  std::thread holder([&] {
+    auto guard = client_->get_read_lock();
+    client_->assert_read_or_write_lock_held();
+    locked.set_value();
+    done.get_future().wait();
+  });
+  locked.get_future().wait();
+
+  client_->assert_lock_not_held();
+
+  done.set_value();
+  holder.join();
+  client_->assert_lock_not_held();
+}
+
+#ifndef NDEBUG
+TEST_F(VictionaryClientTest, AssertLockNotHeldFailsWithReadLock) {
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_read_lock();
+        client_->assert_lock_not_held();
+      },
+      "already held by this thread");
+}
+
+TEST_F(VictionaryClientTest, AssertLockNotHeldFailsWithWriteLock) {
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_write_lock();
+        client_->assert_lock_not_held();
+      },
+      "already held by this thread");
+}
+
+// A thread may hold the lock only once. Re-acquiring it in any mode can
+// self-deadlock, so it fails before blocking.
+TEST_F(VictionaryClientTest, NestedReadLockFails) {
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_read_lock();
+        auto nested = client_->get_read_lock();
+      },
+      "already held by this thread");
+}
+
+TEST_F(VictionaryClientTest, ReadLockWhileHoldingWriteLockFails) {
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_write_lock();
+        auto nested = client_->get_read_lock();
+      },
+      "already held by this thread");
+}
+
+TEST_F(VictionaryClientTest, WriteLockWhileHoldingReadLockFails) {
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_read_lock();
+        auto nested = client_->get_write_lock();
+      },
+      "already held by this thread");
+}
+
+TEST_F(VictionaryClientTest, NestedWriteLockFails) {
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_write_lock();
+        auto nested = client_->get_write_lock();
+      },
+      "already held by this thread");
+}
+
+TEST_F(VictionaryClientTest, AssertWriteLockHeldFailsWithReadLock) {
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_read_lock();
+        client_->assert_write_lock_held();
+      },
+      "Write lock not held by this thread");
+}
+
+TEST_F(VictionaryClientTest, AssertReadOrWriteLockHeldFailsWithoutLock) {
+  EXPECT_DEATH_IF_SUPPORTED(client_->assert_read_or_write_lock_held(),
+                            "Neither read nor write lock held");
+}
+
+// commit_all_tables() and rollback_all_tables() take the write lock, so
+// calling them while holding the lock would self-deadlock. They assert first.
+TEST_F(VictionaryClientTest, CommitAllTablesFailsWithLockHeld) {
+  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
+  THD *fake_thd = reinterpret_cast<THD *>(0x1240);
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_read_lock();
+        client_->commit_all_tables(fake_thd);
+      },
+      "already held by this thread");
+}
+
+TEST_F(VictionaryClientTest, RollbackAllTablesFailsWithLockHeld) {
+  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
+  THD *fake_thd = reinterpret_cast<THD *>(0x1248);
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_write_lock();
+        client_->rollback_all_tables(fake_thd);
+      },
+      "already held by this thread");
+}
+#endif  // NDEBUG
 
 // ===== Key Normalization Tests =====
 
