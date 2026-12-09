@@ -98,6 +98,9 @@ BuildRequires:  ncurses-devel
 BuildRequires:  zlib-devel
 BuildRequires:  libtirpc-devel
 BuildRequires:  rpcgen
+# rpcgen runs the base cpp. On EL8 and EL9 nothing else installs it, since the
+# compiler comes from gcc-toolset-12.
+BuildRequires:  cpp
 BuildRequires:  libcurl-devel
 BuildRequires:  libaio-devel
 BuildRequires:  systemd-devel
