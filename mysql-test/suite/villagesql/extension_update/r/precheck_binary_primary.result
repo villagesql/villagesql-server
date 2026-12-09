@@ -1,0 +1,32 @@
+Creating extension update_binary_primary_test using SDK...
+Created update_binary_primary_test-1.0.0.veb
+Creating extension update_binary_primary_test using SDK...
+Created update_binary_primary_test-1.1.0.veb
+Creating extension update_binary_primary_test using SDK...
+Created update_binary_primary_test-1.2.0.veb
+INSTALL EXTENSION update_binary_primary_test VERSION '1.0.0';
+CREATE TABLE t (id INT PRIMARY KEY, v BPTYPE);
+INSERT INTO t VALUES (1, '7');
+# Turning binary_primary on
+ALTER EXTENSION update_binary_primary_test VERSION '1.1.0' AT RESTART;
+ERROR HY000: Cannot update extension 'update_binary_primary_test': type 'BPTYPE' turns on binary_primary. Values in the binary charset and the form clients get would change meaning.
+# Keeping it off is accepted; the same-version ALTER cancels it again
+ALTER EXTENSION update_binary_primary_test VERSION '1.2.0' AT RESTART;
+SELECT pending_version FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name = 'update_binary_primary_test';
+PENDING_VERSION
+1.2.0
+ALTER EXTENSION update_binary_primary_test VERSION '1.0.0' AT RESTART;
+Warnings:
+Note	3219	Cleared pending update for extension 'update_binary_primary_test' (target matches current version '1.0.0')
+SELECT pending_version FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name = 'update_binary_primary_test';
+PENDING_VERSION
+NULL
+DROP TABLE t;
+UNINSTALL EXTENSION update_binary_primary_test;
+# Turning binary_primary off
+INSTALL EXTENSION update_binary_primary_test VERSION '1.1.0';
+ALTER EXTENSION update_binary_primary_test VERSION '1.2.0' AT RESTART;
+ERROR HY000: Cannot update extension 'update_binary_primary_test': type 'BPTYPE' turns off binary_primary. Values in the binary charset and the form clients get would change meaning.
+UNINSTALL EXTENSION update_binary_primary_test;
