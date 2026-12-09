@@ -144,7 +144,7 @@ constexpr int64_t kThrowParseLength = 100;
 
 void fault_blob_encode(std::string_view from, vsql::CustomResult out) {
   if (from == kEncodeFail) {
-    return;  // encode failure - wrapper default warning surfaces
+    return;  // encode failure - result type not set
   }
 
   if (from == kEncodeThrow) {
@@ -195,7 +195,10 @@ void fault_blob_encode(std::string_view from, vsql::CustomResult out) {
 void fault_blob_decode(vsql::CustomArg in, vsql::StringResult out) {
   auto data = in.value();
   if (data.size() < static_cast<size_t>(kFaultBlobSize)) {
-    return;  // error: truncated value (wrapper default ERROR)
+    char msg[VEF_MAX_ERROR_LEN];
+    snprintf(msg, VEF_MAX_ERROR_LEN, "Argument too short: %d", data.size());
+    out.error(msg);
+    return;  // error: truncated value
   }
 
   // Reconstruct the string by stripping trailing zero padding.
@@ -205,7 +208,7 @@ void fault_blob_decode(vsql::CustomArg in, vsql::StringResult out) {
   std::string_view stored(reinterpret_cast<const char *>(data.data()), len);
 
   if (stored == kDecodeFail) {
-    return;  // decode failure - this is the path under test
+    return;  // decode failure - result not set
   }
 
   if (stored == kDecodeThrow) {
@@ -214,6 +217,7 @@ void fault_blob_decode(vsql::CustomArg in, vsql::StringResult out) {
 
   auto buf = out.buffer();
   if (buf.size() < len) {
+    out.set_len(len);
     return;  // error: output buffer too small
   }
 

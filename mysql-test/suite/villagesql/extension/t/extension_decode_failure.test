@@ -130,7 +130,7 @@ CREATE TABLE t2 (
 );
 
 INSERT INTO t2 VALUES (1, 'OK good');
---error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+--error ER_VILLAGESQL_GENERIC_ERROR
 INSERT INTO t2 VALUES (2, 'ENCODE_FAIL');
 
 --echo # Only the successful row was stored
