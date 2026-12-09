@@ -75,9 +75,19 @@ class TypeDecoder {
   // On any non-kSuccess result, last_error_msg() is populated.
   DecodeResult decode(const uchar *data, size_t len, String *out);
 
-  // Human-readable description of the most recent decode() failure.
-  // Valid only after decode() returns non-kSuccess; undefined otherwise.
-  // Lifetime: valid until the next call to decode().
+  // Whether the type has a decode to its binary form.
+  bool has_binary_decode() const { return binary_call_.has_value(); }
+
+  // Decode as decode() does, to the type's binary form (to_binary). The result
+  // is in the binary charset and must fit in max_decode_buffer_length bytes.
+  // Requires has_binary_decode().
+  DecodeResult decode_binary(const uchar *data, size_t len, String *out);
+
+  // Human-readable description of the most recent decode() or
+  // decode_binary() failure.
+  // Valid only after decode() or decode_binary() returns non-kSuccess;
+  // undefined otherwise.
+  // Lifetime: valid until the next call to decode() or decode_binary().
   const char *last_error_msg() const { return last_error_msg_; }
 
  private:
@@ -92,8 +102,12 @@ class TypeDecoder {
   // The output buffer (buffer_) is passed per decode() call.
   std::optional<SpecialVdfCall<StringResult, CustomArg>> vdf_call_{};
 
-  // Points to a string literal or vdf_call_->error_msg() after a failed
-  // decode(). Undefined when decode() returns kSuccess.
+  // The type's binary-form decode, when it has one.
+  std::optional<SpecialVdfCall<BinaryResult, CustomArg>> binary_call_{};
+
+  // Points to a string literal, vdf_call_->error_msg() or
+  // binary_call_->error_msg() after a failed decode() or decode_binary().
+  // Undefined when the last call returned kSuccess.
   const char *last_error_msg_{nullptr};
 };
 
