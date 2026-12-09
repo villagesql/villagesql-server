@@ -88,6 +88,7 @@ name VARCHAR(50)
 )
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.old_table1)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 1 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	BEGIN
@@ -96,6 +97,7 @@ name VARCHAR(50)
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.old_table3)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 1 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	use `test`; RENAME TABLE old_table1 TO new_table1,

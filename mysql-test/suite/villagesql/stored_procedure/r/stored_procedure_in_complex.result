@@ -20,6 +20,7 @@ INSERT INTO t1 VALUES (input_val);
 END
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.t1)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 0 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	use `test`; DROP PROCEDURE p1

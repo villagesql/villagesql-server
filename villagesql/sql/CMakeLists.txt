@@ -21,6 +21,7 @@ SET(VILLAGESQL_SQL_SOURCES
   metadata_modifier.cc
   optimizer.cc
   parse_tree_items.cc
+  rpl_custom_types.cc
   sys_view_metadata.cc
   util.cc
 )
