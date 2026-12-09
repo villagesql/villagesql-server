@@ -72,7 +72,7 @@ void auto_postrun(vef_context_t *ctx, vef_postrun_args_t *args,
                   vef_postrun_result_t *postrun_result) {
   VDF_EXCEPTIONS_TRY(postrun_result) {
     delete static_cast<State *>(args->user_data);
-    postrun_result->type = VEF_RESULT_NULL; // to clear VER_RESULT_NOT_SET
+    postrun_result->type = VEF_RESULT_NULL;  // to clear VER_RESULT_NOT_SET
   }
   VDF_EXCEPTIONS_CATCH(postrun_result);
 }
@@ -406,12 +406,13 @@ struct AggAccumulateWrapper {
 
   template <size_t... Is>
   static void invoke_impl(vef_context_t *ctx, vef_vdf_args_t *args,
-                          vef_vdf_result_t *result, std::index_sequence<Is...>) {
+                          vef_vdf_result_t *result,
+                          std::index_sequence<Is...>) {
     auto &state = *static_cast<State *>(args->user_data);
     std::array<vef_invalue_t, NumParams> vals{
         get_invalue(ctx, args, static_cast<unsigned int>(Is))...};
     Func(state, make_arg<std::tuple_element_t<1 + Is, Params>>(&vals[Is])...);
-    result->type = VEF_RESULT_VALUE; // overrides VEF_RESULT_NOT_SET
+    result->type = VEF_RESULT_VALUE;  // overrides VEF_RESULT_NOT_SET
   }
 };
 
