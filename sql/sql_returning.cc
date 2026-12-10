@@ -298,7 +298,7 @@ bool Query_result_returning::send_count_eof(THD *thd, longlong row_count) {
   if (into_scalar() && decide_into_collect(thd)) return true;
   if (into_collect()) {
     // Zero rows still assigns: each aggregate's result for no input (an empty
-    // ARRAY for vsql_array).
+    // array for an array type).
     m_into_rows = 0;
     const bool error = assign_collected(thd);
     reset_collect();
