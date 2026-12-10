@@ -1,0 +1,68 @@
+# Recovery must roll back an insert that was killed after its clustered
+# record was written and before its custom column value reached the column
+# store.
+#
+# The clustered record and each custom column value are written in separate
+# mini-transactions. Until the value is written, the record holds the empty
+# column reference. Undo of the insert removes the custom index entry first:
+# the extension asks the server for the column reference of the undo row, the
+# server returns an error for the empty reference, and rollback fails with
+# [FATAL] Error (VillageSQL: Error in custom type operation.) in rollback,
+# row0undo.cc:437. The entry was never inserted, as secondary index entries
+# are inserted after the column values.
+#
+# INSERT parks at villagesql_ins_clust_before_column_insert. A committed write
+# from another connection then flushes the redo log, which includes the
+# parked insert's clustered record, and the server is killed.
+#
+# Expected: the server restarts, the row is gone, and it can be inserted
+# again.
+
+--source include/have_debug_sync.inc
+--source include/not_valgrind.inc
+
+--let $veb_dir = `SELECT @@veb_dir`
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR
+);
+CREATE INDEX idx_v ON t (v)
+USING EXTENDED(vsql_knn_index_test.kvec_l2);
+CREATE TABLE t1 (a INT);
+INSERT INTO t (id, v) VALUES (1, '[1,0,0,0]'), (2, '[3,0,0,0]');
+
+connect (con_insert,localhost,root,,test);
+--echo # con_insert: park the insert before its column store write
+SET DEBUG_SYNC = 'villagesql_ins_clust_before_column_insert SIGNAL written WAIT_FOR never';
+--send INSERT INTO t (id, v) VALUES (3, '[2,0,0,0]')
+
+connection default;
+SET DEBUG_SYNC = 'now WAIT_FOR written';
+
+--echo # Commit a write so the redo log reaches disk, then kill the server
+INSERT INTO t1 VALUES (1);
+--source include/kill_mysqld.inc
+
+connection con_insert;
+--error CR_SERVER_LOST
+--reap
+disconnect con_insert;
+
+connection default;
+--echo # Restart
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--let $restart_parameters = restart: --veb-dir=$veb_dir
+--source include/start_mysqld.inc
+
+--echo # Wait for recovery to roll back the insert
+let $wait_condition =
+  SELECT COUNT(*) = 0 FROM information_schema.innodb_trx;
+--source include/wait_condition.inc
+
+SELECT id FROM t ORDER BY id;
+INSERT INTO t (id, v) VALUES (3, '[2,0,0,0]');
+SELECT id FROM t ORDER BY id;
+
+DROP TABLE t, t1;
+UNINSTALL EXTENSION vsql_knn_index_test;
