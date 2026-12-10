@@ -767,7 +767,13 @@ for file in $OTHER_FILES; do
   check_todo_tags "$file"
 
   case "$file" in
-    villagesql/sdk/*.md)
+    # Third-party and upstream MySQL files keep their own formatting.
+    extra/*|libs/*|router/*|storage/*)
+      ;;
+    # GitHub shows these with their line breaks kept, so wrapping shows.
+    .github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE.md|Docs/release_notes/*)
+      ;;
+    *.md)
       check_md_wrap "$file"
       ;;
   esac
@@ -868,7 +874,7 @@ fi
 
 if [ $MD_LONG_LINES_FOUND -gt 0 ]; then
   echo ""
-  echo "ERROR: Found $MD_LONG_LINES_FOUND markdown line(s) over $MD_MAX_COLUMNS columns in villagesql/sdk/."
+  echo "ERROR: Found $MD_LONG_LINES_FOUND markdown line(s) over $MD_MAX_COLUMNS columns."
   echo "Wrap prose at $MD_MAX_COLUMNS columns. Code blocks, tables, and lines with URLs are exempt."
   exit 1
 fi
