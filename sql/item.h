@@ -1443,7 +1443,7 @@ class Item : public Parse_tree_node {
   }
 
   // VillageSQL: like save_in_field_no_error_check(), but returns the status
-  // from storing the value, so a caller can report a cut VDF result.
+  // from storing the value, so a caller can report a truncated VDF result.
   type_conversion_status save_in_field_return_status(Field *field,
                                                      bool no_conversions) {
     assert(!field->is_field_for_functional_index());

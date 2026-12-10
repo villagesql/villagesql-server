@@ -4528,8 +4528,8 @@ void udf_handler::set_vdf_string_or_binary_result_type(Item *item,
   // the argument-derived width the caller computed. A classic UDF that does
   // not set initid->max_length behaves the same, so an undeclared result is
   // sized to the arguments. A larger value stored into an internal temporary
-  // table is an error in strict mode and cut with a warning otherwise (see
-  // villagesql::MaybeReportVdfResultTruncation).
+  // table is an error in strict mode and truncated with a warning otherwise
+  // (see villagesql::MaybeReportVdfResultTruncation).
   //
   // A declared length is a count of result characters and is passed straight
   // through: it is NOT scaled by mbmaxlen, so an N-character ASCII/JSON result

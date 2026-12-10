@@ -2,15 +2,15 @@
 # column sized from its arguments. A longer value does not fit that column
 # when it is stored into an internal temporary table (derived table, CTE,
 # UNION, DISTINCT). A SELECT stores into such a table with truncation reporting
-# off, so the value used to be cut with no error and no warning. (In strict
-# mode a recursive CTE turns reporting on, so there its cuts were already
-# reported.)
+# off, so the value used to be truncated with no error and no warning. (In
+# strict mode a recursive CTE turns reporting on, so there its truncations
+# were already reported.)
 #
-# The cut is now reported the way a store into a real table reports it:
-# ER_DATA_TOO_LONG in strict mode, and a WARN_DATA_TRUNCATED warning with the
-# value cut otherwise. A plain SELECT still streams the full value. A VDF that
-# declares max_result_length gets a column of that size, so it is affected only
-# when it returns more than it declared.
+# The truncation is now reported the way a store into a real table reports
+# it: ER_DATA_TOO_LONG in strict mode, and a WARN_DATA_TRUNCATED warning with
+# the value truncated otherwise. A plain SELECT still streams the full value.
+# A VDF that declares max_result_length gets a column of that size, so it is
+# affected only when it returns more than it declared.
 
 --let $veb_dir = $MYSQLTEST_VARDIR/veb
 --exec mkdir -p $veb_dir
@@ -87,7 +87,7 @@ SELECT /*+ NO_MERGE(c) */ LENGTH(r) AS len FROM c;
 --echo # A recursive CTE: its column is sized from the first part, 2 characters
 --echo # for unbounded_str(1), and the recursive part's 100 characters do not
 --echo # fit. In strict mode a recursive CTE turns reporting on itself, so MySQL
---echo # reports the cut, as it does for a built-in function.
+--echo # reports the truncation, as it does for a built-in function.
 --error ER_DATA_TOO_LONG
 WITH RECURSIVE c (n, r) AS (
   SELECT 1, rlen_ext.unbounded_str(1)
@@ -96,7 +96,7 @@ WITH RECURSIVE c (n, r) AS (
 SELECT n, LENGTH(r) AS len FROM c;
 
 --echo # short_str declares max_result_length(5) but returns 100 characters. Its
---echo # column holds 5, so the cut is reported too.
+--echo # column holds 5, so the truncation is reported too.
 --error ER_DATA_TOO_LONG
 SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.short_str(100) r) x;
 --echo # Within its declaration it fits.
@@ -121,7 +121,7 @@ CREATE TABLE w (s TEXT);
 INSERT INTO w SELECT r FROM (SELECT rlen_ext.unbounded_str(100) r) x;
 SELECT COUNT(*) AS stored_rows FROM w;
 
---echo # INSERT IGNORE ... SELECT stores the cut value, with a warning.
+--echo # INSERT IGNORE ... SELECT stores the truncated value, with a warning.
 INSERT IGNORE INTO w SELECT r FROM (SELECT rlen_ext.unbounded_str(100) r) x;
 SELECT LENGTH(s) AS len FROM w;
 DROP TABLE w;
@@ -138,7 +138,7 @@ FROM t;
 --echo # the value in a temporary table. t has two rows, id 1 and 2, so
 --echo # unbounded_str(id * 100) gives 100 and 200 'y' characters. It is sized
 --echo # from its argument, so the column holding the value is only 14
---echo # characters wide. The cut is reported.
+--echo # characters wide. The truncation is reported.
 --error ER_DATA_TOO_LONG
 SELECT LENGTH(ANY_VALUE(rlen_ext.unbounded_str(id * 100))) AS len
 FROM t GROUP BY rlen_ext.unbounded_str(id * 100);
@@ -175,23 +175,22 @@ SELECT LENGTH(c) AS len FROM (SELECT agg_vdf_ext.vdf_concat(s) c FROM g) x;
 --replace_result $UDF_EXAMPLE_LIB UDF_EXAMPLE_LIB
 eval CREATE FUNCTION is_const RETURNS STRING SONAME "$UDF_EXAMPLE_LIB";
 
-
---echo # Alone, the UDF value is cut silently, as in MySQL: the derived table
---echo # column is as wide as the argument 1 allows, 2 characters (one extra
---echo # for a minus sign), so 'const' is stored as 'co'. With no VDF in the
---echo # expression, nothing is reported.
+--echo # Alone, the UDF value is truncated silently, as in MySQL: the derived
+--echo # table column is as wide as the argument 1 allows, 2 characters (one
+--echo # extra for a minus sign), so 'const' is stored as 'co'. With no VDF in
+--echo # the expression, nothing is reported.
 SELECT r FROM (SELECT CONVERT(is_const(1) USING utf8mb4) r) x;
 
 --echo # Only the UDF part does not fit, but the expression contains a VDF, so
---echo # the cut is reported. No query written for MySQL contains a VDF, so none
---echo # relies on the silent cut.
+--echo # the truncation is reported. No query written for MySQL contains a VDF,
+--echo # so none relies on the silent truncation.
 --error ER_DATA_TOO_LONG
 SELECT r
 FROM (SELECT CONCAT(CONVERT(is_const(1) USING utf8mb4),
                     rlen_ext.unbounded_str(1)) r) x;
 
 --echo # Here the VDF part is too long by itself as well: MySQL allows
---echo # unbounded_str(100) 4 characters, but it returns 100. The cut is
+--echo # unbounded_str(100) 4 characters, but it returns 100. The truncation is
 --echo # reported.
 --error ER_DATA_TOO_LONG
 SELECT LENGTH(r) AS len
@@ -200,7 +199,7 @@ FROM (SELECT CONCAT(CONVERT(is_const(1) USING utf8mb4),
 
 DROP FUNCTION is_const;
 
---echo # Non-strict mode: the value is cut, with a warning.
+--echo # Non-strict mode: the value is truncated, with a warning.
 SET @saved_sql_mode = @@sql_mode;
 SET @@sql_mode = '';
 
@@ -212,10 +211,10 @@ FROM (SELECT (SELECT rlen_ext.unbounded_str(100) FROM t LIMIT 1) AS r) x;
 SELECT /*+ NO_MERGE(x) */ LENGTH(r) AS len
 FROM (SELECT rlen_ext.unbounded_str(id * 100) r FROM t) x;
 
---echo # The GROUP BY and PARTITION BY queries from the strict section. Cut to 14
---echo # characters, both values become the same 14 'y's, so GROUP BY returns one
---echo # group instead of two, and PARTITION BY puts both rows into one partition
---echo # (c = 2).
+--echo # The GROUP BY and PARTITION BY queries from the strict section.
+--echo # Truncated to 14 characters, both values become the same 14 'y's, so
+--echo # GROUP BY returns one group instead of two, and PARTITION BY puts both
+--echo # rows into one partition (c = 2).
 SELECT LENGTH(ANY_VALUE(rlen_ext.unbounded_str(id * 100))) AS len
 FROM t GROUP BY rlen_ext.unbounded_str(id * 100);
 SELECT LENGTH(rlen_ext.unbounded_str(id * 100)) AS len,
@@ -223,7 +222,7 @@ SELECT LENGTH(rlen_ext.unbounded_str(id * 100)) AS len,
 FROM t;
 
 --echo # The recursive CTE from the strict section: here reporting is off, so
---echo # the value is cut with a warning.
+--echo # the value is truncated with a warning.
 WITH RECURSIVE c (n, r) AS (
   SELECT 1, rlen_ext.unbounded_str(1)
   UNION ALL

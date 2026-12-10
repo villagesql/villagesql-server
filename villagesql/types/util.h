@@ -517,23 +517,23 @@ extern const CHARSET_INFO *VdfValueCharset(vef_type_id id);
 // as eval_string_arg() does.
 extern String *ReadVdfValue(vef_type_id id, Item *arg, String *buffer);
 
-// Reports a VDF result that was cut when stored into a temporary table.
+// Reports a VDF result that was truncated when stored into a temporary table.
 //
 // A VDF that declares no max_result_length gets a result type sized from its
 // arguments, so its value can be longer than the temporary table column that
 // holds it. MySQL usually fills such a table with its truncation reporting
 // off (a recursive CTE in strict mode is an exception: it turns reporting on),
-// and then Field::store() cuts the value without an error or warning.
+// and then Field::store() truncates the value without an error or warning.
 //
 // Call this after storing `item` into `field`, passing the status the store
 // returned. It reports only when all of these hold:
-// - the store cut the value;
-// - Field::store() did not report the cut itself, because MySQL's
+// - the store truncated the value;
+// - Field::store() did not report the truncation itself, because MySQL's
 //   truncation reporting (check_for_truncated_fields) was off;
 // - `field` belongs to a temporary table;
 // - `item` is a VDF or contains one.
 //
-// It reports the cut the way a store into a real table would:
+// It reports the truncation the way a store into a real table would:
 // ER_DATA_TOO_LONG in strict mode outside IGNORE, and a WARN_DATA_TRUNCATED
 // warning otherwise. The caller checks thd->is_error() afterwards.
 extern void MaybeReportVdfResultTruncation(Item *item, Field *field,

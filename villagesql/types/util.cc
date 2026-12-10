@@ -2524,10 +2524,15 @@ void MaybeReportVdfResultTruncation(Item *item, Field *field,
                                     type_conversion_status status) {
   if (status != TYPE_WARN_TRUNCATED) return;
   THD *thd = current_thd;
-  // Field::store() already reported the cut.
+  // Field::store() already reported the truncation.
   if (thd->check_for_truncated_fields != CHECK_FIELD_IGNORE) return;
-  // Skip non-temporary tables: a store into one reports its own cuts.
-  if (field->table == nullptr || field->table->s->tmp_table == NO_TMP_TABLE) {
+  // Only internal temporary tables, the ones MySQL builds for a query
+  // (derived tables and CTEs included): a store into any other table reports
+  // its own truncations. table_category tells them apart:
+  // TABLE_CATEGORY_TEMPORARY for internal tables, and TABLE_CATEGORY_USER for
+  // user temporary tables.
+  if (field->table == nullptr ||
+      field->table->s->table_category != TABLE_CATEGORY_TEMPORARY) {
     return;
   }
   // Walk the tree, including subqueries, to catch built-in functions and scalar

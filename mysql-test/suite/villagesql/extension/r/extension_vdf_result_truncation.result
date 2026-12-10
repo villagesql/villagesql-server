@@ -55,7 +55,7 @@ ERROR 22001: Data too long for column 'r' at row 1
 # A recursive CTE: its column is sized from the first part, 2 characters
 # for unbounded_str(1), and the recursive part's 100 characters do not
 # fit. In strict mode a recursive CTE turns reporting on itself, so MySQL
-# reports the cut, as it does for a built-in function.
+# reports the truncation, as it does for a built-in function.
 WITH RECURSIVE c (n, r) AS (
 SELECT 1, rlen_ext.unbounded_str(1)
 UNION ALL
@@ -63,7 +63,7 @@ SELECT n + 1, rlen_ext.unbounded_str(100) FROM c WHERE n < 2)
 SELECT n, LENGTH(r) AS len FROM c;
 ERROR 22001: Data too long for column 'r' at row 1
 # short_str declares max_result_length(5) but returns 100 characters. Its
-# column holds 5, so the cut is reported too.
+# column holds 5, so the truncation is reported too.
 SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.short_str(100) r) x;
 ERROR 22001: Data too long for column 'r' at row 1
 # Within its declaration it fits.
@@ -90,7 +90,7 @@ ERROR 22001: Data too long for column 'r' at row 1
 SELECT COUNT(*) AS stored_rows FROM w;
 stored_rows
 0
-# INSERT IGNORE ... SELECT stores the cut value, with a warning.
+# INSERT IGNORE ... SELECT stores the truncated value, with a warning.
 INSERT IGNORE INTO w SELECT r FROM (SELECT rlen_ext.unbounded_str(100) r) x;
 Warnings:
 Warning	1265	Data truncated for column 'r' at row 1
@@ -114,7 +114,7 @@ len	rn
 # the value in a temporary table. t has two rows, id 1 and 2, so
 # unbounded_str(id * 100) gives 100 and 200 'y' characters. It is sized
 # from its argument, so the column holding the value is only 14
-# characters wide. The cut is reported.
+# characters wide. The truncation is reported.
 SELECT LENGTH(ANY_VALUE(rlen_ext.unbounded_str(id * 100))) AS len
 FROM t GROUP BY rlen_ext.unbounded_str(id * 100);
 ERROR 22001: Data too long for column 'rlen_ext.unbounded_str((t.id * 100))' at row 1
@@ -150,29 +150,29 @@ ERROR 22001: Data too long for column 'c' at row 1
 # MySQL returns a UDF's string result as a binary string (raw
 # bytes, like VARBINARY). CONVERT(... USING utf8mb4) turns it into text.
 CREATE FUNCTION is_const RETURNS STRING SONAME "UDF_EXAMPLE_LIB";
-# Alone, the UDF value is cut silently, as in MySQL: the derived table
-# column is as wide as the argument 1 allows, 2 characters (one extra
-# for a minus sign), so 'const' is stored as 'co'. With no VDF in the
-# expression, nothing is reported.
+# Alone, the UDF value is truncated silently, as in MySQL: the derived
+# table column is as wide as the argument 1 allows, 2 characters (one
+# extra for a minus sign), so 'const' is stored as 'co'. With no VDF in
+# the expression, nothing is reported.
 SELECT r FROM (SELECT CONVERT(is_const(1) USING utf8mb4) r) x;
 r
 co
 # Only the UDF part does not fit, but the expression contains a VDF, so
-# the cut is reported. No query written for MySQL contains a VDF, so none
-# relies on the silent cut.
+# the truncation is reported. No query written for MySQL contains a VDF,
+# so none relies on the silent truncation.
 SELECT r
 FROM (SELECT CONCAT(CONVERT(is_const(1) USING utf8mb4),
 rlen_ext.unbounded_str(1)) r) x;
 ERROR 22001: Data too long for column 'r' at row 1
 # Here the VDF part is too long by itself as well: MySQL allows
-# unbounded_str(100) 4 characters, but it returns 100. The cut is
+# unbounded_str(100) 4 characters, but it returns 100. The truncation is
 # reported.
 SELECT LENGTH(r) AS len
 FROM (SELECT CONCAT(CONVERT(is_const(1) USING utf8mb4),
 rlen_ext.unbounded_str(100)) r) x;
 ERROR 22001: Data too long for column 'r' at row 1
 DROP FUNCTION is_const;
-# Non-strict mode: the value is cut, with a warning.
+# Non-strict mode: the value is truncated, with a warning.
 SET @saved_sql_mode = @@sql_mode;
 SET @@sql_mode = '';
 SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(100) r) x;
@@ -204,10 +204,10 @@ len
 Warnings:
 Warning	1265	Data truncated for column 'r' at row 1
 Warning	1265	Data truncated for column 'r' at row 1
-# The GROUP BY and PARTITION BY queries from the strict section. Cut to 14
-# characters, both values become the same 14 'y's, so GROUP BY returns one
-# group instead of two, and PARTITION BY puts both rows into one partition
-# (c = 2).
+# The GROUP BY and PARTITION BY queries from the strict section.
+# Truncated to 14 characters, both values become the same 14 'y's, so
+# GROUP BY returns one group instead of two, and PARTITION BY puts both
+# rows into one partition (c = 2).
 SELECT LENGTH(ANY_VALUE(rlen_ext.unbounded_str(id * 100))) AS len
 FROM t GROUP BY rlen_ext.unbounded_str(id * 100);
 len
@@ -225,7 +225,7 @@ Warnings:
 Warning	1265	Data truncated for column 'rlen_ext.unbounded_str((t.id * 100))' at row 1
 Warning	1265	Data truncated for column 'rlen_ext.unbounded_str((t.id * 100))' at row 1
 # The recursive CTE from the strict section: here reporting is off, so
-# the value is cut with a warning.
+# the value is truncated with a warning.
 WITH RECURSIVE c (n, r) AS (
 SELECT 1, rlen_ext.unbounded_str(1)
 UNION ALL
@@ -240,6 +240,7 @@ Warning	1265	Data truncated for column 'r' at row 1
 SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(1) r) x;
 len
 1
+# The aggregate VDF from the strict section: truncated with a warning.
 SELECT LENGTH(c) AS len FROM (SELECT agg_vdf_ext.vdf_concat(s) c FROM g) x;
 len
 40
