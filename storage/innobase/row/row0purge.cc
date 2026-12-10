@@ -179,6 +179,23 @@ static bool row_purge_reposition_pcur(
     goto func_exit;
   }
 
+  if (index->table->has_extended_storage) {
+    mtr_commit(&mtr);
+
+    using villagesql::innodb::Custom_column;
+    dberr_t err =
+        Custom_column::purge_at_pcur(index->table, &node->pcur, node->roll_ptr);
+    if (err != DB_SUCCESS) {
+      return false;
+    }
+    mtr_start(&mtr);
+
+    if (!row_purge_reposition_pcur(mode, node, &mtr)) {
+      /* The record was already removed. */
+      goto func_exit;
+    }
+  }
+
   rec = node->pcur.get_rec();
 
   offsets = rec_get_offsets(rec, index, offsets_, ULINT_UNDEFINED,
@@ -190,17 +207,6 @@ static bool row_purge_reposition_pcur(
   }
 
   ut_ad(rec_get_deleted_flag(rec, rec_offs_comp(offsets)));
-
-  if (index->table->has_extended_storage) {
-    mtr_commit(&mtr);
-    using villagesql::innodb::Custom_column;
-    dberr_t err = Custom_column::purge_at_pcur(index->table, &node->pcur);
-    if (err != DB_SUCCESS) {
-      return false;
-    }
-    mtr_start(&mtr);
-    ut_a(node->pcur.restore_position(mode, &mtr, UT_LOCATION_HERE));
-  }
 
   if (mode == BTR_MODIFY_LEAF) {
     success = btr_cur_optimistic_delete(node->pcur.get_btr_cur(), 0, &mtr);
