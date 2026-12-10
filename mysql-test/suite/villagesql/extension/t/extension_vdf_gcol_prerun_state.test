@@ -51,8 +51,8 @@ CALL p();
 CALL p();
 DROP PROCEDURE p;
 
-# Each of the 3 CREATE TABLEs runs prerun with no postrun. That is a known
-# leak, older than this change, so prerun is 3 more than postrun.
+# Each CREATE TABLE runs prerun when it opens the new table, and postrun when
+# it closes it, so prerun and postrun are equal.
 SELECT test_gcol_state.prerun_count() AS prerun,
        test_gcol_state.postrun_count() AS postrun;
 
@@ -98,5 +98,45 @@ SELECT id, a, g FROM tf ORDER BY id;
 --expr $postrun_delta = $postrun_after - $postrun_before
 --echo prerun: $prerun_delta, postrun: $postrun_delta
 
-DROP TABLE ts, tv, tc, td, tr, tf;
+--echo # CREATE TABLE and ALTER TABLE open the table to resolve its
+--echo # expressions, which runs prerun. CREATE TABLE closes it and has to
+--echo # run postrun. ALTER TABLE can leave the table open with its
+--echo # prerun state, which is freed when the table is closed, so FLUSH
+--echo # TABLES closes it before counting. The number of preruns and
+--echo # postruns must be equal.
+--let $prerun_before = `SELECT test_gcol_state.prerun_count()`
+--let $postrun_before = `SELECT test_gcol_state.postrun_count()`
+CREATE TABLE ta (id INT PRIMARY KEY, a INT,
+                 g INT AS (test_gcol_state.state_probe(a)) STORED,
+                 d INT DEFAULT (test_gcol_state.state_probe(7)),
+                 CHECK (test_gcol_state.state_probe(a) >= 0));
+--let $prerun_after = `SELECT test_gcol_state.prerun_count()`
+--let $postrun_after = `SELECT test_gcol_state.postrun_count()`
+--expr $prerun_delta = $prerun_after - $prerun_before
+--expr $postrun_delta = $postrun_after - $postrun_before
+--echo CREATE TABLE prerun: $prerun_delta, postrun: $postrun_delta
+
+--let $prerun_before = $prerun_after
+--let $postrun_before = $postrun_after
+ALTER TABLE ta ADD COLUMN v INT AS (test_gcol_state.state_probe(a)) VIRTUAL;
+FLUSH TABLES;
+--let $prerun_after = `SELECT test_gcol_state.prerun_count()`
+--let $postrun_after = `SELECT test_gcol_state.postrun_count()`
+--expr $prerun_delta = $prerun_after - $prerun_before
+--expr $postrun_delta = $postrun_after - $postrun_before
+--echo ALTER TABLE ADD COLUMN prerun: $prerun_delta, postrun: $postrun_delta
+
+--let $prerun_before = $prerun_after
+--let $postrun_before = $postrun_after
+INSERT INTO ta (id, a) VALUES (1, 10);
+ALTER TABLE ta ADD COLUMN s INT AS (test_gcol_state.state_probe(a)) STORED;
+FLUSH TABLES;
+--let $prerun_after = `SELECT test_gcol_state.prerun_count()`
+--let $postrun_after = `SELECT test_gcol_state.postrun_count()`
+--expr $prerun_delta = $prerun_after - $prerun_before
+--expr $postrun_delta = $postrun_after - $postrun_before
+--echo INSERT and copying ALTER TABLE prerun: $prerun_delta, postrun: $postrun_delta
+SELECT id, a, g, d, v, s FROM ta;
+
+DROP TABLE ts, tv, tc, td, tr, tf, ta;
 UNINSTALL EXTENSION test_gcol_state;
