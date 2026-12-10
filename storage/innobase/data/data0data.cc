@@ -49,6 +49,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "rem0rec.h"
 #include "row0mysql.h"
 #include "row0upd.h"
+#include "villagesql/custom_index.h"
 
 #endif /* !UNIV_HOTBACKUP */
 
@@ -77,6 +78,10 @@ bool dtuple_coll_eq(const dtuple_t *tuple1, const dtuple_t *tuple2,
 
   cmp = (int)n_fields - (int)dtuple_get_n_fields(tuple2);
 
+  // The entry of a mapping B-tree is identified by its column reference alone.
+  n_fields =
+      villagesql::innodb::Custom_index::num_fields_to_compare(index, n_fields);
+
   for (i = 0; cmp == 0 && i < n_fields; i++) {
     dfield_t *field1 = dtuple_get_nth_field(tuple1, i);
     const dfield_t *field2 = dtuple_get_nth_field(tuple2, i);
@@ -89,7 +94,7 @@ bool dtuple_coll_eq(const dtuple_t *tuple1, const dtuple_t *tuple2,
       cmp = cmp_multi_value_dfield_dfield(field1, field2);
     } else {
       cmp = cmp_dfield_dfield(field1, field2,
-                              (index ? index->get_field(i) : nullptr));
+                              (index ? index->get_field(i) : nullptr), index);
     }
   }
 
