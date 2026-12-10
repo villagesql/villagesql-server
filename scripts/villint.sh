@@ -233,6 +233,8 @@ MD_MAX_COLUMNS=80
 
 # Report added/modified prose lines longer than MD_MAX_COLUMNS characters in a
 # markdown file. Fenced code blocks, table rows, and lines with URLs are exempt.
+# TODO(villagesql-general): Choose a markdown formatter that rewraps these lines
+# instead of only reporting them.
 # Arguments: file path
 check_md_wrap() {
   local file="$1"
