@@ -71,16 +71,16 @@ bool get_variable(const char *component_name, const char *name, void **val,
   SERVICE_TYPE(registry) *registry = mysql_plugin_registry_acquire();
   if (registry == nullptr) return true;
 
-  my_service<SERVICE_TYPE(component_sys_variable_register)> svc(
-      "component_sys_variable_register", registry);
+  my_service<SERVICE_TYPE(mysql_system_variable_reader)> svc(
+      "mysql_system_variable_reader", registry);
   bool result = true;
   if (svc.is_valid()) {
-    // get_variable requires a caller-supplied buffer. Use a stack buffer to
-    // read the value, then malloc a copy to hand ownership to the caller.
+    // get requires a caller-supplied buffer. Use a stack buffer to read the
+    // value, then malloc a copy to hand ownership to the caller.
     char buf[1024];
     void *ptr = buf;
     size_t len = sizeof(buf) - 1;
-    result = svc->get_variable(component_name, name, &ptr, &len);
+    result = svc->get(nullptr, "GLOBAL", component_name, name, &ptr, &len);
     if (!result) {
       char *copy = static_cast<char *>(malloc(len + 1));
       if (copy == nullptr) {

@@ -27,13 +27,16 @@ $SUDO apt-get "${APT_OPTS[@]}" install -y --no-install-recommends \
     git \
     jq \
     libaio-dev \
+    libcurl4-openssl-dev \
     libdbd-mysql-perl \
     libjson-perl \
     libmecab-dev \
     libncurses5-dev \
     libnuma-dev \
     libssl-dev \
+    libtimedate-perl \
     libtirpc-dev \
+    libxml-parser-perl \
     libz-dev \
     llvm \
     make \
