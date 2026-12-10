@@ -836,10 +836,14 @@ void real_avg_result(const RealAvgState &state, vsql::RealResult out) {
 // PVEC has no binary form. Its from_binary returns without setting an
 // outcome, so that a call shows the SDK's default encode warning.
 void pvec_from_binary(vsql::MaybeParams<PVecParams> &,
-                      vsql::Span<const unsigned char>, vsql::CustomResult) {}
+                      vsql::Span<const unsigned char>, vsql::CustomResult out) {
+  out.error("failed to encode value");
+}
 
 // Likewise its to_binary, for the SDK's default decode error.
-void pvec_to_binary(vsql::CustomArgWith<PVecParams>, vsql::BinaryResult) {}
+void pvec_to_binary(vsql::CustomArgWith<PVecParams>, vsql::BinaryResult out) {
+  out.error("failed to decode value");
+}
 
 static constexpr const char kPVecTypeName[] = "PVEC";
 
