@@ -233,6 +233,7 @@ SELECT n, LENGTH(r) AS len FROM c;
 --echo # Not affected: the value fits, so there is no warning.
 SELECT LENGTH(r) AS len FROM (SELECT rlen_ext.unbounded_str(1) r) x;
 
+--echo # The aggregate VDF from the strict section: truncated with a warning.
 SELECT LENGTH(c) AS len FROM (SELECT agg_vdf_ext.vdf_concat(s) c FROM g) x;
 
 SET @@sql_mode = @saved_sql_mode;
