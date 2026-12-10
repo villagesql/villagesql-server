@@ -1,0 +1,83 @@
+# An UPDATE of the indexed column must delete-mark the old custom index entry
+# once. The new entry goes into the gap that a rollback to savepoint of another
+# transaction leaves behind (set up as in knn37). The mapping B-tree takes no
+# record locks, so the insert of the new entry does not wait and the update is
+# not run again. Another transaction also deletes and updates rows in
+# neighbouring gaps without waiting, and the index holds no lock.
+#
+# kvec_repeat_mark_count() counts the delete marks of an entry that the same
+# transaction already marked. Expected 0. Runs for an index without REF_LOOKUP
+# (kvec_l2) and with it (kvec_l2_ref).
+#
+# Needs kvec_repeat_mark_count() in the vsql_knn_index_test extension.
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+--let $kind = 0
+while ($kind < 2) {
+  if (!$kind) {
+    --let $index = kvec_l2
+    --let $profile = kvec_profile_l2
+  }
+  if ($kind) {
+    --let $index = kvec_l2_ref
+    --let $profile = kvec_profile_l2_ref
+  }
+  --echo #
+  --echo # Index $index
+  --echo #
+  CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+  --eval CREATE INDEX idx_v ON t (v $profile) USING EXTENDED(vsql_knn_index_test.$index)
+  INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[3,0,0,0]'), (3, '[5,0,0,0]');
+  SET @base = vsql_knn_index_test.kvec_repeat_mark_count();
+
+  --connect (con1, localhost, root,,)
+  START TRANSACTION;
+  DELETE FROM t WHERE id = 2;
+  SAVEPOINT sp;
+  INSERT INTO t VALUES (2, '[0,0,0,7]');
+  ROLLBACK TO SAVEPOINT sp;
+  --echo # No lock on the supremum of the index after the partial rollback
+  SELECT COUNT(*) AS supremum_locks FROM performance_schema.data_locks
+    WHERE object_name = 't' AND index_name = 'idx_v' AND lock_data = 'supremum pseudo-record';
+
+  --echo # Another session updates the indexed column, and does not wait for the transaction
+  --connect (con2, localhost, root,,)
+  UPDATE t SET v = '[11,0,0,0]' WHERE id = 1;
+  --echo # The index took no insert intention lock, and nothing waits
+  --connection con1
+  SELECT COUNT(*) AS ii_locks FROM performance_schema.data_locks
+    WHERE object_name = 't' AND index_name = 'idx_v' AND lock_mode LIKE '%INSERT_INTENTION%';
+  SELECT COUNT(*) AS lock_waits FROM performance_schema.data_lock_waits;
+  --echo # Concurrent delete and update in neighbouring gaps do not wait or take locks on the index
+  --connect (con3, localhost, root,,)
+  BEGIN;
+  DELETE FROM t WHERE id = 1;
+  UPDATE t SET v = '[0,0,0,1]' WHERE id = 3;
+  SELECT COUNT(*) AS idx_locks FROM performance_schema.data_locks
+    WHERE object_name = 't' AND index_name = 'idx_v';
+  SELECT COUNT(*) AS lock_waits FROM performance_schema.data_lock_waits;
+  COMMIT;
+
+  --echo # The transaction rolls back
+  --connection con1
+  ROLLBACK;
+  --disconnect con1
+
+  --disconnect con2
+  --disconnect con3
+
+  --connection default
+  --source include/villagesql/wait_innodb_history_purged.inc
+  SELECT vsql_knn_index_test.kvec_repeat_mark_count() - @base AS repeat_marks;
+  SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY id;
+  SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 10;
+  DROP TABLE t;
+  --inc $kind
+}
+
+UNINSTALL EXTENSION vsql_knn_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
