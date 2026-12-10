@@ -1,0 +1,79 @@
+# A KNN scan at READ UNCOMMITTED must return what the same query returns with the
+# index ignored, including the uncommitted changes of another session: a delete,
+# a primary key change, an insert and a change of the indexed vector.
+#
+# The scan finds the entries that are visible in the read view of the reader,
+# as at READ COMMITTED, but READ UNCOMMITTED reads each row at its newest
+# version. The result must not mix the two.
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (5, '[5,0,0,0]');
+
+--connect (con1, localhost, root,,)
+--connection default
+SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+
+--echo #
+--echo # DELETE of row 1, not committed
+--echo #
+--connection con1
+START TRANSACTION;
+DELETE FROM t WHERE id = 1;
+--connection default
+SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 100;
+SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 100;
+--connection con1
+ROLLBACK;
+--connection default
+
+--echo #
+--echo # Primary key change of row 1 to 7, not committed
+--echo #
+--connection con1
+START TRANSACTION;
+UPDATE t SET id = 7 WHERE id = 1;
+--connection default
+SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 100;
+SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 100;
+--connection con1
+ROLLBACK;
+--connection default
+
+--echo #
+--echo # INSERT of row 9, not committed
+--echo #
+--connection con1
+START TRANSACTION;
+INSERT INTO t VALUES (9, '[3,0,0,0]');
+--connection default
+SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 100;
+SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 100;
+--connection con1
+ROLLBACK;
+--connection default
+
+--echo #
+--echo # Vector change of row 5 to the origin, not committed
+--echo #
+--connection con1
+START TRANSACTION;
+UPDATE t SET v = '[0,0,0,0]' WHERE id = 5;
+--connection default
+SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 100;
+SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 100;
+SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 1;
+SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 1;
+--connection con1
+ROLLBACK;
+--connection default
+
+--disconnect con1
+SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
