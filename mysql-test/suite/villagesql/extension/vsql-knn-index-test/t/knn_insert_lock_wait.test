@@ -1,0 +1,66 @@
+# An insert into a custom index that waits for a lock on its mapping B-tree
+# must add the row to the extension's index once, for an INSERT and for an
+# UPDATE of the indexed column.
+#
+# The server inserts the entry into the extension's index, then into the
+# mapping B-tree. When the mapping B-tree insert waits for a lock, the insert
+# of the index entry runs again after the wait.
+#
+# The lock: con1 deletes row 2, inserts it again and rolls back to a savepoint
+# before the insert. The rollback removes the mapping B-tree entry of the
+# insert, and its lock passes to the next record, the supremum. An insert of a
+# new value goes into the same gap and waits for con1.
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+--let $case = 0
+while ($case < 3) {
+  --let $end = COMMIT
+  --let $stmt = INSERT INTO t VALUES (11, '[11,0,0,0]')
+  if ($case == 1) {
+    --let $end = ROLLBACK
+  }
+  if ($case == 2) {
+    --let $stmt = UPDATE t SET v = '[11,0,0,0]' WHERE id = 1
+  }
+  --echo #
+  --echo # $stmt, con1 ends with $end
+  --echo #
+  CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR NOT NULL,
+    INDEX iv (v) USING EXTENDED(vsql_knn_index_test.kvec_l2));
+  INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[3,0,0,0]');
+
+  --connect (con1, localhost, root,,)
+  START TRANSACTION;
+  DELETE FROM t WHERE id = 2;
+  SAVEPOINT sp;
+  INSERT INTO t VALUES (2, '[7,0,0,0]');
+  ROLLBACK TO SAVEPOINT sp;
+
+  --echo # The statement waits for con1 on the mapping B-tree
+  --connection default
+  --send_eval $stmt
+
+  --connection con1
+  let $wait_condition = SELECT COUNT(*) = 1
+    FROM performance_schema.data_lock_waits w
+    JOIN performance_schema.data_locks l
+      ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+    WHERE l.OBJECT_NAME = 't' AND l.INDEX_NAME = 'iv';
+  --source include/wait_condition.inc
+  --eval $end
+  --disconnect con1
+
+  --connection default
+  --reap
+
+  --echo # The KNN scan returns each row once
+  SELECT id FROM t
+    ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[0,0,0,0]') LIMIT 10;
+  SELECT id FROM t IGNORE INDEX (iv) ORDER BY id;
+
+  DROP TABLE t;
+  --inc $case
+}
+
+UNINSTALL EXTENSION vsql_knn_index_test;
