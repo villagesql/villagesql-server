@@ -63,7 +63,8 @@ not specific to them. Scope says where an issue is:
 | KNN-37 | An insert that waits for a lock on the mapping B-tree adds the entry to the custom index twice | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_insert_lock_wait, on tomas/stress-knn-20261125) |
 | KNN-38 | An UPDATE of the indexed column that waits for a lock delete-marks the old custom index entry twice | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_update_lock_wait, on tomas/stress-knn-20261125) |
 | KNN-39 | Rollback frees the vector of a deleted row whose delete purge has not processed | Custom index | 🔴 open | delete/hnsw_purge_after_rollback_reuse (needs a debug point from tomas/stress-knn-20261125) |
-| KNN-40 | A locking read of a record delete-marked by a committing transaction asserts in row_vers_find_matching (debug only) | Upstream InnoDB | 🔴 open | (villagesql/extension/vsql-knn-index-test innodb_commit_missing_history, on tomas/stress-knn-20261125) |
+| KNN-40 | A locking read of a record delete-marked by a committing transaction asserts in row_vers_find_matching (debug only) | Upstream InnoDB | 🔴 open | (villagesql/extension/vsql-knn-index-test innodb_commit_missing_history, on tomas/knn40-repro) |
+| KNN-41 | Recovery cannot roll back an insert killed before its column store write (row0undo.cc:437) | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_recovery_rollback_empty_ref, uncommitted on tomas/stress-20261209) |
 
 ## Not implemented yet
 
@@ -1203,11 +1204,8 @@ still not implemented on /40.
 ## KNN-40: A locking read of a record delete-marked by a committing transaction asserts in row_vers_find_matching (debug only)
 
 - Seen on: tomas/stress-knn-20261125, debug build. Found by pstress (the
-  reuse workload on ru.r2, a table with a column store column) and a probe
-  workload of INSERT, DELETE and locking reads through a secondary index:
-  about one crash per 20 minutes on ru.r2. The same workload on a plain
-  InnoDB table ran 3 hours without it. Assertion row0vers.cc:262
-  `prev_version || !rec_get_deleted_flag(version, comp) ||
+  reuse workload on ru.r2): once in about 410 five-minute trials. Assertion
+  row0vers.cc:262 `prev_version || !rec_get_deleted_flag(version, comp) ||
   !trx_rw_is_active(trx_id, false)`, from lock_sec_rec_some_has_impl via
   row_vers_impl_x_locked.
 - Cause: stock InnoDB, the same code in upstream trunk.
@@ -1219,15 +1217,15 @@ still not implemented on /40.
   clustered record. trx_undo_prev_version_build asks the purge view, treats
   the undo of the delete as missing history and returns no older version.
   The current version is delete-marked and the transaction is still active,
-  so the assertion fails. A core from the probe showed this state: the
-  transaction out of rw_trx_ids, the purge view low limit above its id, and
-  its thread in lock_trx_release_locks waiting for the reader's reference.
-- The column store is not needed: the repro table is plain InnoDB. On ru.r2
-  the timing is easier to hit. The assertion is ut_ad, so release builds do
-  not check it; there the reader takes no implicit lock for the record, which
-  looks harmless because the transaction is committing (not verified).
-- Repro: vsql-knn-index-test/innodb_commit_missing_history
-  (tomas/stress-knn-20261125). It needs a new debug sync point
+  so the assertion fails. A core showed this state: the transaction out of
+  rw_trx_ids and the purge view low limit above its id.
+- Not specific to custom columns: both repros use a plain InnoDB table. The
+  assertion is ut_ad, so release builds do not check it; there the reader
+  takes no implicit lock for the record, which looks harmless because the
+  transaction is committing (not verified).
+- Repro: vsql-knn-index-test/innodb_commit_missing_history, on
+  tomas/knn40-repro (main plus the test and its two debug points; on the
+  main repo). It needs a new debug sync point
   trx_commit_before_shard_erase in trx_release_impl_and_expl_locks (after
   trx_sys_mutex_exit) and the debug point villagesql_purge_clust_before_check.
   con3 keeps an older transaction open without a read view (otherwise
@@ -1235,6 +1233,41 @@ still not implemented on /40.
   its COMMIT stops at the sync point; purge clones its view and stops on a
   record of another table; con2 reads the row through the secondary index
   FOR UPDATE. Asserts every run. No result file.
+- Repro under load: ~/githome/pstress/run/knn40-probe (README there). INSERT
+  and DELETE of random keys mixed with locking reads through a secondary
+  index, 8 clients: a plain InnoDB table crashed in 8.5 minutes, ru.r2 in 17
+  to 30 minutes.
 - Expected: no assertion; con2 waits for con1, then finds no row.
-- Not reported upstream. A stock MySQL repro needs another way to stop purge
-  after it clones its view.
+- Reproduced on stock MySQL trunk (26.10.0-debug): plain SQL load repro in
+  ~/githome/pstress/run/knn40-upstream, crash after 48 minutes with tuned purge
+  settings and after 2 h 18 min with defaults. Not reported upstream yet.
+
+## KNN-41: Recovery cannot roll back an insert killed before its column store write (row0undo.cc:437)
+
+- Seen on: tomas/stress-20261209 (main with #1696), debug build. Found by
+  pstress (vsql_redo workload, mysqld killed in the middle of the step): 2 of
+  6 trials. The restart, or the check run while recovery rolled back in the
+  background, aborted with `VillageSQL: Error rolling back custom index
+  entry: kvec_l2: get_key_ref failed: Column v value is not in column storage
+  yet`, then `[FATAL] Error (VillageSQL: Error in custom type operation.) in
+  rollback` and assertion row0undo.cc:437, from trx_recovery_rollback_thread.
+- Cause: the same window as KNN-33. row_ins_clust_index_entry_low commits the
+  mtr that inserts the clustered record, and only then Custom_column::insert
+  stores each value and writes its reference into the record, one mtr per
+  column. A kill in between leaves the record on disk with the empty
+  reference. Undo of the insert removes the custom index entry first; for an
+  index without a mapping B-tree (kvec_l2) Custom_index::rollback calls the
+  extension's purge, the extension asks for the column reference
+  (vef_index_col_data_to_ref_impl), and the empty reference is an error. The
+  entry was never inserted: secondary index entries are inserted after the
+  column values.
+- The fix KNN-33 expects (the reader skips the row) does not cover this.
+- Repro: vsql-knn-index-test/knn_recovery_rollback_empty_ref, uncommitted in
+  ~/githome/villagesql-server-4v. It needs a new debug sync point
+  villagesql_column_store_before_insert in Custom_column::insert, before the
+  column store writes. An INSERT parks there; a committed write from another
+  connection flushes the redo log; the server is killed and restarted.
+  Asserts every run. No result file.
+- Probably also on statement rollback when a column store insert returns an
+  error (same undo path); not tested.
+- Expected: recovery rolls back the insert, the row is gone.
