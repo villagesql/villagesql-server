@@ -47,6 +47,11 @@
 %global __provides_exclude_from ^(%{_libdir}/mysql/plugin/.*\\.so|%{_libdir}/mysql/private/.*|%{_libdir}/mysql/veb/.*|%{_datadir}/mysql-test/.*)$
 %global __requires_exclude ^(libprotobuf.*|libabsl.*)$
 
+# The server build maps source paths to relative ones (-fdebug-prefix-map), so
+# find-debuginfo collects no sources and the empty debugsource package fails
+# the build. The debuginfo packages are still built.
+%undefine _debugsource_packages
+
 Name:           villagesql
 Summary:        VillageSQL Server - an extensible drop-in replacement for MySQL
 Group:          Applications/Databases
@@ -75,9 +80,10 @@ BuildRequires:  cmake >= 3.14.3
 BuildRequires:  make
 
 # EL8/EL9 base gcc (11.x) is rejected by cmake/CMakeLists.txt, which probes for
-# /opt/rh/gcc-toolset-12 and fails hard when it is absent. No scl activation is
-# needed: the tree auto-detects the toolset once it is installed. EL10 and
-# other distros use the base compiler.
+# /opt/rh/gcc-toolset-12 and fails hard when it is absent. The server build
+# auto-detects the toolset once it is installed; %%build puts it on PATH for
+# the extension builds, which do not. EL10 and other distros use the base
+# compiler.
 %if 0%{?rhel} == 8 || 0%{?rhel} == 9
 BuildRequires:  gcc-toolset-12-gcc
 BuildRequires:  gcc-toolset-12-gcc-c++
@@ -91,6 +97,11 @@ BuildRequires:  gcc-toolset-12-annobin-plugin-gcc
 %else
 BuildRequires:  gcc
 BuildRequires:  gcc-c++
+# Boost.Multiprecision includes quadmath.h wherever GCC has __float128, which
+# aarch64 does not. Upstream's spec requires it the same way.
+%ifnarch aarch64
+BuildRequires:  libquadmath-devel
+%endif
 %endif
 BuildRequires:  bison
 BuildRequires:  openssl-devel
@@ -98,6 +109,9 @@ BuildRequires:  ncurses-devel
 BuildRequires:  zlib-devel
 BuildRequires:  libtirpc-devel
 BuildRequires:  rpcgen
+# rpcgen runs the base cpp. On EL8 and EL9 nothing else installs it, since the
+# compiler comes from gcc-toolset-12.
+BuildRequires:  cpp
 BuildRequires:  libcurl-devel
 BuildRequires:  libaio-devel
 BuildRequires:  systemd-devel
@@ -347,6 +361,13 @@ VillageSQL-specific suites under mysql-test/suite/villagesql.
 # paths.
 #
 # Boost 1.84 is vendored in extra/boost, so nothing is downloaded at build time.
+#
+# Only the server's own cmake looks for gcc-toolset-12. The example extensions
+# it builds as external projects, and the bundled extensions below, take the
+# compiler from PATH, where the base compiler is not installed.
+%if 0%{?rhel} == 8 || 0%{?rhel} == 9
+export PATH=/opt/rh/gcc-toolset-12/root/usr/bin:$PATH
+%endif
 mkdir -p release
 cd release
 cmake .. \
@@ -403,19 +424,11 @@ cd ..
 # Each directory in repos/ is a FetchContent dependency of an extension. Point
 # FetchContent at those copies and forbid downloads, so an extension that adds
 # a new one fails here instead of reaching the network.
-#
-# The server build finds gcc-toolset-12 by itself on EL8 and EL9; the
-# extension builds must be told, or they look for the base compiler, which is
-# not installed.
 EXT_CMAKE_FLAGS="-DFETCHCONTENT_FULLY_DISCONNECTED=ON"
 for r in repos/*/; do
     r=$(basename "$r")
     EXT_CMAKE_FLAGS+=" -DFETCHCONTENT_SOURCE_DIR_${r^^}=$PWD/repos/$r"
 done
-%if 0%{?rhel} == 8 || 0%{?rhel} == 9
-EXT_CMAKE_FLAGS+=" -DCMAKE_C_COMPILER=/opt/rh/gcc-toolset-12/root/usr/bin/gcc"
-EXT_CMAKE_FLAGS+=" -DCMAKE_CXX_COMPILER=/opt/rh/gcc-toolset-12/root/usr/bin/g++"
-%endif
 CMAKE_EXTRA_FLAGS="$EXT_CMAKE_FLAGS" \
 villagesql/bld_tools/build_bundled_extensions.sh \
     $PWD/exts \

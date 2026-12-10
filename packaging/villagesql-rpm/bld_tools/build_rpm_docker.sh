@@ -44,16 +44,22 @@ if [[ "${1:-}" == "--in-container" ]]; then
     dnf config-manager --set-enabled crb
 
     # A source RPM needs no build dependencies. A binary build needs those of
-    # the spec it builds: the given source RPM's, or the template's, generated
-    # first because the template itself does not parse.
+    # the spec it builds: the one in the given source RPM, or the template's,
+    # generated first because the template itself does not parse. Read them
+    # from the spec, not from the source RPM's header: the header holds them as
+    # resolved on the release that built it, so the gcc-toolset-12 an EL9-built
+    # source RPM names would be asked of EL10 too.
     BUILD_FROM=""
     case " $* " in
         *" --spec-only "*|*" --srpm "*) ;;
         *" --rebuild "*)
             ARGS=("$@")
             for i in "${!ARGS[@]}"; do
-                [[ "${ARGS[$i]}" == "--rebuild" ]] && BUILD_FROM="${ARGS[$((i + 1))]}"
+                if [[ "${ARGS[$i]}" == "--rebuild" ]]; then
+                    rpm -i --define "_topdir $HOME/rpmbuild" "${ARGS[$((i + 1))]}"
+                fi
             done
+            BUILD_FROM="$HOME/rpmbuild/SPECS/villagesql.spec"
             ;;
         *)
             SOURCE_DIR=/src /src/packaging/villagesql-rpm/bld_tools/build_rpm.sh --spec-only
@@ -62,7 +68,7 @@ if [[ "${1:-}" == "--in-container" ]]; then
     esac
     if [[ -n "$BUILD_FROM" ]]; then
         log_step "Installing build dependencies"
-        dnf builddep -y -q "$BUILD_FROM"
+        dnf builddep -y "$BUILD_FROM"
     fi
 
     SOURCE_DIR=/src OUTPUT_DIR=/out \
