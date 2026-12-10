@@ -23,6 +23,7 @@
 #include "lex_string.h"
 #include "my_alloc.h"
 
+class THD;
 class Table_ref;
 
 namespace villagesql {
@@ -42,6 +43,15 @@ std::string make_udf_key(const char *extension, size_t ext_len,
 LEX_STRING make_type_method_lex_string(const LEX_STRING &type_name,
                                        const LEX_STRING &method_name,
                                        MEM_ROOT *mem_root);
+
+// Custom types run extension code, and statement format would run that code
+// again on the replica. For a write that reads or writes a table with a custom
+// type column: under binlog_format = STATEMENT raises an error and returns
+// true; otherwise clears HA_BINLOG_STMT_CAPABLE in *flags_write_all_set, so
+// that MIXED logs the statement in row format. Called from
+// THD::decide_logging_format.
+bool RequireRowBinlogForCustomColumns(THD *thd, Table_ref *tables,
+                                      ulonglong *flags_write_all_set);
 
 }  // namespace villagesql
 
