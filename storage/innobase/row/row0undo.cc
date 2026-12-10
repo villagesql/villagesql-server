@@ -1,6 +1,7 @@
 /*****************************************************************************
 
 Copyright (c) 1997, 2026, Oracle and/or its affiliates.
+Copyright (c) 2026 VillageSQL Contributors
 
 This program is free software; you can redistribute it and/or modify it under
 the terms of the GNU General Public License, version 2.0, as published by the
@@ -394,6 +395,9 @@ void row_convert_impl_to_expl_if_needed(btr_cur_t *cursor, undo_node_t *node) {
   auto rec = btr_cur_get_rec(cursor);
   auto block = btr_cur_get_block(cursor);
   auto heap_no = page_rec_get_heap_no(rec);
+
+  // VillageSQL: Prevent gap lock for mapping B-tree on partial rollback.
+  if (index->has_mapping_btree()) return;
 
   if (heap_no != PAGE_HEAP_NO_SUPREMUM && !dict_index_is_spatial(index) &&
       !index->table->is_temporary() && !index->table->is_intrinsic()) {
