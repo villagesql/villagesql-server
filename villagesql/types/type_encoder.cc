@@ -17,6 +17,7 @@
 #include "villagesql/types/type_encoder.h"
 
 #include <cassert>
+#include <cstdio>
 #include <cstring>
 
 #include "my_alloc.h"
@@ -29,7 +30,8 @@
 namespace villagesql {
 
 TypeEncoder::TypeEncoder(const TypeContext *tc, MEM_ROOT &mem_root)
-    : mem_root_(&mem_root),
+    : type_context_(tc),
+      mem_root_(&mem_root),
       // Fixed-length types encode into persisted_length bytes; variable-length
       // types encode into a buffer sized to the type's max_persisted_length
       // upper bound and set the actual length per value.
@@ -58,6 +60,22 @@ TypeEncoder::TypeEncoder(const TypeContext *tc, MEM_ROOT &mem_root)
   }
 }
 
+bool TypeEncoder::validate_length(size_t length, EncodeOutcome &outcome) {
+  const bool variable_length = type_context_->is_variable_length();
+  if (variable_length ? (length <= buffer_size_) : (length == buffer_size_)) {
+    return true;
+  }
+
+  snprintf(
+      length_error_, sizeof(length_error_),
+      "Encode for custom type '%s' returned %zu bytes; expected %s%zu bytes",
+      type_context_->qualified_name().c_str(), length,
+      variable_length ? "0.." : "", buffer_size_);
+  outcome.result_type = VEF_RESULT_ERROR;
+  outcome.message = length_error_;
+  return false;
+}
+
 bool TypeEncoder::Init() {
   buffer_ = new (mem_root_) char[buffer_size_];
   if (should_assert_if_null(buffer_)) {
@@ -82,11 +100,7 @@ String *TypeEncoder::vdf_result(Call &call, std::optional<size_t> r,
     return nullptr;
   }
 
-  // TODO(villagesql-beta): report an error or warning when the VDF overruns
-  // the buffer rather than silently returning invalid
-  if (*r > buffer_size_) {
-    return nullptr;
-  }
+  if (!validate_length(*r, outcome)) return nullptr;
 
   result_.set(buffer_, *r, &my_charset_bin);
   return &result_;
@@ -115,9 +129,7 @@ String *TypeEncoder::encode(const String &from, EncodeOutcome &outcome) {
             from.length(), &actual_length)) {
       return nullptr;
     }
-    if (should_assert_if_false(actual_length <= buffer_size_)) {
-      return nullptr;
-    }
+    if (!validate_length(actual_length, outcome)) return nullptr;
     result_.set(buffer_, actual_length, &my_charset_bin);
   }
 

@@ -38,7 +38,10 @@ static bool v1_encode(unsigned char *buf, size_t buf_size, const char *from,
   memset(buf, '*', kLen);
   size_t copy_len = from_len < kLen ? from_len : kLen;
   if (from && copy_len > 0) memcpy(buf, from, copy_len);
-  *length = kLen;
+  // Length-validation tests report a malformed result without overflowing buf.
+  *length = from_len == 5 && memcmp(from, "LEN_", 4) == 0
+                ? static_cast<size_t>(from[4] - '0')
+                : kLen;
   return false;
 }
 

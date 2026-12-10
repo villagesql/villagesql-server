@@ -797,7 +797,14 @@ static String *EncodeByForm(Owner *owner, const String &from, ValueForm form,
     *given = value;
     encoded = encoder->encode(*value, outcome);
   }
-  if (encoded == nullptr) status = EncodeStatus::kBadValue;
+  if (encoded == nullptr) {
+    if (outcome.result_type == VEF_RESULT_ERROR && outcome.has_message()) {
+      villagesql_error("%s", MYF(0), outcome.message);
+      status = EncodeStatus::kErrorRaised;
+    } else {
+      status = EncodeStatus::kBadValue;
+    }
+  }
   return encoded;
 }
 
@@ -843,13 +850,6 @@ static String *EncodeForField(Field *field, const String &from, ValueForm form,
   // set_null() states a value rather than reporting a bad one.
   if (outcome.is_null()) {
     status = EncodeStatus::kNull;
-    return nullptr;
-  }
-
-  // error() aborts the statement with the extension's own message.
-  if (outcome.result_type == VEF_RESULT_ERROR && outcome.has_message()) {
-    villagesql_error("%s", MYF(0), outcome.message);
-    status = EncodeStatus::kErrorRaised;
     return nullptr;
   }
 

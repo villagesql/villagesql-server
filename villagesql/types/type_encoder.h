@@ -33,7 +33,7 @@ namespace villagesql {
 // VEF_RESULT_WARNING or VEF_RESULT_ERROR for a failure.
 struct EncodeOutcome {
   vef_return_value_type_t result_type{VEF_RESULT_VALUE};
-  // Points into the SpecialVdfCall's buffer; valid until the next encode().
+  // Points into the encoder's state; valid until the next encode call.
   const char *message{nullptr};
 
   bool is_null() const { return result_type == VEF_RESULT_NULL; }
@@ -88,6 +88,11 @@ class TypeEncoder {
   String *encode_binary(const String &from, EncodeOutcome &outcome);
 
  private:
+  // Reject invalid storage lengths before any caller can store the bytes.
+  bool validate_length(size_t length, EncodeOutcome &outcome);
+
+  const TypeContext *type_context_;
+  char length_error_[VEF_MAX_ERROR_LEN]{};
   MEM_ROOT *mem_root_{nullptr};  // owning mem_root, used for overflow growth
   char *buffer_{nullptr};        // pre-allocated from mem_root_
   size_t buffer_size_{0};        // = tc->field_buffer_length()
