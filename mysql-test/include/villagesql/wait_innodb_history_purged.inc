@@ -11,7 +11,7 @@
 #
 # USAGE
 #
-#    [let $wait_timeout= N]  # seconds, default 30
+#    [let $wait_timeout= N]  # seconds, default 30 (multiplied by 6 on valgrind)
 #    --source include/villagesql/wait_innodb_history_purged.inc
 #
 
@@ -21,6 +21,16 @@
 --disable_query_log
 SET GLOBAL innodb_purge_rseg_truncate_frequency = 1;
 --enable_query_log
+
+if ($VALGRIND_TEST)
+{
+  if (!$wait_timeout)
+  {
+    --let $wait_timeout= 30
+  }
+  --let $_whp_timeout_multiplier= 6
+  --expr $wait_timeout= $wait_timeout * $_whp_timeout_multiplier
+}
 
 --let $wait_condition= SELECT COUNT = 0 FROM information_schema.INNODB_METRICS WHERE NAME = 'trx_rseg_history_len'
 --source include/wait_condition.inc
