@@ -2873,6 +2873,18 @@ void row_sel_field_store_in_mysql_format_func(
       return true;
     }
 
+    const dict_field_t *field =
+        templ->is_virtual ? nullptr : index_used->get_field(field_no);
+    using villagesql::innodb::Custom_column;
+    if (Custom_column::check_empty_ref(field, data, len, prebuilt)) {
+      ut_ad((!prebuilt->idx_cond &&
+             prebuilt->m_mysql_handler->end_range != nullptr) ||
+            prebuilt->trx->isolation_level == TRX_ISO_READ_UNCOMMITTED);
+      // The custom column is not inserted yet: pretend that the record
+      // does not exist.
+      return false;
+    }
+
     if (DATA_LARGE_MTYPE(templ->type) || DATA_GEOMETRY_MTYPE(templ->type)) {
       /* It is a BLOB field locally stored in the
       InnoDB record: we MUST copy its contents to

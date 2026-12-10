@@ -39,6 +39,7 @@ struct dict_index_t;
 struct dict_field_t;
 struct dfield_t;
 struct dtuple_t;
+struct row_prebuilt_t;
 struct upd_t;
 struct TABLE;
 
@@ -326,6 +327,20 @@ class Custom_column {
                                           ulint mysql_col_len,
                                           ulint length_bytes,
                                           const byte *ref_data, ulint ref_len);
+
+  // Checks if the record holds an empty reference for an extended column,
+  // i.e. the record is inserted but the column value is not yet in the column
+  // store. Like an incomplete externally stored field, such a record should
+  // only be seen by READ UNCOMMITTED transactions or by the end range check.
+  // The caller must ignore the record.
+  // @param field The index field.
+  // @param data Field data in the record.
+  // @param len Length of the field data.
+  // @param prebuilt The prebuilt of the reading transaction.
+  // @return true if the column is stored by extension and the reference is
+  // empty.
+  static bool check_empty_ref(const dict_field_t *field, const byte *data,
+                              ulint len, const row_prebuilt_t *prebuilt);
 
   // Converts a MySQL true-varchar value for an extended column to InnoDB
   // tuple format.

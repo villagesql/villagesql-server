@@ -363,17 +363,24 @@ static bool vef_index_col_data_to_ref_impl(vef_index_ref_t index_ref,
   return false;
 }
 
-// Checks whether the changes of trx_ref (a transaction id) are visible under
-// the InnoDB ReadView. The index's table name is used for InnoDB's trx id
-// sanity diagnostics.
+// Checks whether the changes of trx_ref (a transaction id) are visible to the
+// reading transaction. The extension's vef_readview_ref_t is the reading
+// trx_t, from which the InnoDB ReadView and isolation level are derived. The
+// index's table name is used for InnoDB's trx id sanity diagnostics.
 static bool vef_index_trx_is_visible_impl(vef_index_ref_t index_ref,
                                           vef_readview_ref_t read_view,
                                           vef_storage_trx_ref_t trx_ref) {
   const auto *index = static_cast<const dict_index_t *>(index_ref);
-  const auto *view = static_cast<const ReadView *>(read_view);
-  if (view == nullptr) {
+  const auto *reader = static_cast<const trx_t *>(read_view);
+  if (reader == nullptr) {
     Report_error(Err_origin::DEFAULT, true)
-        << "Extension asked for visibility with an uninitialized read view.";
+        << "Extension asked for visibility without a reading transaction.";
+    return true;
+  }
+
+  const ReadView *view = trx_get_read_view(reader);
+  // READ UNCOMMITTED reads the latest version of a record.
+  if (reader->isolation_level == TRX_ISO_READ_UNCOMMITTED || view == nullptr) {
     return true;
   }
   return view->changes_visible(static_cast<trx_id_t>(trx_ref),
@@ -1600,8 +1607,8 @@ dberr_t Custom_index::open_cursor(row_prebuilt_t *prebuilt, mtr_t *mtr,
   scan_desc.keys = n_fields > 0 ? &scan_key : nullptr;
   scan_desc.readview = nullptr;
   if (prebuilt->select_lock_type == LOCK_NONE) {
-    scan_desc.readview =
-        static_cast<vef_readview_ref_t>(trx_get_read_view(prebuilt->trx));
+    ut_ad(prebuilt->trx != nullptr);
+    scan_desc.readview = static_cast<vef_readview_ref_t>(prebuilt->trx);
   }
   if (n_fields > 0) {
     dberr_t err = fill_profile(prebuilt, &scan_desc, mode);
