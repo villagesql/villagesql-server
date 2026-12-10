@@ -47,6 +47,7 @@
 #include "storage/innobase/include/mem0mem.h"
 #include "storage/innobase/include/que0que.h"
 #include "storage/innobase/include/read0types.h"
+#include "storage/innobase/include/rem0cmp.h"
 #include "storage/innobase/include/rem0rec.h"
 #include "storage/innobase/include/row0mysql.h"
 #include "storage/innobase/include/row0purge.h"
@@ -480,19 +481,16 @@ bool Custom_index::check_root(const dict_index_t *index) {
   return (index->page != FIL_NULL) == index->has_mapping_btree();
 }
 
+ulint Custom_index::num_fields_to_compare(const dict_index_t *index,
+                                          ulint n_fields) {
+  if (!is_custom(index) || !index->has_mapping_btree()) return n_fields;
+  return dict_index_get_n_unique(index);
+}
+
 bool Custom_index::is_knn(const dict_index_t *index) {
   if (!is_custom(index)) return false;
   const Custom_index *custom_index = index->custom_index;
   return (flags(custom_index->index_meta().get()) & HA_SUPPORT_KNN) != 0;
-}
-
-bool Custom_index::purge_check(const dict_index_t *index, const dtuple_t *) {
-  if (!is_custom(index)) return false;
-  // Only the mapping B-tree is purged through the InnoDB B-tree purge path.
-  ut_ad(index->has_mapping_btree());
-  // The mapping B-tree always has a single entry for a cluster index record. We
-  // skip expensive cluster index lookup.
-  return true;
 }
 
 bool Custom_index::needs_clustered_access(const dict_index_t *index,
@@ -1156,19 +1154,25 @@ dberr_t Custom_index::insert_for_build(dict_index_t *index, trx_id_t trx_id,
   return err;
 }
 
+// Reads the entry reference, the last field of a mapping B-tree record.
+static Custom_index::KeyRef read_key_ref(const dict_index_t *index,
+                                         const rec_t *rec,
+                                         const ulint *offsets) {
+  ulint len;
+  const byte *data = rec_get_nth_field(
+      index, rec, offsets, dict_index_get_n_fields(index) - 1, &len);
+  ut_a(len == sizeof(Custom_index::KeyRef));
+  return mach_read_from_8(data);
+}
+
 Custom_index::KeyRef Custom_index::get_key_ref(const dict_index_t *index,
                                                const rec_t *rec,
                                                mem_heap_t **heap) {
   if (n_extra_fields(index) == 0) return EMPTY_KEY_REF;
 
-  // The key reference is the last field of the mapping B-tree record.
   const ulint *offsets = rec_get_offsets(rec, index, nullptr, ULINT_UNDEFINED,
                                          UT_LOCATION_HERE, heap);
-  ulint len;
-  const byte *data = rec_get_nth_field(
-      index, rec, offsets, dict_index_get_n_fields(index) - 1, &len);
-  ut_a(len == sizeof(KeyRef));
-  return mach_read_from_8(data);
+  return read_key_ref(index, rec, offsets);
 }
 
 dberr_t Custom_index::mark_delete_pre(dict_index_t *index, trx_id_t trx_id,
@@ -1231,10 +1235,15 @@ dberr_t Custom_index::mark_delete(dict_index_t *index, trx_id_t trx_id,
   return DB_SUCCESS;
 }
 
-// Looks up the entry reference of an index entry in the mapping B-tree.
-// @param[out] found false if the mapping B-tree has no record for the entry
+// Looks up the entry reference of an index entry in the mapping B-tree. The
+// record is searched by the key columns only. It is considered found only if
+// the primary key fields that follow the key columns are equal to the entry's.
+// The caller decides what to do with the delete mark of the record.
+// @param[out] found false if the mapping B-tree has no matching record
+// @param[out] delete_marked the delete mark of the found record
 static void lookup_key_ref(dict_index_t *index, const dtuple_t *entry,
-                           Custom_index::KeyRef *key_ref, bool *found) {
+                           Custom_index::KeyRef *key_ref, bool *found,
+                           bool *delete_marked) {
   Mtr_guard mtr_guard;
   mtr_t *mtr = mtr_guard.get();
 
@@ -1242,8 +1251,45 @@ static void lookup_key_ref(dict_index_t *index, const dtuple_t *entry,
   *found = row_search_index_entry(index, entry, BTR_SEARCH_LEAF, &pcur, mtr) ==
            ROW_FOUND;
   if (*found) {
+    const rec_t *rec = pcur.get_rec();
+
+    *delete_marked = static_cast<bool>(
+        rec_get_deleted_flag(rec, dict_table_is_comp(index->table)));
+
     mem_heap_t *heap = nullptr;
-    *key_ref = Custom_index::get_key_ref(index, pcur.get_rec(), &heap);
+    const ulint *offsets = rec_get_offsets(rec, index, nullptr, ULINT_UNDEFINED,
+                                           UT_LOCATION_HERE, &heap);
+
+    // The record is found by the key columns only. Compare the primary key
+    // fields that follow them, excluding the trailing entry reference. A
+    // different primary key is expected, but rare, e.g. when purge is
+    // retried after a restart and the key column reference now belongs to
+    // another row. The key columns are not compared, as they hold the column
+    // reference and not the custom column data.
+    const ulint n_unique = dict_index_get_n_unique(index);
+    const ulint n_end =
+        dict_index_get_n_fields(index) - Custom_index::n_extra_fields(index);
+    for (ulint i = n_unique; i < n_end; i++) {
+      const dict_field_t *field = index->get_field(i);
+      const dict_col_t *col = field->col;
+      ulint rec_len;
+      const byte *rec_data =
+          rec_get_nth_field(index, rec, offsets, i, &rec_len);
+      const dfield_t *dfield = dtuple_get_nth_field(entry, i);
+      if (cmp_data_data(col->mtype, col->prtype, field->is_ascending, rec_data,
+                        rec_len,
+                        static_cast<const byte *>(dfield_get_data(dfield)),
+                        dfield_get_len(dfield), col->custom_column) != 0) {
+        ib::info(ER_VILLAGESQL_GENERIC_MESSAGE)
+            << "Skipped a custom index entry: the mapping B-tree record in"
+            << " index " << index->name << " of table " << index->table->name
+            << " has a different primary key, so it belongs to another row."
+            << " This can happen when purge is retried after a restart.";
+        *found = false;
+        break;
+      }
+    }
+    if (*found) *key_ref = read_key_ref(index, rec, offsets);
     if (heap != nullptr) mem_heap_free(heap);
   }
   pcur.close();
@@ -1347,12 +1393,20 @@ dberr_t Custom_index::purge(dict_index_t *index, purge_node_t *node,
 
   KeyRef key_ref = EMPTY_KEY_REF;
   if (needs_mapping_key(index)) {
-    // No mapping record means the entry was already purged. No page latch of
-    // the mapping B-tree is held after the lookup, as scans latch the extension
-    // storage before the mapping B-tree.
+    // No matching mapping record means the entry was already purged, or the
+    // record belongs to another entry. Either way the mapping B-tree record
+    // must not be purged. No page latch of the mapping B-tree is held after
+    // the lookup, as scans latch the extension storage before the mapping
+    // B-tree.
     bool found = false;
-    lookup_key_ref(index, entry, &key_ref, &found);
-    if (!found) return DB_SUCCESS;
+    bool delete_marked = false;
+    lookup_key_ref(index, entry, &key_ref, &found, &delete_marked);
+    // A record that is not delete-marked belongs to a newer entry.
+    if (found && !delete_marked) found = false;
+    if (!found) {
+      *skip_index = true;
+      return DB_SUCCESS;
+    }
   }
 
   char error_msg[ERROR_MSG_SIZE] = {};
@@ -1432,7 +1486,13 @@ dberr_t Custom_index::rollback(dict_index_t *index, trx_id_t trx_id,
   KeyRef key_ref = EMPTY_KEY_REF;
   if (needs_mapping_key(index)) {
     bool found = false;
-    lookup_key_ref(index, entry, &key_ref, &found);
+    bool delete_marked = false;
+    lookup_key_ref(index, entry, &key_ref, &found, &delete_marked);
+    // A removed insert must not match a delete-marked record, which belongs to
+    // an older entry.
+    if (found && op == Rollback_op::REMOVE_INSERTED && delete_marked) {
+      found = false;
+    }
     // The custom index entry may have already been removed or never inserted.
     if (!found) {
       // Nothing to roll back when removing an inserted entry. A delete-marked
@@ -1442,6 +1502,14 @@ dberr_t Custom_index::rollback(dict_index_t *index, trx_id_t trx_id,
       return op == Rollback_op::UNMARK_DELETED
                  ? rollback_missing_entry(index, entry)
                  : DB_SUCCESS;
+    }
+
+    // The extension is marked after the mapping record. If the mapping record
+    // is not delete-marked, the extension entry was never marked, e.g. when the
+    // statement failed before the index was processed. Nothing to unmark.
+    if (op == Rollback_op::UNMARK_DELETED && !delete_marked) {
+      *skip_index = true;
+      return DB_SUCCESS;
     }
   }
 
