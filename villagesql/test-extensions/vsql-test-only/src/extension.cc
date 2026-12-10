@@ -78,7 +78,7 @@
 //
 //   Intrinsic-default test types (see block comment further down):
 //     DEFAULT_STR_TYPE, DEFAULT_VDF_TYPE, DEFAULT_PARAM_TYPE(N),
-//     BAD_DEFAULT_LEN_TYPE.
+//     BAD_DEFAULT_LEN_TYPE, LONG_DEFAULT_TYPE.
 //
 //   Parameter-bound and rewrite test types (see block comment further down):
 //     OVERSIZED_PARAM_TYPE(N), ADD_PARAM_TYPE(N), DROP_PARAM_TYPE(N).
@@ -1135,6 +1135,9 @@ constexpr auto EXTRA_KEY_PARAM_TYPE =
 //                          exercising per-TypeContext default pre-encoding.
 //   BAD_DEFAULT_LEN_TYPE - intrinsic_default_str that encodes to the wrong
 //                          length, hitting the length-mismatch error.
+//   LONG_DEFAULT_TYPE    - 600-byte intrinsic_default_str that fails to
+//                          encode, so the error must shorten the input it
+//                          shows.
 
 constexpr int64_t kDefaultTestSize = 4;
 
@@ -1201,6 +1204,21 @@ static constexpr const char kDefaultVdfThrowTypeName[] =
     "DEFAULT_VDF_THROW_TYPE";
 static constexpr const char kDefaultParamTypeName[] = "DEFAULT_PARAM_TYPE";
 static constexpr const char kBadDefaultLenTypeName[] = "BAD_DEFAULT_LEN_TYPE";
+static constexpr const char kLongDefaultTypeName[] = "LONG_DEFAULT_TYPE";
+
+// 600 bytes, longer than an error message can hold. default_test_encode()
+// rejects it, because it is not of the form "(N)".
+static constexpr const char kLongDefault[] =
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 
 constexpr auto DEFAULT_STR_TYPE = vsql::make_type<kDefaultStrTypeName>()
                                       .persisted_length(kDefaultTestSize)
@@ -1264,6 +1282,15 @@ constexpr auto BAD_DEFAULT_LEN_TYPE =
         .compare<&default_test_compare>()
         .intrinsic_default_str("SHORT")
         .build();
+
+constexpr auto LONG_DEFAULT_TYPE = vsql::make_type<kLongDefaultTypeName>()
+                                       .persisted_length(kDefaultTestSize)
+                                       .max_decode_buffer_length(16)
+                                       .from_string<&default_test_encode>()
+                                       .to_string<&default_test_decode>()
+                                       .compare<&default_test_compare>()
+                                       .intrinsic_default_str(kLongDefault)
+                                       .build();
 
 // ---- Parameter-bound and rewrite test types -----------------------------
 //
@@ -1594,6 +1621,7 @@ VEF_GENERATE_ENTRY_POINTS(
         .type(DEFAULT_VDF_THROW_TYPE)
         .type(DEFAULT_PARAM_TYPE)
         .type(BAD_DEFAULT_LEN_TYPE)
+        .type(LONG_DEFAULT_TYPE)
         // Parameter-bound and rewrite test types
         .type(OVERSIZED_PARAM_TYPE)
         .type(ADD_PARAM_TYPE)

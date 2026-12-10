@@ -28,6 +28,7 @@
 #include "mysql/strings/m_ctype.h"
 #include "sql/strfunc.h"
 #include "template_utils.h"
+#include "villagesql/include/bounded_message.h"
 #include "villagesql/include/error.h"
 #include "villagesql/schema/identifier_names.h"
 #include "villagesql/schema/systable/helpers.h"
@@ -127,6 +128,14 @@ bool TypeContext::init_intrinsic_default(std::string &error_out) {
     input_str = *descriptor_->intrinsic_default_str();
   }
 
+  // The input comes from the extension and can be any length. The errors
+  // below show only its start, so the expected length that follows it still
+  // fits in the error message.
+  const auto shown_input = [&input_str] {
+    constexpr size_t kMaxInputShownBytes = 64;
+    return truncate_for_message(input_str, kMaxInputShownBytes);
+  };
+
   if (!encode_op_.has_value()) {
     error_out = "no encode function available";
     return true;
@@ -152,10 +161,10 @@ bool TypeContext::init_intrinsic_default(std::string &error_out) {
     }
     if (!r) {
       error_out = "from_string VDF failed to encode intrinsic default input '" +
-                  input_str + "' (" + size_expectation + ")";
+                  shown_input() + "' (" + size_expectation + ")";
     } else {
       error_out = "from_string VDF encoded intrinsic default input '" +
-                  input_str + "' to " + std::to_string(*r) + " bytes, " +
+                  shown_input() + "' to " + std::to_string(*r) + " bytes, " +
                   size_expectation;
     }
   } else if (op.fn() != nullptr) {
@@ -169,17 +178,17 @@ bool TypeContext::init_intrinsic_default(std::string &error_out) {
     }
     if (fn_failed) {
       error_out = "encode function failed for intrinsic default input '" +
-                  input_str + "' (" + size_expectation + ")";
+                  shown_input() + "' (" + size_expectation + ")";
     } else {
       error_out = "encode function encoded intrinsic default input '" +
-                  input_str + "' to " + std::to_string(encoded_length) +
+                  shown_input() + "' to " + std::to_string(encoded_length) +
                   " bytes, " + size_expectation;
     }
   } else {
     error_out =
         "encode op has neither VDF nor function for intrinsic default "
         "input '" +
-        input_str + "'";
+        shown_input() + "'";
   }
   return true;
 }
