@@ -61,6 +61,7 @@ vsql_add_test_extension(vsql-huge-fixed-test           vsql_huge_fixed_test)
 vsql_add_test_extension(vsql-huge-var-test             vsql_huge_var_test)
 vsql_add_test_extension(vsql-bitfield-test             vsql_bitfield_test)
 vsql_add_test_extension(vsql-tarray-test               vsql_tarray_test)
+vsql_add_test_extension(vsql-collect-test              vsql_collect_test)
 vsql_add_test_extension(vsql-resolve-only-test         vsql_resolve_only_test)
 
 # update_test installable + three target variants exercise the pre-checks
