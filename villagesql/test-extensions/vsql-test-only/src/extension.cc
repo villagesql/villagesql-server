@@ -836,10 +836,10 @@ void real_avg_result(const RealAvgState &state, vsql::RealResult out) {
 // PVEC has no binary form. Its from_binary returns without setting an
 // outcome, so that a call shows the SDK's default encode warning.
 void pvec_from_binary(vsql::MaybeParams<PVecParams> &,
-                      vsql::Span<const unsigned char> in, vsql::CustomResult out) {
+                      vsql::Span<const unsigned char> in,
+                      vsql::CustomResult out) {
   char msg[VEF_MAX_ERROR_LEN];
-  snprintf(msg, VEF_MAX_ERROR_LEN, "failed to encode %zu bytes",
-           in.size());
+  snprintf(msg, VEF_MAX_ERROR_LEN, "failed to encode %zu bytes", in.size());
   out.error(msg);
 }
 
