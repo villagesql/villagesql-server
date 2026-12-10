@@ -64,7 +64,8 @@ not specific to them. Scope says where an issue is:
 | KNN-38 | An UPDATE of the indexed column that waits for a lock delete-marks the old custom index entry twice | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_update_lock_wait, on tomas/stress-knn-20261125) |
 | KNN-39 | Rollback frees the vector of a deleted row whose delete purge has not processed | Custom index | 🔴 open | delete/hnsw_purge_after_rollback_reuse (needs a debug point from tomas/stress-knn-20261125) |
 | KNN-40 | A locking read of a record delete-marked by a committing transaction asserts in row_vers_find_matching (debug only) | Upstream InnoDB | 🔴 open | (villagesql/extension/vsql-knn-index-test innodb_commit_missing_history, on tomas/knn40-repro) |
-| KNN-41 | Recovery cannot roll back an insert killed before its column store write (row0undo.cc:437) | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_recovery_rollback_empty_ref, uncommitted on tomas/stress-20261209) |
+| KNN-41 | Recovery cannot roll back an insert killed before its column store write (row0undo.cc:437) | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_recovery_rollback_empty_ref, on tomas/knn-review-on-deb23-main) |
+| KNN-42 | A READ UNCOMMITTED scan into the record buffer asserts on a row whose column store value is not written yet | Column store | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_read_uncommitted_record_buffer, on tomas/knn-review-on-deb23-main) |
 
 ## Not implemented yet
 
@@ -1262,12 +1263,41 @@ still not implemented on /40.
   entry was never inserted: secondary index entries are inserted after the
   column values.
 - The fix KNN-33 expects (the reader skips the row) does not cover this.
-- Repro: vsql-knn-index-test/knn_recovery_rollback_empty_ref, uncommitted in
-  ~/githome/villagesql-server-4v. It needs a new debug sync point
-  villagesql_column_store_before_insert in Custom_column::insert, before the
-  column store writes. An INSERT parks there; a committed write from another
+- Also on tomas/knn-review-on-deb23-main (Debarun's /23 on main): pstress
+  (vsql_cidx workload) hit it in the restart after another crash.
+- Repro: vsql-knn-index-test/knn_recovery_rollback_empty_ref, on
+  tomas/knn-review-on-deb23-main. An INSERT parks at
+  villagesql_ins_clust_before_column_insert; a committed write from another
   connection flushes the redo log; the server is killed and restarted.
   Asserts every run. No result file.
 - Probably also on statement rollback when a column store insert returns an
   error (same undo path); not tested.
 - Expected: recovery rolls back the insert, the row is gone.
+
+## KNN-42: A READ UNCOMMITTED scan into the record buffer asserts on a row whose column store value is not written yet
+
+- Seen on: tomas/knn-review-on-deb23-main (Debarun's /23 on main), debug
+  build. Found by pstress (vsql_cidx workload) in the first 10 minutes:
+  `SELECT id FROM ci.k1 IGNORE INDEX (iv) ORDER BY kvec_l2_distance(...)
+  LIMIT 10`, a table scan, asserted row0sel.cc:3711
+  `record_buffer->records() == prebuilt->n_fetch_cached` in
+  row_sel_fetch_last_buf.
+- Cause: the KNN-33 fix ("Custom Index: Handle READ UNCOMMITTED") makes
+  row_sel_store_mysql_rec return false for a row whose custom column still
+  holds the empty column reference, so the scan skips the row being
+  inserted. In the prefetch path of row_search_mvcc the row's slot in the
+  server's record buffer was already added by row_sel_fetch_last_buf
+  (record_buffer->add_record()). On the false return the code goes to
+  next_rec without removing it (record_buffer->remove_last(), as the end
+  range check does), so the buffer has one record more than n_fetch_cached
+  and the next row asserts. Stock InnoDB does not get there: a template with
+  a BLOB uses no record buffer, and only incomplete BLOBs made the call fail.
+- Repro: vsql-knn-index-test/knn_read_uncommitted_record_buffer, on
+  tomas/knn-review-on-deb23-main. INSERT of row 6 parks at
+  villagesql_ins_clust_before_column_insert, between rows 1 to 5 and 7 to
+  10; another connection scans the table at READ UNCOMMITTED. Asserts every
+  run. No result file.
+- Release builds do not check the assertion; there the skipped slot is
+  probably returned as a row with the previous contents of the buffer (not
+  verified).
+- Expected: the scan returns every row but 6.
