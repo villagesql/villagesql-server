@@ -30,7 +30,7 @@
 #include <cstddef>
 #include <cstring>
 
-#include <mysql/components/services/keyring_metadata_query.h>  // keyring_component_status
+#include <mysql/components/services/keyring_metadata_query.h>
 #include <mysql/components/services/keyring_reader_with_status.h>
 #include <mysql/components/services/keyring_writer.h>
 #include <villagesql/preview/mysql_services.h>

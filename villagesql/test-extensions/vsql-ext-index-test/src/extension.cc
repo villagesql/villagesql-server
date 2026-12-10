@@ -476,7 +476,8 @@ static constexpr auto EXT_INDEX =
 
         .global()
             .capabilities(Index::Support::KNN)
-            .storage_props(Index::Storage::HAS_COLUMN_REF | Index::Storage::REF_LOOKUP)
+            .storage_props(Index::Storage::HAS_COLUMN_REF |
+                           Index::Storage::REF_LOOKUP)
 
         .build();
 // clang-format on

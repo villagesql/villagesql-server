@@ -304,7 +304,8 @@ static constexpr auto DUMMY_HNSW_INDEX =
 
         .global()
             .capabilities(Index::Support::KNN)
-            .storage_props(Index::Storage::HAS_COLUMN_REF | Index::Storage::REF_LOOKUP)
+            .storage_props(Index::Storage::HAS_COLUMN_REF |
+                           Index::Storage::REF_LOOKUP)
             .options<DummyHNSWOptions, &dummy_parse_options>()
 
         .build();
