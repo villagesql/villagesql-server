@@ -4612,6 +4612,11 @@ void udf_handler::free_handler() {
   m_initialized = false;
 }
 
+void udf_handler::MaybeReleaseVdfState() {
+  // A copy shares m_vdf with the original, so only the original releases it.
+  if (m_original && m_vdf != nullptr) m_vdf->cleanup();
+}
+
 bool Item_udf_func::fix_fields(THD *thd, Item **) {
   assert(!fixed);
   assert(!thd->is_error());

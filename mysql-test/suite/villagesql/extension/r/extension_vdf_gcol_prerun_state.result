@@ -56,7 +56,7 @@ DROP PROCEDURE p;
 SELECT test_gcol_state.prerun_count() AS prerun,
 test_gcol_state.postrun_count() AS postrun;
 prerun	postrun
-17	14
+17	17
 # A column DEFAULT expression, like a generated column, is resolved
 # once, when the table is opened, and every INSERT uses the same
 # handler. Postrun frees the state at the end of each INSERT, so the
@@ -107,5 +107,26 @@ id	a	g
 1	10	10
 3	30	30
 prerun: 1, postrun: 1
-DROP TABLE ts, tv, tc, td, tr, tf;
+# CREATE TABLE and ALTER TABLE open the table to resolve its
+# expressions, which runs prerun. CREATE TABLE closes it and has to
+# run postrun. ALTER TABLE can leave the table open with its
+# prerun state, which is freed when the table is closed, so FLUSH
+# TABLES closes it before counting. The number of preruns and
+# postruns must be equal.
+CREATE TABLE ta (id INT PRIMARY KEY, a INT,
+g INT AS (test_gcol_state.state_probe(a)) STORED,
+d INT DEFAULT (test_gcol_state.state_probe(7)),
+CHECK (test_gcol_state.state_probe(a) >= 0));
+CREATE TABLE prerun: 3, postrun: 3
+ALTER TABLE ta ADD COLUMN v INT AS (test_gcol_state.state_probe(a)) VIRTUAL;
+FLUSH TABLES;
+ALTER TABLE ADD COLUMN prerun: 11, postrun: 11
+INSERT INTO ta (id, a) VALUES (1, 10);
+ALTER TABLE ta ADD COLUMN s INT AS (test_gcol_state.state_probe(a)) STORED;
+FLUSH TABLES;
+INSERT and copying ALTER TABLE prerun: 25, postrun: 25
+SELECT id, a, g, d, v, s FROM ta;
+id	a	g	d	v	s
+1	10	10	7	10	10
+DROP TABLE ts, tv, tc, td, tr, tf, ta;
 UNINSTALL EXTENSION test_gcol_state;
