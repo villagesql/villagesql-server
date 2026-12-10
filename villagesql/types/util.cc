@@ -2530,13 +2530,10 @@ void MaybeReportVdfResultTruncation(Item *item, Field *field,
   if (field->table == nullptr || field->table->s->tmp_table == NO_TMP_TABLE) {
     return;
   }
-  // Walk the tree, so a built-in function sized from a VDF result (such as
-  // UPPER(vdf(...))) is caught too. Walk also into subqueries, so a scalar
-  // subquery that selects a VDF result is caught as well. Built-in functions
-  // size their results from their arguments, so a cut here comes from a VDF or
-  // a classic UDF. When both are in the expression the cut is reported even if
-  // only the UDF part was too long: no query written for MySQL contains a VDF,
-  // so none relies on the silent cut. This runs only after a cut.
+  // Walk the tree, including subqueries, to catch built-in functions and scalar
+  // subqueries sized from a VDF result, such as UPPER(vdf(...)). A truncation
+  // caused only by a classic UDF in the same expression is reported too; MySQL
+  // queries contain no VDFs, so none relies on the silent truncation.
   const bool has_vdf =
       WalkItem(item, enum_walk::SUBQUERY_PREFIX, [](Item *sub) {
         if (sub->type() == Item::FUNC_ITEM &&
