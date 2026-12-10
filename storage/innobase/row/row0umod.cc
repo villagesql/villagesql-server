@@ -244,7 +244,7 @@ check_if_purged:
     // Remove extended column data, if any.
     using villagesql::innodb::Custom_column;
     err = Custom_column::rollback_inserted(node->table, node->undo_row,
-                                           &node->pcur);
+                                           &node->pcur, node->new_trx_id);
     mtr_start(mtr);
     // Restarting the mtr resets it to the default redo-logging mode, so the
     // no-redo mode the caller established for temporary tables must be

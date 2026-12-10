@@ -450,6 +450,9 @@ static std::atomic<long long> g_entry_count{0};
 // Number of scan cursors that were created and not yet ended. Unlike the
 // counters above, it is not reset: it shows a cursor the server never ended.
 static std::atomic<long long> g_open_cursor_count{0};
+// Number of delete marks of an entry that the same transaction had already
+// delete-marked. The server must mark an entry once; not reset.
+static std::atomic<long long> g_repeat_mark_count{0};
 // Source of the entry references handed out by the REF_LOOKUP index type.
 static std::atomic<uint64_t> g_next_key_ref{1};
 
@@ -566,6 +569,10 @@ static bool kvec_mark_delete(IdxCtx *ctx, const Index &index,
                         pkey_columns[i].length) == 0);
     }
     if (same_pk) {
+      if (delete_mark &&
+          entry.delete_trx->load() == static_cast<uint64_t>(trx_ref)) {
+        ++g_repeat_mark_count;
+      }
       entry.delete_trx->store(delete_mark ? static_cast<uint64_t>(trx_ref) : 0);
     }
   }
@@ -663,6 +670,10 @@ static bool kvec_ref_mark_delete(IdxCtx *ctx, const Index & /*index*/,
   std::shared_lock<std::shared_mutex> lock(ctx->user()->mutex);
   for (const KVecEntry &entry : ctx->user()->entries) {
     if (entry.key_ref == *key_ref) {
+      if (delete_mark &&
+          entry.delete_trx->load() == static_cast<uint64_t>(trx_ref)) {
+        ++g_repeat_mark_count;
+      }
       entry.delete_trx->store(delete_mark ? static_cast<uint64_t>(trx_ref) : 0);
       break;
     }
@@ -1074,6 +1085,9 @@ static void kvec_insert_count(vsql::IntResult out) {
 static void kvec_entry_count(vsql::IntResult out) {
   out.set(g_entry_count.load());
 }
+static void kvec_repeat_mark_count(vsql::IntResult out) {
+  out.set(g_repeat_mark_count.load());
+}
 static void kvec_open_cursors(vsql::IntResult out) {
   out.set(g_open_cursor_count.load());
 }
@@ -1226,6 +1240,10 @@ VEF_GENERATE_ENTRY_POINTS(
                   .no_params()
                   .build())
         .func(make_func<&kvec_entry_count>("kvec_entry_count")
+                  .returns(INT)
+                  .no_params()
+                  .build())
+        .func(make_func<&kvec_repeat_mark_count>("kvec_repeat_mark_count")
                   .returns(INT)
                   .no_params()
                   .build())
