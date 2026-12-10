@@ -3311,6 +3311,8 @@ and return. don't execute actual insert. */
 
   mem_heap_free(heap);
   mem_heap_free(offsets_heap);
+  // VillageSQL: Mapping B-tree insert never takes locks, so it cannot wait.
+  ut_ad(!index->has_mapping_btree() || err != DB_LOCK_WAIT);
   return (err);
 }
 
