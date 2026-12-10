@@ -431,11 +431,14 @@ struct AggResultWithOutputWrapper {
 // PrerunResult) / void(PostrunArgs)) into the raw vef_*_func_t ABI shape.
 // Used by FuncBuilder::prerun/postrun when the user's hook is typed.
 
+// TODO(villagesql-beta): some aggregate functions do not have prerun
 template <auto Hook>
 void typed_prerun_wrapper(vef_context_t *ctx, vef_prerun_args_t *args,
                           vef_prerun_result_t *result) {
   Hook(PrerunArgs(args, ctx->protocol), PrerunResult(result));
-  result->type = VEF_RESULT_VALUE;
+  if (VEF_RESULT_NOT_SET == result->type) {
+    result->type = VEF_RESULT_VALUE;
+  }
 }
 
 template <auto Hook>

@@ -26,7 +26,7 @@
 
 // clang-format off
 #define VDF_EXCEPTIONS_TRY(result__)                        \
-  if (VEF_PROTOCOL_5 <= ctx->protocol) {                    \
+  if (VEF_PROTOCOL_6 <= ctx->protocol) {                    \
     (result__)->type = VEF_RESULT_NOT_SET;                  \
   }                                                         \
   try {
