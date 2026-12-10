@@ -191,10 +191,11 @@ bool stored_int_create(Ctx *ctx, storage::Space::Ref space,
       mtr_ctx.commit();
       return true;
     }
-    // The root page holds the segment count and the one segment header.
+    // The root page holds the segment count, the one segment header and the
+    // marker the storage engine reserves after it.
     const bool zero = zero_filled_from(
         root, storage::Page::HEADER_SIZE + storage::Segment::NUM_SEGMENTS_SIZE +
-                  storage::Segment::HEADER_SIZE);
+                  storage::Segment::HEADER_SIZE + storage::Segment::MARKER_SIZE);
     mtr_ctx.commit();
     if (!zero) {
       snprintf(err, err_len, "stored_int create: new root page is not zeroed");
