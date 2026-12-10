@@ -149,6 +149,8 @@ class udf_handler {
   // Clean up string buffers
   void clean_buffers();
   void free_handler();
+  // VillageSQL: run a VDF's postrun if it is due
+  void MaybeReleaseVdfState();
 
   bool is_initialized() const { return m_initialized; }
 

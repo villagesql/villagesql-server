@@ -2188,7 +2188,15 @@ class Item_udf_func : public Item_func {
       : Item_func(pos, opt_list), udf(udf_arg) {
     null_on_null = false;
   }
-  ~Item_udf_func() override = default;
+  // VillageSQL: a VDF's prerun state is freed by postrun, which normally runs
+  // in cleanup() at the end of each statement. CREATE TABLE is different: it
+  // opens the new table once, which resolves each generated column, DEFAULT
+  // and CHECK expression and runs prerun, and then closefrm() without ever
+  // running postrun. ALTER TABLE can also leave the table open with its prerun
+  // state, which then stays until the table is closed the same way.
+  // Run postrun here so that allocated memory is freed. If cleanup() already
+  // ran postrun, this does nothing.
+  ~Item_udf_func() override { udf.MaybeReleaseVdfState(); }
 
   bool do_itemize(Parse_context *pc, Item **res) override;
   const char *func_name() const override { return udf.name(); }
