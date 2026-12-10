@@ -200,6 +200,72 @@ ALLOWED_TODO_TAGS=(
   "villagesql-windows"
 )
 
+# Print the added/modified line ranges of a file relative to COMMIT_ISH, one
+# `start,len` per line, taken from the diff's `+<start_line>,<number_of_lines>`
+# hunk headers. An empty len means one line; a len of 0 is a pure deletion.
+changed_ranges() {
+  local file="$1"
+
+  # Check if we're in a jj workspace or git repo
+  if is_jj_workspace; then
+    # `jj diff --from "$COMMIT_ISH"` works whether or not the file
+    # existed at COMMIT_ISH: for a brand-new file it produces a
+    # full-file-added diff, matching what the git path does for
+    # untracked files.  Previously we branched on existence and the
+    # "new file" arm dropped --from, which made jj diff against the
+    # working-copy parent (empty for a clean checkout) and silently
+    # skip the file entirely.
+    jj diff --from "$COMMIT_ISH" --git "$file" --context=0 2>/dev/null | grep -E '^@@' | sed -E 's/^@@.* \+([0-9]+),?([0-9]*).*/\1,\2/'
+  else
+    # Check if the file is tracked by git to determine the correct diff command.
+    if git ls-files --error-unmatch "$file" >/dev/null 2>&1; then
+      # File is tracked: diff against the specified commit-ish.
+      git diff --unified=0 "$COMMIT_ISH" -- "$file" | grep -E '^@@' | sed -E 's/^@@.* \+([0-9]+),?([0-9]*).*/\1,\2/'
+    else
+      # File is untracked: diff against an empty tree to get all lines.
+      git diff --unified=0 --no-index /dev/null "$file" | grep -E '^@@' | sed -E 's/^@@.* \+([0-9]+),?([0-9]*).*/\1,\2/'
+    fi
+  fi
+}
+
+MD_LONG_LINES_FOUND=0
+MD_MAX_COLUMNS=80
+
+# Report added/modified prose lines longer than MD_MAX_COLUMNS characters in a
+# markdown file. Fenced code blocks, table rows, and lines with URLs are exempt.
+# TODO(villagesql-general): Choose a markdown formatter that rewraps these lines
+# instead of only reporting them.
+# Arguments: file path
+check_md_wrap() {
+  local file="$1"
+  local ranges
+  ranges=$(changed_ranges "$file" | tr '\n' ' ')
+  [ -z "$ranges" ] && return
+
+  local long_lines
+  long_lines=$(perl -CSD -e '
+    my ($max, $ranges) = (shift, shift);
+    my %changed;
+    for (split " ", $ranges) {
+      my ($start, $len) = split /,/;
+      $len = 1 if $len eq "";
+      $changed{$_} = 1 for $start .. $start + $len - 1;
+    }
+    my $in_code = 0;
+    while (<>) {
+      chomp;
+      if (/^\s*(```|~~~)/) { $in_code = !$in_code; next; }
+      next if $in_code || /^\s*\|/ || m{https?://};
+      print "$.: $_\n" if $changed{$.} && length > $max;
+    }' "$MD_MAX_COLUMNS" "$ranges" "$file")
+
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    echo "  ERROR: $file:$line"
+    MD_LONG_LINES_FOUND=$((MD_LONG_LINES_FOUND + 1))
+  done <<< "$long_lines"
+}
+
 INVALID_TODO_TAGS_FOUND=0
 
 # Arguments: file path
@@ -598,30 +664,8 @@ for file in $C_FILES; do
     clang-format -i -style=file "$file"
   else
     echo "Linting C/C++ (changed ranges or new file): $file"
-    # Get diff and extract hunk info for added/modified lines (+).
-    # The format is `+<start_line>,<number_of_lines>`.
-    # We convert this to `start:end` for clang-format's --lines option.
-
-    # Check if we're in a jj workspace or git repo
-    if is_jj_workspace; then
-      # `jj diff --from "$COMMIT_ISH"` works whether or not the file
-      # existed at COMMIT_ISH: for a brand-new file it produces a
-      # full-file-added diff, matching what the git path does for
-      # untracked files.  Previously we branched on existence and the
-      # "new file" arm dropped --from, which made jj diff against the
-      # working-copy parent (empty for a clean checkout) and silently
-      # skip the file entirely.
-      ranges_str=$(jj diff --from "$COMMIT_ISH" --git "$file" --context=0 2>/dev/null | grep -E '^@@' | sed -E 's/^@@.* \+([0-9]+),?([0-9]*).*/\1,\2/')
-    else
-      # Check if the file is tracked by git to determine the correct diff command.
-      if git ls-files --error-unmatch "$file" >/dev/null 2>&1; then
-        # File is tracked: diff against the specified commit-ish.
-        ranges_str=$(git diff --unified=0 "$COMMIT_ISH" -- "$file" | grep -E '^@@' | sed -E 's/^@@.* \+([0-9]+),?([0-9]*).*/\1,\2/')
-      else
-        # File is untracked: diff against an empty tree to get all lines.
-        ranges_str=$(git diff --unified=0 --no-index /dev/null "$file" | grep -E '^@@' | sed -E 's/^@@.* \+([0-9]+),?([0-9]*).*/\1,\2/')
-      fi
-    fi
+    # Convert each changed range to `start:end` for clang-format's --lines.
+    ranges_str=$(changed_ranges "$file")
 
     cf_ranges=()
     # Only process ranges if ranges_str is not empty
@@ -721,6 +765,18 @@ for file in $OTHER_FILES; do
   apply_if_changed "$file" "$temp" "Fixed whitespace/newline in $file" || true
 
   check_todo_tags "$file"
+
+  case "$file" in
+    # Third-party and upstream MySQL files keep their own formatting.
+    extra/*|libs/*|router/*|storage/*)
+      ;;
+    # GitHub shows these with their line breaks kept, so wrapping shows.
+    .github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE.md|Docs/release_notes/*)
+      ;;
+    *.md)
+      check_md_wrap "$file"
+      ;;
+  esac
 done
 
 # --- Check for Accidental Laptop Strings ---
@@ -821,5 +877,12 @@ if [ $COMPACT_INDEX_ERRORS -gt 0 ]; then
   echo "ERROR: Found $COMPACT_INDEX_ERRORS com_stat access(es) using VSQL enum values without sqlcom_compact_index()."
   echo "VSQL commands (>= SQLCOM_VSQL_FIRST) must use sqlcom_compact_index() when indexing com_stat arrays."
   echo "Example: com_stat[sqlcom_compact_index((uint)SQLCOM_INSTALL_EXTENSION)]"
+  exit 1
+fi
+
+if [ $MD_LONG_LINES_FOUND -gt 0 ]; then
+  echo ""
+  echo "ERROR: Found $MD_LONG_LINES_FOUND markdown line(s) over $MD_MAX_COLUMNS columns."
+  echo "Wrap prose at $MD_MAX_COLUMNS columns. Code blocks, tables, and lines with URLs are exempt."
   exit 1
 fi

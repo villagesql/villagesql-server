@@ -255,6 +255,18 @@ In C++20 code, prefer the clearer standard idioms:
 - Do NOT reference line numbers in comments (e.g., `// see line 123`) - they become stale as code changes
 - Class and method documentation can use doxygen format but with `//` style
 - End files with a newline
+- When changing upstream MySQL code (outside `villagesql/`), start the comment
+  on the VillageSQL change with `// VillageSQL:` unless the change is obviously
+  ours (e.g. a call into `villagesql::`).
+- After editing a comment, reflow the whole paragraph. clang-format splits long
+  lines but never joins short ones.
+- Separate unrelated comment blocks with a blank line.
+- In comments and docs, write `nullptr` for a C++ null pointer, `NULL` for SQL
+  NULL, and `NUL` for the `\0` byte.
+- Wrap markdown prose at 80 columns. Code blocks, tables and lines with URLs
+  are exempt. `villint.sh` fails on added or changed lines that break this.
+  Issue and PR templates and release notes are not wrapped, because GitHub
+  shows their line breaks.
 
 ### Filesystem Operations
 
