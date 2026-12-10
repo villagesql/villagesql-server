@@ -78,9 +78,10 @@ class TypeDecoder {
   // Whether the type has a decode to its binary form.
   bool has_binary_decode() const { return binary_call_.has_value(); }
 
-  // Decode as decode() does, to the type's binary form (to_binary). The result
-  // is in the binary charset and must fit in max_decode_buffer_length bytes.
-  // Requires has_binary_decode().
+  // Decode as decode() does, to the type's binary form (to_binary). Only for a
+  // type whose binary form is its primary form (binary_primary), which must
+  // fit its binary form in max_decode_buffer_length bytes. The result is in the
+  // binary charset. Requires has_binary_decode().
   DecodeResult decode_binary(const uchar *data, size_t len, String *out);
 
   // Human-readable description of the most recent decode() or
