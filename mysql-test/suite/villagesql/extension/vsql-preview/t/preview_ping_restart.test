@@ -6,6 +6,7 @@
 # passes the variable as OFF, so only the persisted ON can let the extension
 # load.
 
+# ON is already the MTR default. Persisting it is what the restart tests.
 SET PERSIST vsql_allow_preview_extensions = ON;
 
 INSTALL EXTENSION vsql_preview_ping_test;
