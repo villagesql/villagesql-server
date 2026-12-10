@@ -680,6 +680,7 @@ fi
 %attr(755, root, root) %{_bindir}/mysqltest
 %attr(755, root, root) %{_bindir}/mysqltest_safe_process
 %attr(755, root, root) %{_bindir}/mysqlxtest
+%attr(755, root, root) %{_bindir}/villagesql_client_test
 %{_mandir}/man1/comp_err.1*
 
 %changelog
