@@ -872,17 +872,17 @@ if [ $INVALID_TODO_TAGS_FOUND -gt 0 ]; then
   exit 1
 fi
 
-if [ $MD_LONG_LINES_FOUND -gt 0 ]; then
-  echo ""
-  echo "ERROR: Found $MD_LONG_LINES_FOUND markdown line(s) over $MD_MAX_COLUMNS columns."
-  echo "Wrap prose at $MD_MAX_COLUMNS columns. Code blocks, tables, and lines with URLs are exempt."
-  exit 1
-fi
-
 if [ $COMPACT_INDEX_ERRORS -gt 0 ]; then
   echo ""
   echo "ERROR: Found $COMPACT_INDEX_ERRORS com_stat access(es) using VSQL enum values without sqlcom_compact_index()."
   echo "VSQL commands (>= SQLCOM_VSQL_FIRST) must use sqlcom_compact_index() when indexing com_stat arrays."
   echo "Example: com_stat[sqlcom_compact_index((uint)SQLCOM_INSTALL_EXTENSION)]"
+  exit 1
+fi
+
+if [ $MD_LONG_LINES_FOUND -gt 0 ]; then
+  echo ""
+  echo "ERROR: Found $MD_LONG_LINES_FOUND markdown line(s) over $MD_MAX_COLUMNS columns."
+  echo "Wrap prose at $MD_MAX_COLUMNS columns. Code blocks, tables, and lines with URLs are exempt."
   exit 1
 fi
