@@ -1321,6 +1321,17 @@ dberr_t Custom_column::store_mysql_true_varchar(const dict_table_t *table,
   return fetch(table, col, dest, dest_len, ref_data, ref_len);
 }
 
+bool Custom_column::check_empty_ref(const dict_field_t *field, const byte *data,
+                                    ulint len, const row_prebuilt_t *prebuilt) {
+  dict_col_t *col = (field == nullptr) ? nullptr : field->col;
+  if (col == nullptr || !col->stored_by_extn() ||
+      len != dfield_t::extended_ref_size() ||
+      mach_read_from_8(data) != EMPTY_REF) {
+    return false;
+  }
+  return true;
+}
+
 void Custom_column::store_innodb_true_varchar(dfield_t *dfield,
                                               bool row_format_col,
                                               const byte *mysql_data) {
