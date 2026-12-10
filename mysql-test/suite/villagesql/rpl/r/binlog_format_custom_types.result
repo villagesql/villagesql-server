@@ -1,0 +1,137 @@
+call mtr.add_suppression("Unsafe statement written to the binary log using statement format since BINLOG_FORMAT = STATEMENT");
+CREATE TABLE t_custom (id INT PRIMARY KEY, val COMPLEX);
+CREATE TABLE t_plain (id INT PRIMARY KEY, d DOUBLE);
+CREATE TABLE t_trig (id INT PRIMARY KEY);
+CREATE TRIGGER t_trig_ai AFTER INSERT ON t_trig FOR EACH ROW
+INSERT INTO t_custom VALUES (NEW.id + 100, '(1,1)');
+CREATE PROCEDURE p_vdf(IN i INT)
+INSERT INTO t_plain VALUES (i, vsql_complex.complex_real('(1,2)'));
+INSERT INTO t_custom VALUES (1, '(1.0,2.0)'), (2, '(3.0,4.0)');
+#
+# binlog_format = STATEMENT
+#
+SET SESSION binlog_format = STATEMENT;
+# Writes to a table with a custom type column fail.
+INSERT INTO t_custom VALUES (3, '(5.0,6.0)');
+ERROR HY000: Cannot execute statement: binlog_format = STATEMENT and the statement uses a table with a custom type column. Use binlog_format = ROW or MIXED.
+UPDATE t_custom SET val = '(0,0)' WHERE id = 1;
+ERROR HY000: Cannot execute statement: binlog_format = STATEMENT and the statement uses a table with a custom type column. Use binlog_format = ROW or MIXED.
+DELETE FROM t_custom WHERE id = 2;
+ERROR HY000: Cannot execute statement: binlog_format = STATEMENT and the statement uses a table with a custom type column. Use binlog_format = ROW or MIXED.
+# Reading a custom type column to write a plain table fails.
+INSERT INTO t_plain SELECT id, vsql_complex.complex_real(val) FROM t_custom;
+ERROR HY000: Cannot execute statement: binlog_format = STATEMENT and the statement uses a table with a custom type column. Use binlog_format = ROW or MIXED.
+# A VDF in a write to a plain table is logged as a statement, with a
+# warning.
+include/rpl/save_binlog_file_position.inc
+INSERT INTO t_plain VALUES (10, vsql_complex.complex_real('(1,2)'));
+Warnings:
+Note	1592	Unsafe statement written to the binary log using statement format since BINLOG_FORMAT = STATEMENT. Statement is unsafe because it uses a UDF which may not return the same value on the replica.
+include/rpl/assert_binlog_events.inc [!Gtid_or_anon # !Begin # !Q(INSERT.*) # !Commit]
+# A trigger that writes a custom type column fails.
+INSERT INTO t_trig VALUES (1);
+ERROR HY000: Cannot execute statement: binlog_format = STATEMENT and the statement uses a table with a custom type column. Use binlog_format = ROW or MIXED.
+# A VDF in a stored procedure statement is written, with a warning.
+CALL p_vdf(15);
+Warnings:
+Note	1592	Unsafe statement written to the binary log using statement format since BINLOG_FORMAT = STATEMENT. Statement is unsafe because it uses a UDF which may not return the same value on the replica.
+# A prepared statement with a VDF is written on every execution, with a
+# warning.
+PREPARE ps FROM 'INSERT INTO t_plain VALUES (?, vsql_complex.complex_real(''(1,2)''))';
+SET @id = 20;
+EXECUTE ps USING @id;
+Warnings:
+Note	1592	Unsafe statement written to the binary log using statement format since BINLOG_FORMAT = STATEMENT. Statement is unsafe because it uses a UDF which may not return the same value on the replica.
+SET @id = 21;
+EXECUTE ps USING @id;
+Warnings:
+Note	1592	Unsafe statement written to the binary log using statement format since BINLOG_FORMAT = STATEMENT. Statement is unsafe because it uses a UDF which may not return the same value on the replica.
+# Reads, DDL and plain writes still work.
+SELECT id, val FROM t_custom ORDER BY id;
+id	val
+1	(1,2)
+2	(3,4)
+SELECT vsql_complex.complex_real(val) AS re FROM t_custom ORDER BY id;
+re
+1
+3
+INSERT INTO t_plain VALUES (30, 1.5);
+ALTER TABLE t_custom ADD COLUMN extra INT;
+ALTER TABLE t_custom DROP COLUMN extra;
+# Only the plain table changed.
+SELECT id, val FROM t_custom ORDER BY id;
+id	val
+1	(1,2)
+2	(3,4)
+SELECT id, d FROM t_plain ORDER BY id;
+id	d
+10	1
+15	1
+20	1
+21	1
+30	1.5
+SELECT id FROM t_trig ORDER BY id;
+id
+#
+# binlog_format = MIXED
+#
+SET SESSION binlog_format = MIXED;
+# A write to a table with a custom type column is logged as rows.
+include/rpl/save_binlog_file_position.inc
+INSERT INTO t_custom VALUES (3, '(5.0,6.0)');
+include/rpl/assert_binlog_events.inc [!Gtid_or_anon # !Begin # Table_map # Write_rows # Xid]
+# Reading a custom type column to write a plain table is logged as rows.
+include/rpl/save_binlog_file_position.inc
+INSERT INTO t_plain SELECT id, vsql_complex.complex_real(val) FROM t_custom;
+include/rpl/assert_binlog_events.inc [!Gtid_or_anon # !Begin # Table_map # Write_rows # Xid]
+# A VDF in a write to a plain table is logged as rows.
+include/rpl/save_binlog_file_position.inc
+INSERT INTO t_plain VALUES (11, vsql_complex.complex_real('(1,2)'));
+include/rpl/assert_binlog_events.inc [!Gtid_or_anon # !Begin # Table_map # Write_rows # Xid]
+# A trigger that writes a custom type column is logged as rows.
+include/rpl/save_binlog_file_position.inc
+INSERT INTO t_trig VALUES (1);
+include/rpl/assert_binlog_events.inc [!Gtid_or_anon # !Begin # Table_map # Table_map # Write_rows # Write_rows # Xid]
+# A VDF in a stored procedure statement is logged as rows.
+include/rpl/save_binlog_file_position.inc
+CALL p_vdf(16);
+include/rpl/assert_binlog_events.inc [!Gtid_or_anon # !Begin # Table_map # Write_rows # Xid]
+# A prepared statement with a VDF is logged as rows on every execution.
+include/rpl/save_binlog_file_position.inc
+SET @id = 22;
+EXECUTE ps USING @id;
+SET @id = 23;
+EXECUTE ps USING @id;
+include/rpl/assert_binlog_events.inc [!Gtid_or_anon # !Begin # Table_map # Write_rows # Xid # !Gtid_or_anon # !Begin # Table_map # Write_rows # Xid]
+DEALLOCATE PREPARE ps;
+# A write without a custom type column or a VDF is logged as a statement.
+include/rpl/save_binlog_file_position.inc
+INSERT INTO t_plain VALUES (31, 2.5);
+include/rpl/assert_binlog_events.inc [!Gtid_or_anon # !Begin # !Q(INSERT.*) # !Commit]
+SELECT id, val FROM t_custom ORDER BY id;
+id	val
+1	(1,2)
+2	(3,4)
+3	(5,6)
+101	(1,1)
+SELECT id, d FROM t_plain ORDER BY id;
+id	d
+1	1
+2	3
+3	5
+10	1
+11	1
+15	1
+16	1
+20	1
+21	1
+22	1
+23	1
+30	1.5
+31	2.5
+SELECT id FROM t_trig ORDER BY id;
+id
+1
+SET SESSION binlog_format = DEFAULT;
+DROP PROCEDURE p_vdf;
+DROP TABLE t_trig, t_plain, t_custom;
