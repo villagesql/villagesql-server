@@ -180,7 +180,7 @@ struct FromStringWrapper {
     size_t length;
     bool failed = true;
 
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       failed = Func(result->bin_buf, result->max_bin_len, arg.str_value,
                     arg.str_len, &length);
     }
