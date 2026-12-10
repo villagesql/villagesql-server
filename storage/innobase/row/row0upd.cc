@@ -2706,12 +2706,15 @@ static inline bool row_upd_clust_rec_by_insert_inherit(
 
   mtr_commit(mtr);
 
-  // Delete mark columns in extended column store.
-  using villagesql::innodb::Custom_column;
-  err = Custom_column::mark_delete(index->table, trx->id, nullptr, node->row,
-                                   true);
-  if (err != DB_SUCCESS) {
-    return err;
+  // Delete mark columns in extended column store. Skip it when the insert is
+  // retried after a lock wait, as the previous invocation already did it.
+  if (node->state != UPD_NODE_INSERT_CLUSTERED) {
+    using villagesql::innodb::Custom_column;
+    err = Custom_column::mark_delete(index->table, trx->id, nullptr, node->row,
+                                     true);
+    if (err != DB_SUCCESS) {
+      return err;
+    }
   }
 
   err = row_ins_clust_index_entry(index, entry, thr, false);
