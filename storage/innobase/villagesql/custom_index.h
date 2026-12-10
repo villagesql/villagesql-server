@@ -161,11 +161,13 @@ class Custom_index {
   // B-tree. Call once the root page is set.
   static bool check_root(const dict_index_t *index);
 
+  // Returns the number of leading fields of an entry that identify it for
+  // comparison: the unique prefix (the column reference) for a mapping B-tree,
+  // n_fields otherwise.
+  static ulint num_fields_to_compare(const dict_index_t *index, ulint n_fields);
+
   // Returns true if index is a KNN custom index.
   static bool is_knn(const dict_index_t *index);
-
-  // Returns true if it is custom index entry and safe to purge.
-  static bool purge_check(const dict_index_t *index, const dtuple_t *entry);
 
   // Returns true if the mapping B-tree of any custom index whose first key
   // column is col still contains an entry for the column reference ref.
