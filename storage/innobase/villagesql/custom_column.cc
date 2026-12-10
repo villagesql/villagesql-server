@@ -18,10 +18,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <unordered_set>
 #include <vector>
 
+#include "debug_sync.h"
 #include "scope_guard.h"
 #include "sql/auto_thd.h"
 #include "sql/create_field.h"
@@ -45,10 +47,12 @@
 #include "storage/innobase/include/rem0types.h"
 #include "storage/innobase/include/row0log.h"
 #include "storage/innobase/include/row0mysql.h"
+#include "storage/innobase/include/row0row.h"
 #include "storage/innobase/include/row0upd.h"
 #include "storage/innobase/include/trx0rec.h"
 #include "storage/innobase/include/univ.i"
 #include "storage/innobase/rem/rec.h"
+#include "string_with_len.h"
 #include "villagesql/include/error.h"
 #include "villagesql/schema/descriptor/type_context.h"
 #include "villagesql/schema/victionary_client.h"
@@ -632,6 +636,8 @@ static dberr_t insert_impl(const dict_index_t *index, uint32_t index_field_num,
 dberr_t Custom_column::insert(dict_table_t *table, trx_id_t trx_id,
                               const dtuple_t *index_entry, ulint *offsets,
                               mem_heap_t **heap) {
+  DEBUG_SYNC_C("villagesql_ins_clust_before_column_insert");
+
   if (!table->has_extended_storage) {
     return DB_SUCCESS;
   }
@@ -1039,10 +1045,15 @@ dberr_t Custom_column::purge_updated(const dict_table_t *table, trx_id_t trx_id,
   return error;
 }
 
+// Restores the cursor in a restarted mini-transaction.
+// @return false if the record is no longer the one to purge.
+using Purge_restore_cbk = std::function<bool(btr_pcur_t *, mtr_t *)>;
+
 static dberr_t purge_impl(const dict_table_t *table, const upd_t *upd,
                           const dtuple_t *old_row, const dtuple_t *new_row,
                           btr_pcur_t *pcur, mem_heap_t *&heap, ulint *&offsets,
-                          bool check_index_entries) {
+                          bool check_index_entries,
+                          const Purge_restore_cbk &restore_cbk = nullptr) {
   ut_ad(table->has_extended_storage);
 
   const dict_index_t *index = table->first_index();
@@ -1099,21 +1110,34 @@ static dberr_t purge_impl(const dict_table_t *table, const upd_t *upd,
     // Purge of a deleted row: wait for the custom index entries referring to
     // the data to be purged first. No page latch is held here; the cursor is
     // restored below.
-    if (check_index_entries &&
-        purge_skip_indexed(table, ind_field->col, ref_val)) {
-      continue;
+    if (check_index_entries) {
+      if (purge_skip_indexed(table, ind_field->col, ref_val)) {
+        continue;
+      }
+    } else {
+      // Rollback must not free data that a custom index entry still refers to.
+      // has_pending_entry() is used as purge_skip_indexed() also logs.
+      ut_ad(!Custom_index::has_pending_entry(table, ind_field->col, ref_val));
     }
 
     log_free_check();
     mtr_t mtr;
     mtr_start(&mtr);
 
-    ut_a(pcur->restore_position(BTR_MODIFY_LEAF, &mtr, UT_LOCATION_HERE));
-    ut_a(pcur->m_rel_pos == BTR_PCUR_ON);
+    if (restore_cbk) {
+      if (!restore_cbk(pcur, &mtr)) {
+        mtr_commit(&mtr);
+        return DB_SUCCESS;
+      }
+    } else {
+      ut_a(pcur->restore_position(BTR_MODIFY_LEAF, &mtr, UT_LOCATION_HERE));
+      ut_a(pcur->m_rel_pos == BTR_PCUR_ON);
+    }
 
     // 1. Remove Extended column
-    // check_index_entries is true only for purge of a deleted row. Rollback
-    // errors are not throttled.
+    // check_index_entries is true for purge of a deleted row, and for removal
+    // of a reused delete marked row on rollback. Other rollback errors are not
+    // throttled.
     bool logged = true;
     error = purge_in_column_store(ind_field->col, &mtr, trx_id, ref_val,
                                   /*is_purge=*/check_index_entries, logged);
@@ -1151,10 +1175,17 @@ static dberr_t purge_impl(const dict_table_t *table, const upd_t *upd,
 }
 
 dberr_t Custom_column::purge_at_pcur(const dict_table_t *table,
-                                     btr_pcur_t *pcur) {
+                                     btr_pcur_t *pcur, roll_ptr_t roll_ptr) {
   if (!table->has_extended_storage) {
     return DB_SUCCESS;
   }
+
+  DBUG_EXECUTE_IF("villagesql_purge_clust_before_free", {
+    const char act[] =
+        "now SIGNAL purge_clust_removed WAIT_FOR purge_clust_continue";
+    assert(opt_debug_sync_timeout > 0);
+    assert(!debug_sync_set_action(current_thd, STRING_WITH_LEN(act)));
+  });
 
   const dict_index_t *index = table->first_index();
   ut_a(index->is_clustered());
@@ -1163,10 +1194,39 @@ dberr_t Custom_column::purge_at_pcur(const dict_table_t *table,
   ulint *offsets = nullptr;
   mem_heap_t *heap = nullptr;
 
+  // Offsets up to the roll pointer field are enough to read it.
+  const ulint cbk_n_fields = index->get_sys_col_pos(DATA_ROLL_PTR) + 1;
+  ulint cbk_offsets_buf[REC_OFFS_NORMAL_SIZE];
+  rec_offs_init(cbk_offsets_buf);
+
+  const Purge_restore_cbk restore_cbk = [&](btr_pcur_t *cbk_pcur,
+                                            mtr_t *restore_mtr) {
+    if (!cbk_pcur->restore_position(BTR_MODIFY_LEAF, restore_mtr,
+                                    UT_LOCATION_HERE)) {
+      return false;
+    }
+    ut_ad(cbk_pcur->m_rel_pos == BTR_PCUR_ON);
+
+    // Allocated only if the buffer is too small.
+    mem_heap_t *cbk_heap = nullptr;
+    const rec_t *cur_rec = cbk_pcur->get_rec();
+    const ulint *cur_offsets =
+        rec_get_offsets(cur_rec, index, cbk_offsets_buf, cbk_n_fields,
+                        UT_LOCATION_HERE, &cbk_heap);
+    const bool unchanged =
+        roll_ptr == row_get_rec_roll_ptr(cur_rec, index, cur_offsets);
+    if (cbk_heap != nullptr) {
+      mem_heap_free(cbk_heap);
+    }
+    return unchanged;
+  };
+
   // Build row entry since it's not available during purge.
   mtr_start(&mtr);
-  ut_a(pcur->restore_position(BTR_MODIFY_LEAF, &mtr, UT_LOCATION_HERE));
-  ut_a(pcur->m_rel_pos == BTR_PCUR_ON);
+  if (!restore_cbk(pcur, &mtr)) {
+    mtr_commit(&mtr);
+    return DB_SUCCESS;
+  }
 
   rec_t *rec = pcur->get_rec();
   offsets = rec_get_offsets(rec, index, offsets, ULINT_UNDEFINED,
@@ -1178,8 +1238,10 @@ dberr_t Custom_column::purge_at_pcur(const dict_table_t *table,
       row_build(ROW_COPY_DATA, index, rec, offsets, nullptr, nullptr, nullptr,
                 nullptr, heap);
   mtr_commit(&mtr);
-  dberr_t error = purge_impl(table, nullptr, nullptr, row_entry, pcur, heap,
-                             offsets, /*check_index_entries=*/true);
+
+  dberr_t error =
+      purge_impl(table, nullptr, nullptr, row_entry, pcur, heap, offsets,
+                 /*check_index_entries=*/true, restore_cbk);
   if (heap != nullptr) {
     mem_heap_free(heap);
   }
@@ -1188,15 +1250,59 @@ dberr_t Custom_column::purge_at_pcur(const dict_table_t *table,
 
 dberr_t Custom_column::rollback_inserted(const dict_table_t *table,
                                          const dtuple_t *row_entry,
-                                         btr_pcur_t *pcur) {
+                                         btr_pcur_t *pcur, trx_id_t trx_id) {
   if (!table->has_extended_storage) {
     return DB_SUCCESS;
   }
   mem_heap_t *heap = nullptr;
   ulint *offsets = nullptr;
+
+  const dict_index_t *index = table->first_index();
+  ut_a(index->is_clustered());
+
+  // Offsets up to the transaction ID field are enough to read it.
+  const ulint cbk_n_fields = index->get_sys_col_pos(DATA_TRX_ID) + 1;
+  ulint cbk_offsets_buf[REC_OFFS_NORMAL_SIZE];
+  rec_offs_init(cbk_offsets_buf);
+
+  // Restores the cursor and checks that the record still belongs to the
+  // transaction that is rolled back.
+  const Purge_restore_cbk restore_cbk = [&](btr_pcur_t *cbk_pcur,
+                                            mtr_t *restore_mtr) {
+    if (!cbk_pcur->restore_position(BTR_MODIFY_LEAF, restore_mtr,
+                                    UT_LOCATION_HERE)) {
+      return false;
+    }
+    ut_ad(cbk_pcur->m_rel_pos == BTR_PCUR_ON);
+
+    // Allocated only if the buffer is too small.
+    mem_heap_t *cbk_heap = nullptr;
+    const rec_t *cur_rec = cbk_pcur->get_rec();
+    const ulint *cur_offsets =
+        rec_get_offsets(cur_rec, index, cbk_offsets_buf, cbk_n_fields,
+                        UT_LOCATION_HERE, &cbk_heap);
+    const bool matches =
+        trx_id == row_get_rec_trx_id(cur_rec, index, cur_offsets);
+    if (cbk_heap != nullptr) {
+      mem_heap_free(cbk_heap);
+    }
+    return matches;
+  };
+
+  // The row removed here can be a delete marked record that the rolled back
+  // transaction reused. The purge of its delete may not have removed the custom
+  // index entries yet, so wait for them like purge does.
+  DBUG_EXECUTE_IF("villagesql_rollback_before_free", {
+    const char act[] =
+        "now SIGNAL rollback_free_reached WAIT_FOR rollback_free_continue";
+    assert(opt_debug_sync_timeout > 0);
+    assert(!debug_sync_set_action(current_thd, STRING_WITH_LEN(act)));
+  });
+
   dberr_t error =
       purge_impl(table, nullptr, nullptr, row_entry, pcur, heap, offsets,
-                 /*check_index_entries=*/false);
+                 /*check_index_entries=*/true,
+                 trx_id == TRX_ID_MAX ? nullptr : restore_cbk);
   if (heap != nullptr) {
     mem_heap_free(heap);
   }
