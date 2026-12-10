@@ -152,6 +152,11 @@ Provides:       mysql = %{mysql_full_version}
 Provides:       mysql%{?_isa} = %{mysql_full_version}
 Provides:       virtual-mysql-server
 Provides:       mysqld
+# rpm >= 4.19 (EL10) adds Requires on user(mysql)/group(mysql) for the files
+# %%attr assigns to mysql. %%pre creates them, so say so, or dnf satisfies the
+# Requires with the distro's mysql8.4-server.
+Provides:       user(mysql)
+Provides:       group(mysql)
 
 # Take over an existing MySQL/MariaDB/Percona install. Epoch above guarantees
 # these comparisons resolve in VillageSQL's favour.
