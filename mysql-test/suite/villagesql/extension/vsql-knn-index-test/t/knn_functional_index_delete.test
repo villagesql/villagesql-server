@@ -1,0 +1,40 @@
+# DELETE of a row of a table with a functional index over a custom column
+# stored in the column store.
+#
+# Delete-marking the clustered record computes the indexed virtual column
+# from the row (row_upd_store_v_row, innobase_get_computed_value), which
+# reads the custom column through Custom_column::fetch. Found by pstress
+# (vsql_cidx workload): the delete asserted custom_column.cc
+# src_len == dfield_t::extended_ref_size().
+#
+# Expected: the rows are deleted.
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+--echo # Functional index from the start
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR,
+KEY k_d ((vsql_knn_index_test.kvec_l2_distance(v, KVECTOR::from_string('[0,0,0,0]'))))
+);
+INSERT INTO t (id, v) VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[3,0,0,0]');
+DELETE FROM t WHERE id = 1;
+UPDATE t SET v = '[5,0,0,0]' WHERE id = 2;
+SELECT id, KVECTOR::to_string(v) FROM t ORDER BY id;
+DROP TABLE t;
+
+
+--echo # Functional index added after the rows
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR
+);
+INSERT INTO t (id, v) VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[3,0,0,0]');
+ALTER TABLE t ADD KEY k_d
+  ((vsql_knn_index_test.kvec_l2_distance(v, KVECTOR::from_string('[0,0,0,0]'))));
+DELETE FROM t WHERE id = 1;
+UPDATE t SET v = '[5,0,0,0]' WHERE id = 2;
+SELECT id, KVECTOR::to_string(v) FROM t ORDER BY id;
+DROP TABLE t;
+
+UNINSTALL EXTENSION vsql_knn_index_test;
