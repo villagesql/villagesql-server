@@ -1,27 +1,27 @@
-INSTALL EXTENSION vsql_array;
+INSTALL EXTENSION vsql_collect_test;
 CREATE TABLE t (id INT PRIMARY KEY, d INT, v INT);
 INSERT INTO t VALUES (1, 1, 10), (2, 1, 20), (3, 2, 30), (4, 2, NULL);
 CREATE PROCEDURE p_del(IN dd INT)
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
-DECLARE vs vsql_array.ARRAY('type=int32,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
+DECLARE vs vsql_collect_test.ARRAY('type=int32,max_size=8');
 DELETE FROM t WHERE d = dd ORDER BY id RETURNING id, v INTO ids, vs;
-SELECT vsql_array.array_length(ids) AS n, ids, vs;
+SELECT vsql_collect_test.array_length(ids) AS n, ids, vs;
 END|
 CREATE PROCEDURE p_one(IN dd INT)
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
 DELETE FROM t WHERE d = dd ORDER BY id RETURNING id INTO ids;
-SELECT vsql_array.array_length(ids) AS n, ids;
+SELECT vsql_collect_test.array_length(ids) AS n, ids;
 END|
 CREATE PROCEDURE p_small()
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=1');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=1');
 DELETE FROM t ORDER BY id RETURNING id INTO ids;
 END|
 CREATE PROCEDURE p_mixed()
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
 DECLARE x INT;
 DELETE FROM t ORDER BY id RETURNING id, v INTO ids, x;
 END|
@@ -67,4 +67,4 @@ DROP PROCEDURE p_one;
 DROP PROCEDURE p_small;
 DROP PROCEDURE p_mixed;
 DROP TABLE t;
-UNINSTALL EXTENSION vsql_array;
+UNINSTALL EXTENSION vsql_collect_test;

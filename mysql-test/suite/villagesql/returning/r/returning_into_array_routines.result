@@ -1,9 +1,9 @@
-INSTALL EXTENSION vsql_array;
+INSTALL EXTENSION vsql_collect_test;
 CREATE TABLE t (id INT PRIMARY KEY, v INT) ENGINE=InnoDB;
 INSERT INTO t VALUES (1,10),(2,20),(3,30);
 CREATE PROCEDURE p_ret(IN lo INT)
 BEGIN
-DECLARE ids vsql_array.ARRAY(1024);
+DECLARE ids vsql_collect_test.ARRAY(1024);
 DELETE FROM t WHERE id >= lo RETURNING id INTO ids;
 SELECT ids;
 END//
@@ -20,9 +20,9 @@ WHERE owner_thread_id <> PS_CURRENT_THREAD_ID()
 AND object_type NOT IN ('TABLE', 'SCHEMA', 'BACKUP LOCK', 'GLOBAL', 'COMMIT')
 ORDER BY object_type, object_name, lock_type;
 object_type	object_schema	object_name	lock_type	lock_status
-EXTENSION	NULL	vsql_array	SHARED	GRANTED
+EXTENSION	NULL	vsql_collect_test	SHARED	GRANTED
 # UNINSTALL is refused (the procedure uses the type).
-UNINSTALL EXTENSION vsql_array;
+UNINSTALL EXTENSION vsql_collect_test;
 Got one of the listed errors
 ROLLBACK;
 ids
@@ -31,7 +31,7 @@ ids
 CALL p_ret(2);
 ids
 [2]
-UNINSTALL EXTENSION vsql_array;
+UNINSTALL EXTENSION vsql_collect_test;
 Got one of the listed errors
 SELECT * FROM t ORDER BY id;
 id	v
@@ -49,4 +49,4 @@ Log_name	Pos	Event_type	Server_id	End_log_pos	Info
 # After the procedure is gone, UNINSTALL works.
 DROP PROCEDURE p_ret;
 DROP TABLE t;
-UNINSTALL EXTENSION vsql_array;
+UNINSTALL EXTENSION vsql_collect_test;

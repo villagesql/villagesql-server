@@ -1,27 +1,27 @@
-INSTALL EXTENSION vsql_array;
+INSTALL EXTENSION vsql_collect_test;
 CREATE TABLE t (id INT PRIMARY KEY, d INT, v BIGINT);
 INSERT INTO t VALUES (1, 1, 10), (2, 1, 20), (3, 2, 30), (4, 2, 40);
 CREATE PROCEDURE p_upd(IN dd INT)
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
-DECLARE nv vsql_array.ARRAY('type=int64,max_size=8');
-DECLARE ov vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
+DECLARE nv vsql_collect_test.ARRAY('type=int64,max_size=8');
+DECLARE ov vsql_collect_test.ARRAY('type=int64,max_size=8');
 UPDATE t SET v = v + 1 WHERE d = dd ORDER BY id
 RETURNING id, v, OLD_VALUE(v) INTO ids, nv, ov;
-SELECT vsql_array.array_length(ids) AS n, ids, nv, ov;
+SELECT vsql_collect_test.array_length(ids) AS n, ids, nv, ov;
 END|
 CREATE PROCEDURE p_upd_old_first(IN dd INT)
 BEGIN
-DECLARE ov vsql_array.ARRAY('type=int64,max_size=8');
-DECLARE nv vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ov vsql_collect_test.ARRAY('type=int64,max_size=8');
+DECLARE nv vsql_collect_test.ARRAY('type=int64,max_size=8');
 UPDATE t SET v = v * 10 WHERE d = dd ORDER BY id
 RETURNING OLD_VALUE(v), v INTO ov, nv;
 SELECT ov, nv;
 END|
 CREATE PROCEDURE p_ins()
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
-DECLARE vs vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
+DECLARE vs vsql_collect_test.ARRAY('type=int64,max_size=8');
 INSERT INTO t VALUES (5, 3, 50), (6, 3, 60) RETURNING id, v INTO ids, vs;
 SELECT ids, vs;
 END|
@@ -30,7 +30,7 @@ SELECT ids, vs;
 END' at line 5
 CREATE PROCEDURE p_ins_sel()
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
 INSERT INTO t SELECT id + 100, 9, v FROM t WHERE d = 3 ORDER BY id
 RETURNING id INTO ids;
 SELECT ids;
@@ -40,8 +40,8 @@ SELECT ids;
 END' at line 5
 CREATE PROCEDURE p_repl()
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
-DECLARE vs vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
+DECLARE vs vsql_collect_test.ARRAY('type=int64,max_size=8');
 REPLACE INTO t VALUES (5, 3, 500), (7, 3, 70) RETURNING id, v INTO ids, vs;
 SELECT ids, vs;
 END|
@@ -50,35 +50,35 @@ SELECT ids, vs;
 END' at line 5
 CREATE PROCEDURE p_i32_range()
 BEGIN
-DECLARE vs vsql_array.ARRAY('type=int32,max_size=8');
+DECLARE vs vsql_collect_test.ARRAY('type=int32,max_size=8');
 DELETE FROM t WHERE d = 4 ORDER BY id RETURNING v INTO vs;
 END|
 CREATE PROCEDURE p_i32_edge()
 BEGIN
-DECLARE vs vsql_array.ARRAY('type=int32,max_size=8');
+DECLARE vs vsql_collect_test.ARRAY('type=int32,max_size=8');
 DELETE FROM t WHERE d = 5 ORDER BY id RETURNING v INTO vs;
 SELECT vs;
 END|
 CREATE PROCEDURE p_double()
 BEGIN
-DECLARE vs vsql_array.ARRAY('type=double,max_size=8');
+DECLARE vs vsql_collect_test.ARRAY('type=double,max_size=8');
 DELETE FROM t WHERE d = 1 ORDER BY id RETURNING v INTO vs;
 END|
 CREATE PROCEDURE p_more_cols()
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
 DELETE FROM t WHERE d = 1 ORDER BY id RETURNING id, v INTO ids;
 END|
 CREATE PROCEDURE p_more_targets()
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
-DECLARE vs vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
+DECLARE vs vsql_collect_test.ARRAY('type=int64,max_size=8');
 DELETE FROM t WHERE d = 1 ORDER BY id RETURNING id INTO ids, vs;
 END|
 CREATE PROCEDURE p_twice()
 BEGIN
 DECLARE i INT DEFAULT 0;
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
 WHILE i < 2 DO
 DELETE FROM t WHERE d = 6 + i ORDER BY id RETURNING id INTO ids;
 SELECT i, ids;
@@ -87,12 +87,12 @@ END WHILE;
 END|
 CREATE PROCEDURE p_dyn()
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
 PREPARE s FROM 'DELETE FROM t WHERE d = 8 ORDER BY id RETURNING id INTO ids';
 END|
 CREATE PROCEDURE p_rollback()
 BEGIN
-DECLARE ids vsql_array.ARRAY('type=int64,max_size=8');
+DECLARE ids vsql_collect_test.ARRAY('type=int64,max_size=8');
 START TRANSACTION;
 DELETE FROM t WHERE d = 1 ORDER BY id RETURNING id INTO ids;
 ROLLBACK;
@@ -188,4 +188,4 @@ DROP PROCEDURE p_twice;
 DROP PROCEDURE p_dyn;
 DROP PROCEDURE p_rollback;
 DROP TABLE t;
-UNINSTALL EXTENSION vsql_array;
+UNINSTALL EXTENSION vsql_collect_test;
