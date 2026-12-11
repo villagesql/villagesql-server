@@ -148,7 +148,10 @@ template <auto Func, size_t NumParams>
 struct V1PerArgWrapper {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    invoke_impl(ctx, args, result, std::make_index_sequence<NumParams>{});
+    VDF_EXCEPTIONS_TRY(result) {
+      invoke_impl(ctx, args, result, std::make_index_sequence<NumParams>{});
+    }
+    VDF_EXCEPTIONS_CATCH(result);
   }
 
  private:
@@ -158,10 +161,7 @@ struct V1PerArgWrapper {
                           std::index_sequence<Is...>) {
     std::array<vef_invalue_t, NumParams> vals = {
         get_invalue(ctx, args, static_cast<unsigned>(Is))...};
-    VDF_EXCEPTIONS_TRY(result) {
-      Func(ctx, &vals[Is]..., result);
-    }
-    VDF_EXCEPTIONS_CATCH(result);
+    Func(ctx, &vals[Is]..., result);
   }
 };
 
@@ -200,8 +200,8 @@ struct FromStringWrapper {
           ellipsis = "...";
         }
         snprintf(result->error_msg, VEF_MAX_ERROR_LEN,
-                 "failed to parse string '%.*s%s'", static_cast<int>(display_len),
-                 arg.str_value, ellipsis);
+                 "failed to parse string '%.*s%s'",
+                 static_cast<int>(display_len), arg.str_value, ellipsis);
         return;
       }
 
