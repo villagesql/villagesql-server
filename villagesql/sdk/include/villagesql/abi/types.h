@@ -220,7 +220,9 @@ typedef enum : unsigned int {
                    //   declare an encode from its binary form.
                    // + to_binary_vdf_name on vef_type_desc_t: a type may
                    //   declare a decode to its binary form.
-  VEF_PROTOCOL_6,  // Under development, not stable.
+  VEF_PROTOCOL_6,  // Under development, not stable. Adds:
+                   // + Type parameter names and values must be utf8mb3;
+                   //   earlier protocols accept any UTF-8.
 } vef_protocol_t;
 
 // This is the protocol version of these headers: the version the server

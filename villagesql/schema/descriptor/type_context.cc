@@ -218,14 +218,16 @@ void TypeContext::resolve_cached_values() {
           // Validate and normalize int_to_params output before resolving
           // defaults. Missing parameters are allowed; malformed entries are
           // not.
-          TypeParameters initial = TypeParameters::from_raw(result);
+          TypeParameters initial = TypeParameters::from_raw(
+              result, descriptor_->extension_protocol());
           if (initial.has_error()) continue;
           ResolvedTypeParams tmp = {};
           char rerr[VEF_MAX_ERROR_LEN] = {0};
           if (descriptor_->resolve_params_fn()->invoke(initial.str(), &tmp,
                                                        rerr, &result))
             continue;
-          TypeParameters candidate = TypeParameters::from_raw(result);
+          TypeParameters candidate = TypeParameters::from_raw(
+              result, descriptor_->extension_protocol());
           if (!candidate.has_error() && candidate == key_.parameters()) {
             qualified_name_ += "(";
             qualified_name_ += std::to_string(n);
@@ -273,16 +275,20 @@ void TypeContext::resolve_cached_values() {
   }
 }
 
-const char *TypeParameters::text_error(std::string_view text) {
+const char *TypeParameters::text_error(std::string_view text,
+                                       vef_protocol_t protocol) {
   if (text.find('\0') != std::string_view::npos)
     return "embedded NUL in type parameters";
   if (text.empty()) return nullptr;
-  const CHARSET_INFO *cs = &my_charset_utf8mb3_bin;
+  const bool utf8mb3 = protocol >= VEF_PROTOCOL_6;
+  const CHARSET_INFO *cs =
+      utf8mb3 ? &my_charset_utf8mb3_bin : type_parameter_collation();
   int error = 0;
   const size_t length = cs->cset->well_formed_len(
       cs, text.data(), text.data() + text.size(), text.size(), &error);
   if (error || length != text.size())
-    return "type parameters must be valid utf8mb3";
+    return utf8mb3 ? "type parameters must be valid utf8mb3"
+                   : "type parameters must be valid UTF-8";
   return nullptr;
 }
 
@@ -335,8 +341,9 @@ void TypeParameters::build_entries() {
   }
 }
 
-TypeParameters TypeParameters::from_raw(const std::string_view raw) {
-  if (const char *error = text_error(raw)) return invalid(error);
+TypeParameters TypeParameters::from_raw(const std::string_view raw,
+                                        vef_protocol_t protocol) {
+  if (const char *error = text_error(raw, protocol)) return invalid(error);
   if (raw.empty()) return TypeParameters();
 
   // Parse "k=v,k=v,..." into pairs, sort by lowercased key, lowercase values,
@@ -409,7 +416,8 @@ std::string TypeParameters::to_json() const {
   return json_object_from_pairs(pairs);
 }
 
-TypeParameters TypeParameters::from_json(const std::string &json) {
+TypeParameters TypeParameters::from_json(const std::string &json,
+                                         vef_protocol_t protocol) {
   StringPairs pairs;
   if (json_object_to_pairs(json, &pairs))
     return invalid("invalid type parameter JSON object");
@@ -417,8 +425,8 @@ TypeParameters TypeParameters::from_json(const std::string &json) {
   // Validate the parameters and count the bytes needed for "key=value,...".
   size_t raw_size = 0;
   for (const auto &[key, value] : pairs) {
-    if (const char *error = text_error(key)) return invalid(error);
-    if (const char *error = text_error(value)) return invalid(error);
+    if (const char *error = text_error(key, protocol)) return invalid(error);
+    if (const char *error = text_error(value, protocol)) return invalid(error);
     // TODO(villagesql-general): Support commas in parameter values in both
     // the server and SDK parsers/serializers.
     if (key.find_first_of(",=") != std::string::npos ||
@@ -436,7 +444,7 @@ TypeParameters TypeParameters::from_json(const std::string &json) {
     raw += '=';
     raw += value;
   }
-  return from_raw(raw);
+  return from_raw(raw, protocol);
 }
 
 }  // namespace villagesql

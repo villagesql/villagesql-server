@@ -196,8 +196,8 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
     return true;
   }
 
-  TypeParameters parameters =
-      TypeParameters::from_json(column_entry->type_parameters);
+  TypeParameters parameters = TypeParameters::from_json(
+      column_entry->type_parameters, type_descriptor->extension_protocol());
   const std::string validation_error = parameters.validation_error();
   if (!validation_error.empty()) {
     villagesql_error("Invalid stored type parameters: %s", MYF(0),
@@ -284,6 +284,8 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
     return true;
   }
 
+  // Custom index types are a preview capability, so their parameters follow
+  // the current protocol.
   TypeParameters parameters =
       TypeParameters::from_json(index_entry->index_type_parameters);
   const std::string validation_error = parameters.validation_error();
@@ -888,7 +890,7 @@ bool DecodeStringForItem(Item *item, const String &from, String *out) {
 void AppendFullyQualifiedName(const TypeContext &tc, String *out) {
   const std::string &name = tc.qualified_name();
   // Convert to the output charset. MySQL's dictionary type description uses
-  // utf8mb3, which also covers the accepted parameter text.
+  // utf8mb3; the separately stored parameter JSON keeps the full UTF-8 text.
   out->append(name.c_str(), name.length(), type_parameter_collation());
   // A converting append NUL-terminates its worst-case reservation, not the
   // text, so terminate here for callers that use c_ptr().
@@ -2320,7 +2322,7 @@ bool HasPSParamWithoutValue(Item *item) {
 // the caller passed.
 static bool CallBindTypesHook(
     const vef_bind_types_func_t bind_and_check, vef_context_t &ctx,
-    const char *func_name, uint arg_count, Item **args,
+    const char *func_name, vef_protocol_t protocol, uint arg_count, Item **args,
     const vef_type_t *declared_params,
     std::vector<TypeParameters> *out_arg_params,
     TypeParameters *out_return_params,
@@ -2447,7 +2449,7 @@ static bool CallBindTypesHook(
   }
   if (out_return.actual_len > 0 && out_return_params != nullptr) {
     *out_return_params = TypeParameters::from_raw(
-        std::string_view(return_buf, out_return.actual_len));
+        std::string_view(return_buf, out_return.actual_len), protocol);
     const std::string validation_error = out_return_params->validation_error();
     if (!validation_error.empty()) {
       villagesql_error("Invalid inferred return parameters: %s", MYF(0),
@@ -2466,7 +2468,7 @@ static bool CallBindTypesHook(
     }
     if (out_args[i].actual_len > 0) {
       (*out_arg_params)[i] = TypeParameters::from_raw(
-          std::string_view(out_args[i].buf, out_args[i].actual_len));
+          std::string_view(out_args[i].buf, out_args[i].actual_len), protocol);
       const std::string validation_error =
           (*out_arg_params)[i].validation_error();
       if (!validation_error.empty()) {
@@ -2593,14 +2595,12 @@ static bool UnknownCustomTypeParamsPresent(uint arg_count, Item **args) {
   return false;
 }
 
-bool ValidateAndConvertVDFArguments(THD *thd, const char *func_name,
-                                    std::string_view extension_name,
-                                    uint arg_count, Item **args,
-                                    const vef_signature_t *signature,
-                                    TypeParameters *out_return_params,
-                                    const vef_bind_types_func_t bind_and_check,
-                                    vef_context_t &ctx,
-                                    bool *out_bind_hook_postponed) {
+bool ValidateAndConvertVDFArguments(
+    THD *thd, const char *func_name, std::string_view extension_name,
+    vef_protocol_t protocol, uint arg_count, Item **args,
+    const vef_signature_t *signature, TypeParameters *out_return_params,
+    const vef_bind_types_func_t bind_and_check, vef_context_t &ctx,
+    bool *out_bind_hook_postponed) {
   const bool has_bind_hook = nullptr != bind_and_check;
   const bool varargs = signature->param_count == VEF_PARAM_VARARGS;
   *out_bind_hook_postponed = false;
@@ -2640,8 +2640,8 @@ bool ValidateAndConvertVDFArguments(THD *thd, const char *func_name,
       return false;
     }
     std::vector<std::string> hook_arg_type_names(arg_count);
-    if (CallBindTypesHook(bind_and_check, ctx, func_name, arg_count, args,
-                          nullptr, &hook_arg_params, out_return_params,
+    if (CallBindTypesHook(bind_and_check, ctx, func_name, protocol, arg_count,
+                          args, nullptr, &hook_arg_params, out_return_params,
                           &hook_arg_type_names)) {
       return true;
     }
@@ -2699,8 +2699,8 @@ bool ValidateAndConvertVDFArguments(THD *thd, const char *func_name,
   if (has_bind_hook && !varargs) {
     // The type-name argument is left at its default: a fixed-arity signature
     // already declares every argument's type, so the hook has nothing to name.
-    if (CallBindTypesHook(bind_and_check, ctx, func_name, arg_count, args,
-                          signature->params, &hook_arg_params,
+    if (CallBindTypesHook(bind_and_check, ctx, func_name, protocol, arg_count,
+                          args, signature->params, &hook_arg_params,
                           out_return_params)) {
       return true;
     }
@@ -2873,8 +2873,11 @@ bool InjectCustomSpParams(
 
       TypeDescriptorKey tdk(param_entry->type_name, param_entry->extension_name,
                             param_entry->extension_version);
-      TypeParameters parameters =
-          TypeParameters::from_json(param_entry->type_parameters);
+      // A missing descriptor is reported when the TypeContext is injected.
+      const TypeDescriptor *td = vclient.type_descriptors().get_committed(tdk);
+      TypeParameters parameters = TypeParameters::from_json(
+          param_entry->type_parameters,
+          td != nullptr ? td->extension_protocol() : VEF_PROTOCOL_CURRENT);
       const std::string validation_error = parameters.validation_error();
       if (!validation_error.empty()) {
         villagesql_error("Invalid stored routine type parameters: %s", MYF(0),

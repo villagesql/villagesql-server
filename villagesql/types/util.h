@@ -537,10 +537,12 @@ extern bool HasPSParamWithoutValue(Item *item);
 // *out_bind_hook_postponed when the bind hook could not be run yet (see
 // DeferUntilReprepare); the call is then left unchecked and the
 // return params unknown. Returns false on success, true on error.
+// protocol is the extension's, which decides the text rule for the type
+// parameters the hook returns.
 extern bool ValidateAndConvertVDFArguments(
     THD *thd, const char *func_name, std::string_view extension_name,
-    uint arg_count, Item **args, const vef_signature_t *signature,
-    TypeParameters *out_return_params,
+    vef_protocol_t protocol, uint arg_count, Item **args,
+    const vef_signature_t *signature, TypeParameters *out_return_params,
     const vef_bind_types_func_t bind_and_check, vef_context_t &ctx,
     bool *out_bind_hook_postponed);
 

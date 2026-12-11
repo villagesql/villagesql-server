@@ -383,12 +383,14 @@ void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
     s.table_name = col->table_name();
     s.column_name = col->column_name();
     s.type_name = col->type_name;
-    const TypeParameters params =
-        TypeParameters::from_json(col->type_parameters);
+    const auto td = current_descriptors.find(col->type_name);
+    const TypeParameters params = TypeParameters::from_json(
+        col->type_parameters, td != current_descriptors.end()
+                                  ? td->second->extension_protocol()
+                                  : VEF_PROTOCOL_CURRENT);
     if (!params.has_error()) s.type_parameters = params.str();
     // The length the column was created with, for a type whose fixed length
     // comes from its parameters.
-    const auto td = current_descriptors.find(col->type_name);
     if (!s.type_parameters.empty() && td != current_descriptors.end() &&
         !td->second->is_variable_length() &&
         td->second->resolve_params_fn().has_value()) {
