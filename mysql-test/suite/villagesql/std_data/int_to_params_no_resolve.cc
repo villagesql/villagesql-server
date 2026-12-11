@@ -30,8 +30,7 @@ constexpr auto INT_TO_PARAMS_NO_RESOLVE =
         .persisted_length(-1)
         .max_decode_buffer_length(16)
         .max_persisted_length(16)
-        .params<tbc::LenParam, &tbc::LenParam::parse,
-                &tbc::LenParam::to_strings>()
+        .params<tbc::LenParam>()
         .int_to_params<&tbc::stub_int_to_params>()
         .from_string<&tbc::stub_param_encode>()
         .to_string<&tbc::stub_param_decode>()

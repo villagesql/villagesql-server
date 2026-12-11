@@ -172,8 +172,8 @@ using IntrinsicDefaultWithParamsFunc = std::string (*)(const P &,
 
 // params_to_strings: converts the typed params struct P into its canonical
 // key/value string form (e.g., SVectorParams{6} -> {"dimension":"6"}). This
-// is the inverse direction of the parse callback an extension registers via
-// `.params<P, &Parse>()` on the type builder, whose signature is
+// is the inverse direction of the parse function an extension's params
+// struct declares for `.params<P>()` on the type builder, whose signature is
 //   P parse(const std::map<std::string,std::string>&)
 // — Parse turns server-supplied strings into a typed P; params_to_strings
 // turns a typed P back into strings the server can read.
@@ -187,6 +187,11 @@ using IntrinsicDefaultWithParamsFunc = std::string (*)(const P &,
 template <typename P>
 using ParamsToStringsFunc = void (*)(const P &,
                                      std::map<std::string, std::string> &);
+
+// Signature of a params struct's parse function: turns the type's parameter
+// text into a P. Registered through .params<P>() in the type builder.
+template <typename P>
+using ParamsParseFunc = P (*)(const std::map<std::string, std::string> &);
 
 // FuncBuilder
 //

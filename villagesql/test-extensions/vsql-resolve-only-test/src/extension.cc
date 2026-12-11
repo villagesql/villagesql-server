@@ -100,17 +100,16 @@ int rparam_compare(vsql::CustomArgWith<RparamParams>,
 
 static constexpr const char kRparamTypeName[] = "RPARAM";
 
-constexpr auto RPARAM =
-    vsql::make_type<kRparamTypeName>()
-        .persisted_length(-1)
-        .max_persisted_length(kRparamMaxLen)
-        .max_decode_buffer_length(kRparamMaxLen)
-        .params<RparamParams, &RparamParams::parse, &RparamParams::to_strings>()
-        .resolve_params<&rparam_resolve_params>()
-        .from_string<&rparam_from_string>()
-        .to_string<&rparam_to_string>()
-        .compare<&rparam_compare>()
-        .build();
+constexpr auto RPARAM = vsql::make_type<kRparamTypeName>()
+                            .persisted_length(-1)
+                            .max_persisted_length(kRparamMaxLen)
+                            .max_decode_buffer_length(kRparamMaxLen)
+                            .params<RparamParams>()
+                            .resolve_params<&rparam_resolve_params>()
+                            .from_string<&rparam_from_string>()
+                            .to_string<&rparam_to_string>()
+                            .compare<&rparam_compare>()
+                            .build();
 
 using namespace vsql;
 

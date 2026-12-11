@@ -538,8 +538,7 @@ constexpr auto NO_DEFAULT_PARAM_TYPE =
         .persisted_length(-1)
         .max_decode_buffer_length(16)
         .max_persisted_length(kNoDefaultSize)
-        .params<NoDefaultParams, &NoDefaultParams::parse,
-                &NoDefaultParams::to_strings>()
+        .params<NoDefaultParams>()
         .int_to_params<&no_default_int_to_params>()
         .resolve_params<&no_default_resolve_params>()
         .from_string<&no_default_param_encode>()
@@ -558,8 +557,7 @@ constexpr auto NO_DEFAULT_VAR_PARAM_TYPE =
         .variable_length_type()
         .max_decode_buffer_length(16)
         .max_persisted_length(kNoDefaultSize)
-        .params<NoDefaultParams, &NoDefaultParams::parse,
-                &NoDefaultParams::to_strings>()
+        .params<NoDefaultParams>()
         .int_to_params<&no_default_int_to_params>()
         .resolve_params<&no_default_var_resolve_params>()
         .from_string<&no_default_param_encode>()
@@ -572,8 +570,7 @@ constexpr auto LARGE_DECODE_TYPE =
         .persisted_length(-1)
         .max_decode_buffer_length(1)
         .max_persisted_length(kLargeDecodePersistedLen)
-        .params<LargeDecodeParams, &LargeDecodeParams::parse,
-                &LargeDecodeParams::to_strings>()
+        .params<LargeDecodeParams>()
         .int_to_params<&large_decode_int_to_params>()
         .resolve_params<&large_decode_resolve_params>()
         .from_string<&large_decode_encode>()
@@ -839,20 +836,19 @@ void pvec_to_binary(vsql::CustomArgWith<PVecParams>, vsql::BinaryResult) {}
 
 static constexpr const char kPVecTypeName[] = "PVEC";
 
-constexpr auto PVEC =
-    vsql::make_type<kPVecTypeName>()
-        .persisted_length(-1)
-        .max_decode_buffer_length(16)
-        .max_persisted_length(kPVecMaxPersistedLen)
-        .params<PVecParams, &PVecParams::parse, &PVecParams::to_strings>()
-        .int_to_params<&pvec_int_to_params>()
-        .resolve_params<&pvec_resolve_params>()
-        .from_string<&pvec_from_string>()
-        .from_binary<&pvec_from_binary>()
-        .to_string<&pvec_to_string>()
-        .to_binary<&pvec_to_binary>()
-        .compare<&pvec_compare>()
-        .build();
+constexpr auto PVEC = vsql::make_type<kPVecTypeName>()
+                          .persisted_length(-1)
+                          .max_decode_buffer_length(16)
+                          .max_persisted_length(kPVecMaxPersistedLen)
+                          .params<PVecParams>()
+                          .int_to_params<&pvec_int_to_params>()
+                          .resolve_params<&pvec_resolve_params>()
+                          .from_string<&pvec_from_string>()
+                          .from_binary<&pvec_from_binary>()
+                          .to_string<&pvec_to_string>()
+                          .to_binary<&pvec_to_binary>()
+                          .compare<&pvec_compare>()
+                          .build();
 
 // ---- Parameter-validation edge-case types -------------------------------
 //
@@ -1065,7 +1061,7 @@ constexpr auto BAD_LEN_PARAM_TYPE =
         .persisted_length(-1)
         .max_decode_buffer_length(16)
         .max_persisted_length(kParamTestSize)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
+        .params<LenParam>()
         .int_to_params<&bad_len_int_to_params>()
         .resolve_params<&bad_len_resolve_params>()
         .from_string<&param_test_encode>()
@@ -1073,25 +1069,24 @@ constexpr auto BAD_LEN_PARAM_TYPE =
         .compare<&param_test_compare>()
         .build();
 
-constexpr auto EMPTY_PARAMS_TYPE =
-    vsql::make_type<kEmptyParamsTypeName>()
-        .persisted_length(-1)
-        .max_decode_buffer_length(16)
-        .max_persisted_length(kParamTestSize)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
-        .int_to_params<&empty_int_to_params>()
-        .resolve_params<&empty_resolve_params>()
-        .from_string<&param_test_encode>()
-        .to_string<&param_test_decode>()
-        .compare<&param_test_compare>()
-        .build();
+constexpr auto EMPTY_PARAMS_TYPE = vsql::make_type<kEmptyParamsTypeName>()
+                                       .persisted_length(-1)
+                                       .max_decode_buffer_length(16)
+                                       .max_persisted_length(kParamTestSize)
+                                       .params<LenParam>()
+                                       .int_to_params<&empty_int_to_params>()
+                                       .resolve_params<&empty_resolve_params>()
+                                       .from_string<&param_test_encode>()
+                                       .to_string<&param_test_decode>()
+                                       .compare<&param_test_compare>()
+                                       .build();
 
 constexpr auto LENIENT_PARAM_TYPE =
     vsql::make_type<kLenientParamTypeName>()
         .persisted_length(-1)
         .max_decode_buffer_length(16)
         .max_persisted_length(kParamTestSize)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
+        .params<LenParam>()
         .int_to_params<&lenient_int_to_params>()
         .resolve_params<&lenient_resolve_params>()
         .from_string<&param_test_encode>()
@@ -1099,25 +1094,24 @@ constexpr auto LENIENT_PARAM_TYPE =
         .compare<&param_test_compare>()
         .build();
 
-constexpr auto STRICT_PARAM_TYPE =
-    vsql::make_type<kStrictParamTypeName>()
-        .persisted_length(-1)
-        .max_decode_buffer_length(16)
-        .max_persisted_length(kParamTestSize)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
-        .int_to_params<&strict_int_to_params>()
-        .resolve_params<&strict_resolve_params>()
-        .from_string<&param_test_encode>()
-        .to_string<&param_test_decode>()
-        .compare<&param_test_compare>()
-        .build();
+constexpr auto STRICT_PARAM_TYPE = vsql::make_type<kStrictParamTypeName>()
+                                       .persisted_length(-1)
+                                       .max_decode_buffer_length(16)
+                                       .max_persisted_length(kParamTestSize)
+                                       .params<LenParam>()
+                                       .int_to_params<&strict_int_to_params>()
+                                       .resolve_params<&strict_resolve_params>()
+                                       .from_string<&param_test_encode>()
+                                       .to_string<&param_test_decode>()
+                                       .compare<&param_test_compare>()
+                                       .build();
 
 constexpr auto EXTRA_KEY_PARAM_TYPE =
     vsql::make_type<kExtraKeyParamTypeName>()
         .persisted_length(-1)
         .max_decode_buffer_length(16)
         .max_persisted_length(kParamTestSize)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
+        .params<LenParam>()
         .int_to_params<&extra_key_int_to_params>()
         .resolve_params<&extra_key_resolve_params>()
         .from_string<&param_test_encode>()
@@ -1246,7 +1240,7 @@ constexpr auto DEFAULT_PARAM_TYPE =
         .persisted_length(-1)
         .max_decode_buffer_length(16)
         .max_persisted_length(kParamTestSize)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
+        .params<LenParam>()
         .int_to_params<&lenient_int_to_params>()
         .resolve_params<&lenient_resolve_params>()
         .from_string<&param_test_encode>()
@@ -1358,7 +1352,7 @@ constexpr auto OVERSIZED_PARAM_TYPE =
         .persisted_length(-1)
         .max_decode_buffer_length(16)
         .max_persisted_length(kParamTestSize)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
+        .params<LenParam>()
         .int_to_params<&oversized_int_to_params>()
         .resolve_params<&oversized_resolve_params>()
         .from_string<&param_test_encode>()
@@ -1366,31 +1360,29 @@ constexpr auto OVERSIZED_PARAM_TYPE =
         .compare<&param_test_compare>()
         .build();
 
-constexpr auto ADD_PARAM_TYPE =
-    vsql::make_type<kAddParamTypeName>()
-        .persisted_length(-1)
-        .max_decode_buffer_length(16)
-        .max_persisted_length(kParamTestSize)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
-        .int_to_params<&add_int_to_params>()
-        .resolve_params<&add_resolve_params>()
-        .from_string<&param_test_encode>()
-        .to_string<&param_test_decode>()
-        .compare<&param_test_compare>()
-        .build();
+constexpr auto ADD_PARAM_TYPE = vsql::make_type<kAddParamTypeName>()
+                                    .persisted_length(-1)
+                                    .max_decode_buffer_length(16)
+                                    .max_persisted_length(kParamTestSize)
+                                    .params<LenParam>()
+                                    .int_to_params<&add_int_to_params>()
+                                    .resolve_params<&add_resolve_params>()
+                                    .from_string<&param_test_encode>()
+                                    .to_string<&param_test_decode>()
+                                    .compare<&param_test_compare>()
+                                    .build();
 
-constexpr auto DROP_PARAM_TYPE =
-    vsql::make_type<kDropParamTypeName>()
-        .persisted_length(-1)
-        .max_decode_buffer_length(16)
-        .max_persisted_length(kParamTestSize)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
-        .int_to_params<&drop_int_to_params>()
-        .resolve_params<&drop_resolve_params>()
-        .from_string<&param_test_encode>()
-        .to_string<&param_test_decode>()
-        .compare<&param_test_compare>()
-        .build();
+constexpr auto DROP_PARAM_TYPE = vsql::make_type<kDropParamTypeName>()
+                                     .persisted_length(-1)
+                                     .max_decode_buffer_length(16)
+                                     .max_persisted_length(kParamTestSize)
+                                     .params<LenParam>()
+                                     .int_to_params<&drop_int_to_params>()
+                                     .resolve_params<&drop_resolve_params>()
+                                     .from_string<&param_test_encode>()
+                                     .to_string<&param_test_decode>()
+                                     .compare<&param_test_compare>()
+                                     .build();
 
 // ---- Storage-size boundary test type -------------------------------------
 //
@@ -1477,7 +1469,7 @@ constexpr auto VAR_SETS_PERSISTED =
         .variable_length_type()
         .max_persisted_length(kParamTestSize)
         .max_decode_buffer_length(16)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
+        .params<LenParam>()
         .int_to_params<&var_sets_int_to_params>()
         .resolve_params<&var_sets_resolve_params>()
         .from_string<&param_test_encode>()
@@ -1490,7 +1482,7 @@ constexpr auto BAD_DECODE_BUF =
         .persisted_length(-1)
         .max_decode_buffer_length(16)
         .max_persisted_length(kParamTestSize)
-        .params<LenParam, &LenParam::parse, &LenParam::to_strings>()
+        .params<LenParam>()
         .int_to_params<&bad_decode_buf_int_to_params>()
         .resolve_params<&bad_decode_buf_resolve_params>()
         .from_string<&param_test_encode>()

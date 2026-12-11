@@ -455,7 +455,7 @@ constexpr auto TARRAY =
         .variable_length_type()
         .max_persisted_length(kTarrayMaxLen)
         .max_decode_buffer_length(kTarrayMaxLen / kElemInt16 * 8 + 2)
-        .params<TarrayParams, &TarrayParams::parse, &TarrayParams::to_strings>()
+        .params<TarrayParams>()
         .int_to_params<&tarray_int_to_params>()
         .resolve_params<&tarray_resolve_params>()
         .from_string<&tarray_from_string>()

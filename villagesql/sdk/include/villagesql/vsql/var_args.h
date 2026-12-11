@@ -87,7 +87,7 @@ class AnyArg {
   }
 
   // Precondition: is_custom() and the type was registered with
-  // .params<P, &parse_fn>(). Returns the parsed type parameters from the
+  // .params<P>(). Returns the parsed type parameters from the
   // per-process cache.
   template <typename P>
   const P &custom_params() const {

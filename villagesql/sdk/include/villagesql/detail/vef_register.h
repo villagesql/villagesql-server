@@ -282,7 +282,7 @@ void vef_init_auto_names(const Ext &e, std::index_sequence<Is...>) {
 }
 
 // Returns the name of the first VDF that requires a bound params cache but
-// whose cache was not bound (i.e., .params<P, &parse_fn>() was omitted from
+// whose cache was not bound (i.e., .params<P>() was omitted from
 // the type builder). Must be called after vef_init_type_params().
 template <typename Ext, size_t... Is>
 const char *vef_check_params_cache(const Ext &e, std::index_sequence<Is...>) {
@@ -412,8 +412,8 @@ vef_registration_t *vef_register_impl(
       static char error_buf[256];
       snprintf(error_buf, sizeof(error_buf),
                "VDF '%s' uses a parameterized type cache but no "
-               ".params<P, &parse_fn>() was registered for that params type; "
-               "add .params<P, &parse_fn>() to the type builder",
+               ".params<P>() was registered for that params type; "
+               "add .params<P>() to the type builder",
                unbound_vdf);
       reg.protocol = arg->protocol;
       reg.error_msg = error_buf;

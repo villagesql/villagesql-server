@@ -95,14 +95,15 @@ class MaybeParams {
 // Memoizes parsed type parameters to avoid re-parsing strings on every VDF
 // call. There is one cache instance per Type Parameter C++ type. The cache is
 // wired up automatically when using the vsql type builder (.from_string(),
-// .to_string(), etc.) with a parameterized type. Requires the parse function
-// to be registered via .params<P, &parse_fn, &to_strings_fn>() in the type
-// builder. See villagesql/vsql/type_builder.h for full usage.
+// .to_string(), etc.) with a parameterized type. Requires the type to be
+// registered with .params<P>() in the type builder. See
+// villagesql/vsql/type_builder.h for full usage.
 //
-// Because the cache is keyed on the C++ Params type P, if the same P is used
-// by more than one custom type, each of those types MUST register the same
-// parse function.
-// TODO(villagesql-beta): remove this restriction.
+// There is one cache per C++ Params type P, and each entry in it is keyed by
+// the canonical "k=v,k=v" parameter text. Every custom type that uses P
+// shares the cache. That is safe because the parse and to_strings functions
+// belong to P: .params<P>() always uses P::parse and P::to_strings, so the
+// same parameter text always gives the same P.
 //
 // Thread-safe: a cache hit takes no lock and writes no shared memory, so
 // concurrent VDF calls on many cores do not slow each other down. Even a
