@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -370,6 +371,49 @@ bool purge_error_log_allowed(uint64_t &suppressed);
 // Returns the note to append to a logged purge error when errors were
 // suppressed before it.
 std::string purge_error_suppressed_note(uint64_t suppressed);
+
+// Where an error is reported from. BACKGROUND (purge, rollback, loading of
+// resurrected tables) never raises a client error.
+enum class Err_origin { DEFAULT, BACKGROUND };
+
+// Marks the current thread as background while in scope, so that errors
+// reported through Report_error are never raised to a client THD, even a
+// temporary one.
+class Background_guard {
+ public:
+  Background_guard();
+  ~Background_guard();
+  Background_guard(const Background_guard &) = delete;
+  Background_guard &operator=(const Background_guard &) = delete;
+};
+
+// Reports an error when the full expression ends. Usage:
+//   Report_error() << "Error creating store: " << msg;
+//   Report_error(Err_origin::BACKGROUND) << "...";
+//   Report_error(Err_origin::DEFAULT, true) << "...";  // always log as well
+// The message is raised to the client if the origin is not BACKGROUND and the
+// thread has a THD. Otherwise, or if force_log is set, it is also written to
+// the error log.
+class Report_error {
+ public:
+  explicit Report_error(Err_origin origin = Err_origin::DEFAULT,
+                        bool force_log = false)
+      : m_origin(origin), m_force_log(force_log) {}
+  ~Report_error();
+  Report_error(const Report_error &) = delete;
+  Report_error &operator=(const Report_error &) = delete;
+
+  template <typename T>
+  Report_error &operator<<(const T &value) {
+    m_oss << value;
+    return *this;
+  }
+
+ private:
+  Err_origin m_origin;
+  bool m_force_log;
+  std::ostringstream m_oss;
+};
 
 }  // namespace innodb
 }  // namespace villagesql
