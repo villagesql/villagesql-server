@@ -15,8 +15,6 @@
 call mtr.add_suppression("Unknown variable type code");
 call mtr.add_suppression("Failed to register system variable");
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 connect (con_set,localhost,root);
 connect (con_install,localhost,root);
 
@@ -54,6 +52,4 @@ SELECT @@global.vsql_sys_var_rollback_test.good_enum;
 SELECT @@global.vsql_sys_var_rollback_test.good_int;
 
 SET DEBUG_SYNC = 'RESET';
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
 --source include/wait_until_count_sessions.inc

@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_ext_index_test;
 # ===================================================================
 # A custom index with an explicitly-named profile, so SHOW CREATE must be
@@ -82,5 +81,3 @@ rows_after_restart
 6
 DROP TABLE t1;
 UNINSTALL EXTENSION vsql_ext_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

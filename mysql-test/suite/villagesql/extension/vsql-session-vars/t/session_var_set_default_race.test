@@ -19,7 +19,6 @@
 --source include/have_debug_sync.inc
 --source include/count_sessions.inc
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_session_var_test;
 
 SET GLOBAL vsql_session_var_test.session_str_var = 'global value one';
@@ -52,6 +51,4 @@ disconnect con_global;
 SET DEBUG_SYNC = 'RESET';
 SET GLOBAL vsql_session_var_test.session_str_var = DEFAULT;
 UNINSTALL EXTENSION vsql_session_var_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
 --source include/wait_until_count_sessions.inc

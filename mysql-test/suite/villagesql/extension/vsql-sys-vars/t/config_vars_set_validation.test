@@ -6,8 +6,6 @@
 # the text to a number, so a value that is not a number can no longer be
 # silently stored as 0.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 INSTALL EXTENSION vsql_config_vars_test;
 
 --echo # Baseline: max_items holds its default
@@ -56,6 +54,3 @@ UNINSTALL EXTENSION vsql_config_vars_test;
 # marker file (read by config_vars_on_init). Remove it so the test leaves no
 # files behind.
 --remove_file $MYSQL_TMP_DIR/vsql_config_vars_test.marker
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

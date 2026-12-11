@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_ext_index_test;
 # --- Case 1: inline index on a wide externally-stored column ---
 CREATE TABLE t1 (
@@ -32,5 +31,3 @@ t2	CREATE TABLE `t2` (
 DROP TABLE t1;
 DROP TABLE t2;
 UNINSTALL EXTENSION vsql_ext_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

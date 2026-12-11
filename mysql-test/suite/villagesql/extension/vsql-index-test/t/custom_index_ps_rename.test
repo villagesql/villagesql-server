@@ -2,7 +2,6 @@
 # statements executed several times, several in one query, and in a stored
 # procedure called several times. The index metadata follows each rename.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector,
@@ -63,5 +62,3 @@ DEALLOCATE PREPARE r_back;
 DEALLOCATE PREPARE other;
 DROP TABLE t1;
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_usage_counter;
 # Both counters start at zero
 SELECT VARIABLE_VALUE = 0 AS add_calls_starts_at_zero
@@ -61,5 +60,3 @@ FROM performance_schema.global_status
 WHERE VARIABLE_NAME LIKE 'vsql_usage_counter.%';
 no_status_vars_after_uninstall
 1
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

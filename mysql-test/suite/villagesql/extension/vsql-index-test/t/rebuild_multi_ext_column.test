@@ -6,7 +6,6 @@
 
 --source include/villagesql/not_implemented.inc
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_ext_index_test;
 
 CREATE TABLE t1 (
@@ -42,5 +41,3 @@ SELECT COUNT(*) AS rows_after_insert FROM t1;
 DROP TABLE t1;
 
 UNINSTALL EXTENSION vsql_ext_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

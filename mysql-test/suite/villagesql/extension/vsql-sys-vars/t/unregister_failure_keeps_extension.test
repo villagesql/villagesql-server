@@ -24,13 +24,8 @@ call mtr.add_suppression("loaded until restart: some of its capabilities");
 call mtr.add_suppression("from an earlier install are still registered");
 call mtr.add_suppression("Failed to load VEF extension");
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 --let $debug_point = villagesql_cannot_unregister_vars
 --source unregister_failure_keeps_extension.inc
 
 --let $debug_point = villagesql_depopulate_no_registry
 --source unregister_failure_keeps_extension.inc
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

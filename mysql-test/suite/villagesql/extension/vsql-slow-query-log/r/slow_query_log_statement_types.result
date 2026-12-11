@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_slow_query_log;
 SET GLOBAL vsql_slow_query_log.threshold_ms = 0;
 SET GLOBAL vsql_slow_query_log.log_file = 'MYSQLTEST_VARDIR/tmp/vsql_slow_ddl.log';
@@ -27,5 +26,3 @@ SET GLOBAL vsql_slow_query_log.enabled = OFF;
 # REVOKE was logged
 1
 UNINSTALL EXTENSION vsql_slow_query_log;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

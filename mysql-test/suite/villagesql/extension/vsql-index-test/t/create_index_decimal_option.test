@@ -6,7 +6,6 @@
 call mtr.add_suppression("\\[ERROR\\] .*MY-\\d+.* VillageSQL: Error parsing custom index options");
 --enable_query_log
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_vector);
@@ -35,5 +34,3 @@ SHOW CREATE TABLE t;
 DROP TABLE t;
 
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
