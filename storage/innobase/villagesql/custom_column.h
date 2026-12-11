@@ -256,17 +256,21 @@ class Custom_column {
   // Used during purge when a full row_entry is not readily available.
   // @param table The table.
   // @param pcur Cursor pointing to the record.
+  // @param roll_ptr Roll pointer that the record must have to be purged.
   // @return DB_SUCCESS or an error code.
-  static dberr_t purge_at_pcur(const dict_table_t *table, btr_pcur_t *pcur);
+  static dberr_t purge_at_pcur(const dict_table_t *table, btr_pcur_t *pcur,
+                               roll_ptr_t roll_ptr);
 
   // Rolls back inserted extended columns for a given row.
   // Used when rolling back an entire row insertion.
   // @param table The table.
   // @param row_entry The row being rolled back.
   // @param pcur Cursor pointing to the record.
+  // @param trx_id Transaction ID that the record must have to be rolled back.
   // @return DB_SUCCESS or an error code.
   static dberr_t rollback_inserted(const dict_table_t *table,
-                                   const dtuple_t *row_entry, btr_pcur_t *pcur);
+                                   const dtuple_t *row_entry, btr_pcur_t *pcur,
+                                   trx_id_t trx_id = TRX_ID_MAX);
 
   // Rolls back updated extended columns for a given row.
   // Only the columns present in the upd_t struct are affected.
