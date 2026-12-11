@@ -84,6 +84,25 @@ bool Custom_column::alter_add_drop_with_extended_storage(
   return false;
 }
 
+bool Custom_column::alter_extended_storage(
+    const Alter_inplace_info *ha_alter_info) {
+  for (const Create_field &f : ha_alter_info->alter_info->create_list) {
+    if (f.field == nullptr) continue;  // Added column.
+
+    const bool old_extended = f.field->has_external_storage();
+    const bool new_extended = f.custom_type_context != nullptr &&
+                              f.custom_type_context->storage_intf().has_value();
+    if (!old_extended && !new_extended) continue;
+
+    if (old_extended != new_extended ||
+        !f.field->get_type_context()->is_compatible_with(
+            *f.custom_type_context)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 Custom_column::Info Custom_column::get_from_field(const dict_field_t *field) {
   bool ascending = true;
   Custom_column *custom_column = nullptr;
@@ -617,32 +636,69 @@ dberr_t Custom_column::insert(dict_table_t *table, trx_id_t trx_id,
   return DB_SUCCESS;
 }
 
-dberr_t Custom_column::insert_direct(dict_table_t *table, trx_id_t trx_id,
-                                     dtuple_t *tuple,
-                                     Flush_observer *observer) {
-  if (!table->has_extended_storage) {
+dberr_t Custom_column::insert_for_rebuild(const dict_table_t *old_table,
+                                          const dict_table_t *new_table,
+                                          const ulint *col_map, trx_id_t trx_id,
+                                          dtuple_t *row, mem_heap_t *heap,
+                                          Flush_observer *observer) {
+  // This function may be called while holding an open cursor and page latches
+  // on the old table. This is safe because the latching order is clustered
+  // index followed by column store, when needed. Also, the column store is
+  // newly created and cannot yet be accessed by other transactions.
+  //
+  // Do not call log_free_check() in this path. We may be holding latches.
+  // The redo volume is small because only page allocation is logged. Content
+  // pages are written without redo and flushed by the observer.
+  if (row == nullptr || old_table == new_table ||
+      !new_table->has_extended_storage) {
     return DB_SUCCESS;
   }
 
-  // Durability of these no-redo pages depends on the observer flush; required.
-  ut_a(observer != nullptr);
+  mem_heap_t *data_heap = nullptr;
+  const auto heap_guard = create_scope_guard([&data_heap]() {
+    if (data_heap != nullptr) mem_heap_free(data_heap);
+  });
 
-  dict_index_t *index = table->first_index();
-  ut_a(index->is_clustered());
+  // Fetch the values that come from the old column store.
+  const ulint n_old_user_cols = old_table->get_n_user_cols();
+  ut_a(col_map != nullptr);
+  for (ulint old_col_ind = 0; old_col_ind < n_old_user_cols; old_col_ind++) {
+    const ulint new_col_ind = col_map[old_col_ind];
+    if (new_col_ind == ULINT_UNDEFINED) continue;
 
-  for (uint32_t i = 0; i < tuple->n_fields; i++) {
-    dfield_t *field = dtuple_get_nth_field(tuple, i);
-    if (!field->is_extended() || dfield_is_null(field)) {
-      continue;
+    const dict_col_t *old_col = old_table->get_col(old_col_ind);
+    if (!old_col->stored_by_extn()) continue;
+
+    dfield_t *field = dtuple_get_nth_field(row, new_col_ind);
+    if (dfield_is_null(field)) continue;
+
+    if (data_heap == nullptr) {
+      data_heap = mem_heap_create(1024, UT_LOCATION_HERE);
     }
 
-    dict_col_t *col = index->get_field(i)->col;
-    ut_a(col->stored_by_extn());
+    auto *data = static_cast<const byte *>(dfield_get_data(field));
+    ulint len = dfield_get_len(field);
+    auto err = allocate_fetch(old_table, old_col, data, len, data_heap);
+    if (err != DB_SUCCESS) {
+      ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
+          << "DDL rebuild: Custom column allocate and fetch failed";
+      return err;
+    }
+    dfield_set_data(field, data, len);
+  }
 
-    // No-redo content writes, force-flushed by the observer before commit
-    // (allocation is redo-logged in the storage ABI). See Page_load::init.
+  for (ulint i = 0; i < new_table->get_n_user_cols(); i++) {
+    const dict_col_t *col = new_table->get_col(i);
+    if (!col->stored_by_extn()) continue;
+
+    dfield_t *field = dtuple_get_nth_field(row, i);
+    if (dfield_is_null(field)) continue;
+    ut_a(field->is_extended());
+
     mtr_t mtr;
     mtr_start(&mtr);
+
+    ut_a(observer != nullptr);
     mtr.set_log_mode(MTR_LOG_NO_REDO);
     mtr.set_flush_observer(observer);
 
@@ -651,10 +707,14 @@ dberr_t Custom_column::insert_direct(dict_table_t *table, trx_id_t trx_id,
     mtr_commit(&mtr);
 
     if (err != DB_SUCCESS) {
-      log_extended_error("Insert", nullptr, index, i);
+      log_extended_error("Insert", new_table, nullptr, col->ind);
       return err;
     }
-    field->set_extended_ref(ref_val);
+
+    auto *ref = static_cast<byte *>(
+        mem_heap_alloc(heap, dfield_t::extended_ref_size()));
+    mach_write_to_8(ref, ref_val);
+    dfield_set_data(field, ref, dfield_t::extended_ref_size());
   }
   return DB_SUCCESS;
 }
@@ -1247,67 +1307,6 @@ uint32_t Custom_column::get_mysql_true_varchar_length(const dict_col_t *col,
   }
   // Add MySQL varchar key length prefix.
   return len + 2;
-}
-
-dberr_t Custom_column::fetch_for_bulk_ddl(const dict_index_t *new_index,
-                                          const dict_index_t *old_index,
-                                          const ulint *col_map, size_t n_fields,
-                                          dfield_t *fields, mem_heap_t *heap) {
-  ut_a(old_index != nullptr);
-
-  auto fetch_at = [&](uint32_t field_pos, const dict_col_t *col) -> dberr_t {
-    auto *data = static_cast<const byte *>(dfield_get_data(&fields[field_pos]));
-    ulint len = dfield_get_len(&fields[field_pos]);
-
-    auto err = allocate_fetch(old_index->table, col, data, len, heap);
-    if (err != DB_SUCCESS) {
-      ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-          << "DDL rebuild: Custom column allocate and fetch failed";
-      return err;
-    }
-
-    dfield_set_data(&fields[field_pos], data, len);
-    return DB_SUCCESS;
-  };
-
-  // No col_map: old and new tables are the same. Position i is valid in both
-  // old and new index; fetch each extended field at its current position.
-  if (col_map == nullptr) {
-    for (uint32_t i = 0; i < n_fields; i++) {
-      if (!fields[i].is_extended()) continue;
-      auto err = fetch_at(i, old_index->get_field(i)->col);
-      if (err != DB_SUCCESS) return err;
-    }
-    return DB_SUCCESS;
-  }
-
-  // col_map is set: columns may have moved positions. Iterate old user columns,
-  // find extended ones, map to new index position, and fetch.
-  const dict_table_t *old_table = old_index->table;
-  const ulint n_old_user_cols = old_table->n_cols - DATA_N_SYS_COLS;
-
-  for (ulint old_col_ind = 0; old_col_ind < n_old_user_cols; old_col_ind++) {
-    const ulint new_col_ind = col_map[old_col_ind];
-    if (new_col_ind == ULINT_UNDEFINED) continue;
-
-    const dict_col_t *old_col = old_table->get_col(old_col_ind);
-    if (!old_col->stored_by_extn()) continue;
-
-    // Locate the field position in the new index for this column.
-    uint32_t new_field_pos = UINT32_MAX;
-    for (uint32_t i = 0; i < n_fields; i++) {
-      if (new_index->get_field(i)->col->ind == new_col_ind) {
-        new_field_pos = i;
-        break;
-      }
-    }
-    ut_a(new_field_pos != UINT32_MAX);
-
-    auto err = fetch_at(new_field_pos, old_col);
-    if (err != DB_SUCCESS) return err;
-  }
-
-  return DB_SUCCESS;
 }
 
 dberr_t Custom_column::allocate_fetch(const dict_table_t *table,

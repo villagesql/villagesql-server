@@ -1,15 +1,9 @@
-# Crash-recovery test for the column-store (extended storage) bulk-load DDL path.
+# Crash-recovery test for a table rebuild on a table with a column-store
+# (extended storage) column.
 #
-# A table-rebuild DDL (ALTER TABLE ... FORCE, ALGORITHM=INPLACE) re-inserts each
-# extended-storage value through Custom_column::insert_direct()
-# (btr0load.cc Page_load::insert). Those column-store pages are written with
-# MTR_LOG_NO_REDO and are NOT attached to the bulk-load Flush_observer, so they
-# are neither redo-logged nor force-flushed before the DDL commits.
-#
-# This test commits the rebuild, then crashes with innodb_fast_shutdown=2 (redo
-# durable, buffer pool NOT flushed) and verifies the STORED_INT values survive
-# recovery. If the durability hole is real, the values are lost/garbage after
-# recovery (RED). A correct implementation preserves them (GREEN).
+# The test commits the rebuild (ALTER TABLE ... FORCE, ALGORITHM=INPLACE), then
+# crashes with innodb_fast_shutdown=2 (redo durable, buffer pool NOT flushed)
+# and verifies the STORED_INT values survive recovery.
 
 # Start from a freshly (gracefully) restarted server so this test's crash does
 # not discard information (like gcov test coverage) accumulated by preceding
@@ -28,11 +22,11 @@ INSERT INTO t1 VALUES (3, '333');
 --echo # Values before rebuild
 SELECT id, n FROM t1 ORDER BY id;
 
---echo # Suppress idle background flushing so the column-store pages written by
---echo # the rebuild stay dirty in the buffer pool until the crash.
+--echo # Suppress idle background flushing so the data written by the rebuild
+--echo # stays dirty in the buffer pool until the crash.
 SET GLOBAL innodb_idle_flush_pct = 0;
 
---echo # Rebuild the table: clustered bulk load -> insert_direct() with no redo logging
+--echo # Rebuild the table
 ALTER TABLE t1 FORCE, ALGORITHM=INPLACE;
 
 --echo # Values right after rebuild (in-memory; pages dirty, not yet flushed)
