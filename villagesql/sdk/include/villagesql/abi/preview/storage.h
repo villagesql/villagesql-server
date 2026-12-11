@@ -321,6 +321,9 @@ typedef struct {
 // without an incompatible format revision.
 #define VEF_STORAGE_SEGMENT_NUM_SEGMENTS_SIZE 1
 #define VEF_STORAGE_SEGMENT_HEADER_SIZE 10
+// Size of the marker reserved on the root page right after the segment headers.
+// The storage engine uses it to identify the root page when replaying DDL logs.
+#define VEF_STORAGE_SEGMENT_MARKER_SIZE 8
 #define VEF_STORAGE_PAGE_HEADER_SIZE 38
 #define VEF_STORAGE_PAGE_TRAILER_SIZE 8
 // Page header offsets for linked list pointers
@@ -374,7 +377,10 @@ typedef void *vef_storage_block_ref_t;
 
 // Create storage segments within a tablespace
 // Creates num_segments segments and returns the root page number.
-// The root page contains headers for all created segments.
+// The root page contains headers for all created segments, followed by
+// VEF_STORAGE_SEGMENT_MARKER_SIZE reserved bytes owned by the storage engine.
+// The creation is DDL logged: segments are freed if the transaction rolls back
+// or the server crashes before it commits.
 // @param space_ref - Tablespace identifier
 // @param num_segments - Number of segments to create (1-255)
 // @param trx_ref - Transaction ID for DDL logging
@@ -389,7 +395,8 @@ int vef_storage_segment_create(vef_storage_space_ref_t space_ref,
                                char *error_msg, uint32_t error_msg_len);
 
 // Drop storage segments associated with a root page
-// Frees all pages allocated to the segments on the root page.
+// The drop is DDL logged and deferred: the pages are freed after the
+// transaction commits, and not freed if it rolls back.
 // @param space_ref - Tablespace identifier
 // @param trx_ref - Transaction ID for DDL logging
 // @param root_page_num - Root page number from vef_storage_segment_create
