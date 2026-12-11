@@ -8,4 +8,8 @@ SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES
 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't';
 COUNT(*)
 0
+# An intrinsic default too long for the error message is shown only in
+# part, so the expected length after it is not cut off.
+CREATE TABLE t (id INT PRIMARY KEY, v LONG_DEFAULT_TYPE);
+ERROR HY000: Type 'vsql_test_only.LONG_DEFAULT_TYPE' failed to initialize: from_string VDF failed to encode intrinsic default input 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...' (expected persisted_length=4)
 UNINSTALL EXTENSION vsql_test_only;
