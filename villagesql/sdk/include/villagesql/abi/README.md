@@ -39,9 +39,11 @@ Concretely:
 
 ## Type parameter text
 
-Type parameter names and values must be valid UTF-8 without embedded NUL
-because the ABI uses NUL-terminated strings. The server converts SQL input
-from the connection charset to utf8mb4; extensions must supply UTF-8. The server
+Custom-type and custom-index parameter names and values must be valid utf8mb3
+without embedded NUL because the ABI uses NUL-terminated strings. Supplementary
+Unicode characters are rejected, including when loading stored parameter JSON.
+The server converts SQL input from its source charset to UTF-8 and validates
+that the parameters fit utf8mb3; extensions must supply utf8mb3 text. The server
 trims surrounding ASCII spaces and lowercases names and values. Names are sorted
 and checked for duplicates using the fixed `utf8mb4_0900_ai_ci` collation (case-
 and accent-insensitive). Extensions cannot configure this collation.

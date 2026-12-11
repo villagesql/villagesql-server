@@ -989,7 +989,7 @@ bool DecodeStringForItem(Item *item, const String &from, String *out) {
 void AppendFullyQualifiedName(const TypeContext &tc, String *out) {
   const std::string &name = tc.qualified_name();
   // Convert to the output charset. MySQL's dictionary type description uses
-  // utf8mb3; the separately stored parameter JSON keeps the full UTF-8 text.
+  // utf8mb3, which also covers the accepted parameter text.
   out->append(name.c_str(), name.length(), type_parameter_collation());
   // A converting append NUL-terminates its worst-case reservation, not the
   // text, so terminate here for callers that use c_ptr().

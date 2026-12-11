@@ -43,8 +43,8 @@ struct ColumnEntry;
 // Holds custom type parameters as "key1=value1,key2=value2,...".
 // The extension defines what each parameter means.
 //
-// Names and values use utf8mb4 without NUL. SQL input is converted from the
-// connection charset; extensions must supply UTF-8. Normalization trims
+// Names and values use utf8mb3 without NUL. SQL input is converted from the
+// client charset; extensions must supply utf8mb3. Normalization trims
 // surrounding ASCII spaces and lowercases names and values. Keys are sorted
 // and checked for duplicates using utf8mb4_0900_ai_ci. This collation is fixed,
 // not configurable by extensions.
@@ -98,6 +98,9 @@ class TypeParameters {
   // path.
   static TypeParameters from_raw(const std::string_view raw);
 
+  // Checks utf8mb3 and embedded NUL; returns nullptr if the text is valid.
+  static const char *text_error(std::string_view text);
+
   // Check this before empty(): invalid input can leave an empty string.
   bool has_error() const { return !error_.empty(); }
 
@@ -141,8 +144,6 @@ class TypeParameters {
     build_entries();
   }
 
-  // Checks UTF-8 and embedded NUL; returns nullptr if the text is valid.
-  static const char *text_error(std::string_view text);
   void build_entries();
   void rebuild_c_ptrs() {
     c_keys_.clear();
