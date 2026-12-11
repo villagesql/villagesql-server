@@ -1,0 +1,88 @@
+# mysqldump of a type whose binary form is its primary form (binary_primary).
+# The column reaches mysqldump labelled binary, so mysqldump writes values as
+# _binary '...', or as 0x... with --hex-blob, and both restore through
+# from_binary. A column DEFAULT is written as a hex literal of the binary form,
+# by SHOW CREATE TABLE and in the data dictionary. Text is not accepted for the
+# type, so the view converts its text with BVECTOR::from_string(), which the
+# dump writes as such.
+#
+# Row 2's binary form holds the bytes 0x00, 0x27 ('), 0x5C (\), 0x0A, 0x0D,
+# 0x1A, 0x22 (") and 0xFF, which the dump must escape or hex-encode.
+
+INSTALL EXTENSION vsql_binary_type_test;
+
+let $dumpfile = $MYSQLTEST_VARDIR/tmp/binary_primary_dump.sql;
+let $hexfile = $MYSQLTEST_VARDIR/tmp/binary_primary_dump_hex.sql;
+
+CREATE DATABASE d;
+CREATE TABLE d.t (id INT PRIMARY KEY, v BVECTOR,
+                  w BVECTOR DEFAULT 0x0000803F000000400000404000008040);
+INSERT INTO d.t (id, v) VALUES
+  (1, BVECTOR::from_string('[1.5,2,3.25,4]')),
+  (2, 0x00275C3F0A0D1A40FF2280C05C002741),
+  (3, NULL);
+CREATE VIEW d.vw AS SELECT id FROM d.t
+  WHERE v = BVECTOR::from_string('[1.5,2,3.25,4]');
+
+SELECT id, BVECTOR::to_string(v) AS v, BVECTOR::to_string(w) AS w
+FROM d.t ORDER BY id;
+
+--echo # The DEFAULT, as the binary form [1,2,3,4] in hex
+SHOW CREATE TABLE d.t;
+SELECT COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = 'd' AND TABLE_NAME = 't' AND COLUMN_NAME = 'w';
+
+--echo # Dump without and with --hex-blob
+--exec $MYSQL_DUMP --skip-comments d > $dumpfile
+--exec $MYSQL_DUMP --skip-comments --hex-blob d > $hexfile
+
+--echo # How each dump writes the values and the text literals
+--perl
+use strict;
+for my $f ($ENV{'MYSQLTEST_VARDIR'} . "/tmp/binary_primary_dump.sql",
+           $ENV{'MYSQLTEST_VARDIR'} . "/tmp/binary_primary_dump_hex.sql") {
+  open(my $fh, '<', $f) or die("Unable to open $f");
+  local $/;
+  my $dump = <$fh>;
+  close($fh);
+  my ($insert) = $dump =~ /^(INSERT INTO `t` VALUES .*)$/m;
+  die "No INSERT in $f" unless defined $insert;
+  my $binary = () = $insert =~ /_binary '/g;
+  my $hex = () = $insert =~ /0x[0-9A-F]{32}/g;
+  my $default = $dump =~ /`w` .*DEFAULT 0x0000803F000000400000404000008040/
+                ? "hex" : "other";
+  my $view = $dump =~ /VIEW .*from_string\('\[1\.5,2,3\.25,4\]'\)/i
+             ? "from_string" : "other";
+  (my $name = $f) =~ s/.*\///;
+  print "$name: _binary values $binary, hex values $hex, " .
+        "DEFAULT $default, view literal $view\n";
+}
+EOF
+
+--echo # Restore each dump into its own database and compare
+CREATE DATABASE r;
+--exec $MYSQL r < $dumpfile
+CREATE DATABASE h;
+--exec $MYSQL h < $hexfile
+
+let $diff_tables = d.t, r.t;
+--source include/diff_tables.inc
+let $diff_tables = d.t, h.t;
+--source include/diff_tables.inc
+
+SELECT id, BVECTOR::to_string(v) AS v, BVECTOR::to_string(w) AS w
+FROM h.t ORDER BY id;
+
+--echo # The restored view reads its from_string() call and the restored DEFAULT
+--echo # its hex literal, with the original database gone
+DROP DATABASE d;
+SELECT id FROM r.vw;
+SELECT id FROM h.vw;
+INSERT INTO r.t (id) VALUES (4);
+SELECT BVECTOR::to_string(w) AS w FROM r.t WHERE id = 4;
+
+--remove_file $dumpfile
+--remove_file $hexfile
+DROP DATABASE r;
+DROP DATABASE h;
+UNINSTALL EXTENSION vsql_binary_type_test;

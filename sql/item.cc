@@ -101,6 +101,7 @@
 #include "typelib.h"
 #include "unsafe_string_append.h"
 #include "villagesql/include/error.h"
+#include "villagesql/types/type_decoder.h"
 #include "villagesql/types/util.h"
 using std::max;
 using std::min;
@@ -282,6 +283,15 @@ String *Item::val_str_ascii(String *str) {
       return nullptr;
   }
   return str;
+}
+
+const CHARSET_INFO *Item::charset_for_protocol() {
+  // VillageSQL: a custom type in its binary form goes to a client as binary.
+  if (has_type_context() &&
+      villagesql::PrimaryFormCharset(*get_type_context()) == &my_charset_bin) {
+    return &my_charset_bin;
+  }
+  return result_type() == STRING_RESULT ? collation.collation : &my_charset_bin;
 }
 
 // VillageSQL: Get formatted string for custom types by decoding binary data
@@ -5019,7 +5029,7 @@ bool Item_param::set_value(THD *thd, sp_rcontext *, Item **it) {
     case STRING_RESULT: {
       char str_buffer[STRING_BUFFER_USUAL_SIZE];
       String sv_buffer(str_buffer, sizeof(str_buffer), &my_charset_bin);
-      // VillageSQL: a custom-typed value is read as text.
+      // VillageSQL: a custom-typed value is read in its primary form.
       String *sv = arg->val_external_str(&sv_buffer);
 
       if (!sv) return true;
@@ -5028,7 +5038,7 @@ bool Item_param::set_value(THD *thd, sp_rcontext *, Item **it) {
       str_value_ptr.set(str_value.ptr(), str_value.length(),
                         str_value.charset());
       collation.set(str_value.charset(), DERIVATION_COERCIBLE);
-      // VillageSQL: set_str() above stores the text as binary; this restores
+      // VillageSQL: set_str() above labels the value binary; this restores
       // its charset for a custom-typed value and gives the `?` that type.
       if (villagesql::MaybeSetOutParamCustomType(thd, this, arg, sv->charset()))
         return true;

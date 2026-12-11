@@ -1124,14 +1124,47 @@ bool InjectAndEncodeCustomType(Item *item, const TypeContext &tc) {
   return false;
 }
 
+// Append binary as a hex literal, as Item_hex_string::print does: "0x...", or
+// X'' when empty, which "0x" alone would not parse as.
+static bool AppendHexLiteral(const String &binary, String *out) {
+  if (binary.length() == 0) return out->append(STRING_WITH_LEN("X''"));
+  const size_t start = out->length();
+  const size_t hex_len = binary.length() * 2;
+  if (out->reserve(2 + hex_len + 1)) return true;  // my_error already called
+  out->append(STRING_WITH_LEN("0x"));
+  bin_to_hex_str(out->ptr() + start + 2, hex_len + 1, binary.ptr(),
+                 binary.length());
+  out->length(start + 2 + hex_len);
+  return false;
+}
+
+bool CustomValueToHexLiteral(const Field *field, String *value) {
+  // In the binary charset means in the binary form (PrimaryFormCharset()).
+  if (!field->has_type_context() || value->charset() != &my_charset_bin) {
+    return false;
+  }
+  String hex;
+  if (AppendHexLiteral(*value, &hex) || value->copy(hex)) value->length(0);
+  return true;
+}
+
 void PrintEncodedLiteral(const TypeContext &tc, const String &encoded,
                          enum_query_type query_type, String *out) {
-  out->append('\'');
   String decoded;
   if (DecodeStringUncached(tc, encoded, &decoded)) {
     //  TODO(villagesql-general): Make this error observable.
-    out->append("<error decoding value>");
-  } else if (query_type & QT_TO_SYSTEM_CHARSET) {
+    out->append("'<error decoding value>'");
+    return;
+  }
+  // In the binary charset means in the binary form (PrimaryFormCharset()).
+  if (decoded.charset() == &my_charset_bin) {
+    if (AppendHexLiteral(decoded, out)) {
+      out->append("'<error decoding value>'");
+    }
+    return;
+  }
+  out->append('\'');
+  if (query_type & QT_TO_SYSTEM_CHARSET) {
     // Escaped and converted as Item_string::print does for a literal without
     // an introducer.
     convert_and_print(&decoded, out, system_charset_info);

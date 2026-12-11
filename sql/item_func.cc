@@ -153,6 +153,7 @@
 #include "template_utils.h"
 #include "template_utils.h"  // pointer_cast
 #include "thr_mutex.h"
+#include "villagesql/types/type_decoder.h"
 #include "villagesql/types/util.h"
 #include "villagesql/vdf/vdf_handler.h"
 
@@ -5172,6 +5173,15 @@ void Item_udf_func::cleanup() {
   udf.cleanup();
   str_value.mem_free();
   Item_func::cleanup();
+}
+
+const CHARSET_INFO *Item_udf_func::charset_for_protocol() {
+  // VillageSQL: a custom type goes to a client in its primary form, as
+  // Field::charset_for_protocol() says.
+  if (has_type_context()) {
+    return villagesql::PrimaryFormCharset(*get_type_context());
+  }
+  return Item_func::charset_for_protocol();
 }
 
 void Item_udf_func::print(const THD *thd, String *str,

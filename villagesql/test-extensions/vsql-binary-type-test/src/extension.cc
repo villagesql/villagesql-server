@@ -18,7 +18,8 @@
 //
 //   text form:   "[f0,f1,f2,f3]"
 //   binary form: the four little-endian float32, 16 bytes
-//   stored:      the binary form
+//   stored:      the four big-endian float32, so that what a client gets
+//                tells the binary form from the stored bytes
 //
 // bvector_l2(a, b) returns the L2 distance between two values, so a value can
 // be passed as a function argument, e.g. a prepared-statement parameter.
@@ -55,6 +56,29 @@ void store_float_le(unsigned char *p, float f) {
   p[3] = static_cast<unsigned char>(u >> 24);
 }
 
+// The stored form: big-endian.
+float load_float_be(const unsigned char *p) {
+  const unsigned char le[4] = {p[3], p[2], p[1], p[0]};
+  return load_float_le(le);
+}
+
+void store_float_be(unsigned char *p, float f) {
+  unsigned char le[4];
+  store_float_le(le, f);
+  p[0] = le[3];
+  p[1] = le[2];
+  p[2] = le[1];
+  p[3] = le[0];
+}
+
+// Copy four float32 between the binary form and the stored form, which differ
+// only in byte order.
+void swap_floats(unsigned char *to, const unsigned char *from) {
+  for (size_t i = 0; i < kDim; ++i) {
+    for (size_t b = 0; b < 4; ++b) to[i * 4 + b] = from[i * 4 + 3 - b];
+  }
+}
+
 }  // namespace
 
 static void bvector_from_string(std::string_view from, vsql::CustomResult out) {
@@ -85,7 +109,7 @@ static void bvector_from_string(std::string_view from, vsql::CustomResult out) {
       out.warning("bvector: expected a number");
       return;
     }
-    store_float_le(buf.data() + i * sizeof(float), static_cast<float>(v));
+    store_float_be(buf.data() + i * sizeof(float), static_cast<float>(v));
     p = end;
     while (*p == ' ') ++p;
     if (*p != (i + 1 < kDim ? ',' : ']')) {
@@ -109,7 +133,7 @@ static void bvector_to_string(vsql::CustomArg in, vsql::StringResult out) {
   int pos = snprintf(text, sizeof(text), "[");
   for (size_t i = 0; i < kDim; ++i) {
     pos += snprintf(text + pos, sizeof(text) - pos, "%s%g", i == 0 ? "" : ",",
-                    static_cast<double>(load_float_le(data.data() + i * 4)));
+                    static_cast<double>(load_float_be(data.data() + i * 4)));
   }
   pos += snprintf(text + pos, sizeof(text) - pos, "]");
   out.set(std::string_view(text, static_cast<size_t>(pos)));
@@ -126,14 +150,20 @@ static void bvector_from_binary(vsql::Span<const unsigned char> from,
     out.error("bvector: buffer too small");
     return;
   }
-  memcpy(buf.data(), from.data(), kBytes);
+  swap_floats(buf.data(), from.data());
   out.set_length(kBytes);
 }
 
 static void bvector_to_binary(vsql::CustomArg in, vsql::BinaryResult out) {
   auto data = in.value();
   if (data.size() < kBytes) return;
-  out.set({data.data(), kBytes});
+  vsql::Span<unsigned char> buf = out.buffer();
+  if (buf.size() < kBytes) {
+    out.error("bvector: buffer too small");
+    return;
+  }
+  swap_floats(buf.data(), data.data());
+  out.set_length(kBytes);
 }
 
 static int bvector_compare(vsql::CustomArg a, vsql::CustomArg b) {
@@ -153,8 +183,8 @@ static void bvector_l2(vsql::CustomArg a, vsql::CustomArg b,
   }
   double sum = 0;
   for (size_t i = 0; i < kDim; ++i) {
-    const double d = static_cast<double>(load_float_le(va.data() + i * 4)) -
-                     static_cast<double>(load_float_le(vb.data() + i * 4));
+    const double d = static_cast<double>(load_float_be(va.data() + i * 4)) -
+                     static_cast<double>(load_float_be(vb.data() + i * 4));
     sum += d * d;
   }
   out.set(std::sqrt(sum));

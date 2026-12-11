@@ -36,6 +36,12 @@ enum class DecodeResult {
   kExtensionError  // the extension misbehaved (e.g. returned oversized output)
 };
 
+// The charset of a value of tc's type in its primary form, which
+// TypeDecoder::decode() gives: binary for a type whose binary form is primary
+// (binary_primary), else utf8mb4_bin. A custom type value in the binary charset
+// is therefore in its binary form.
+const CHARSET_INFO *PrimaryFormCharset(const TypeContext &tc);
+
 // TypeDecoder holds per-Field (or per-Item) decoding state, lazily allocated
 // from the owning object's mem_root on first decode and reused for all
 // subsequent decodes within the same lifetime.
@@ -69,32 +75,28 @@ class TypeDecoder {
   TypeDecoder &operator=(TypeDecoder &&) = delete;
 
   // Decode binary data in [data, data+len) into the pre-allocated buffer_ and
-  // set out to point at the result. Returns kSuccess on success, kInvalidData
-  // if the value is not a valid encoding for this type, or kExtensionError if
-  // the extension misbehaved. out is valid until the next decode() call.
-  // On any non-kSuccess result, last_error_msg() is populated.
+  // set out to point at the result, in the type's primary form, labelled with
+  // PrimaryFormCharset(): for a binary_primary type its binary form
+  // (to_binary), which must fit in max_decode_buffer_length bytes; for any
+  // other type its text form. Returns kSuccess on success, kInvalidData if the
+  // value is not a valid encoding for this type, or kExtensionError if the
+  // extension misbehaved. out is valid until the next decode() call. On any
+  // non-kSuccess result, last_error_msg() is populated.
   DecodeResult decode(const uchar *data, size_t len, String *out);
 
-  // Whether the type has a decode to its binary form.
-  bool has_binary_decode() const { return binary_call_.has_value(); }
-
-  // Decode as decode() does, to the type's binary form (to_binary). Only for a
-  // type whose binary form is its primary form (binary_primary), which must
-  // fit its binary form in max_decode_buffer_length bytes. The result is in the
-  // binary charset. Requires has_binary_decode().
-  DecodeResult decode_binary(const uchar *data, size_t len, String *out);
-
-  // Human-readable description of the most recent decode() or
-  // decode_binary() failure.
-  // Valid only after decode() or decode_binary() returns non-kSuccess;
-  // undefined otherwise.
-  // Lifetime: valid until the next call to decode() or decode_binary().
+  // Human-readable description of the most recent decode() failure.
+  // Valid only after decode() returns non-kSuccess; undefined otherwise.
+  // Lifetime: valid until the next call to decode().
   const char *last_error_msg() const { return last_error_msg_; }
 
  private:
+  // decode() for a binary_primary type, through binary_call_.
+  DecodeResult decode_binary(const uchar *data, size_t len, String *out);
+
   MEM_ROOT *mem_root_{nullptr};  // owning mem_root used for buffers
   char *buffer_{nullptr};        // pre-allocated from mem_root_
   size_t buffer_size_{0};        // = tc->max_decode_buffer_length()
+  const CHARSET_INFO *charset_{nullptr};  // = PrimaryFormCharset(tc)
 
   // fn_ path: function pointer (non-null when not using a VDF)
   vef_decode_func_t fn_{nullptr};
@@ -103,14 +105,12 @@ class TypeDecoder {
   // The output buffer (buffer_) is passed per decode() call.
   std::optional<SpecialVdfCall<StringResult, CustomArg>> vdf_call_{};
 
-  // The type's binary-form decode, when it has one.
+  // The decode to the binary form, set only for a binary_primary type, whose
+  // decode() uses it instead of fn_ or vdf_call_.
   std::optional<SpecialVdfCall<BinaryResult, CustomArg>> binary_call_{};
 
-  // Whether the type is binary_primary; only then is decode_binary() called.
-  bool binary_primary_{false};
-
   // Points to a string literal, vdf_call_->error_msg() or
-  // binary_call_->error_msg() after a failed decode() or decode_binary().
+  // binary_call_->error_msg() after a failed decode().
   // Undefined when the last call returned kSuccess.
   const char *last_error_msg_{nullptr};
 };

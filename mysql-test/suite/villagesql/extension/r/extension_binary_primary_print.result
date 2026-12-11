@@ -1,0 +1,234 @@
+INSTALL EXTENSION vsql_binary_type_test;
+CREATE TABLE t (id INT PRIMARY KEY, v BVECTOR);
+INSERT INTO t VALUES (1, 0x0000C03F000000400000504000008040),
+(2, 0x0000803F000000400000404000008040);
+#
+# Views with a hex literal and a _binary literal
+#
+CREATE VIEW vh AS SELECT id FROM t
+WHERE v = 0x0000C03F000000400000504000008040;
+CREATE VIEW vb AS SELECT id FROM t
+WHERE v = _binary 0x0000C03F000000400000504000008040;
+CREATE VIEW vf AS SELECT id, bvector_l2(v, 0x0000803F000000400000404000008040) AS d
+FROM t;
+SHOW CREATE VIEW vh;
+View	Create View	character_set_client	collation_connection
+vh	CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `vh` AS select `t`.`id` AS `id` from `t` where (`t`.`v` = 0x0000C03F000000400000504000008040)	utf8mb4	utf8mb4_0900_ai_ci
+SHOW CREATE VIEW vb;
+View	Create View	character_set_client	collation_connection
+vb	CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `vb` AS select `t`.`id` AS `id` from `t` where (`t`.`v` = 0x0000C03F000000400000504000008040)	utf8mb4	utf8mb4_0900_ai_ci
+SHOW CREATE VIEW vf;
+View	Create View	character_set_client	collation_connection
+vf	CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `vf` AS select `t`.`id` AS `id`,vsql_binary_type_test.bvector_l2(`t`.`v`,0x0000803F000000400000404000008040) AS `d` from `t`	utf8mb4	utf8mb4_0900_ai_ci
+SELECT * FROM vh;
+id
+1
+SELECT * FROM vb;
+id
+1
+SELECT * FROM vf ORDER BY id;
+id	d
+1	0.5590169943749475
+2	0
+DROP VIEW vh, vb, vf;
+#
+# A condition pushed down into a derived table, which the server prints
+# and parses again
+#
+SELECT /*+ NO_MERGE(d) */ id FROM (SELECT id, v FROM t) d
+WHERE v = 0x0000C03F000000400000504000008040;
+id
+1
+SELECT /*+ NO_MERGE(d) */ id FROM (SELECT id, v FROM t) d
+WHERE bvector_l2(v, 0x0000803F000000400000404000008040) = 0;
+id
+2
+EXPLAIN FORMAT=TREE SELECT /*+ NO_MERGE(d) */ id FROM (SELECT id, v FROM t) d
+WHERE v = 0x0000C03F000000400000504000008040;
+EXPLAIN
+-> Table scan on d  (cost=#)
+    -> Materialize  (cost=#)
+        -> Filter: (t.v = 0x0000C03F000000400000504000008040)  (cost=#)
+            -> Table scan on t  (cost=#)
+
+#
+# Each stored expression in its own table, with a row inserted before and
+# after FLUSH TABLES, which makes the server parse the stored definition
+# again. Then the printed DDL runs again.
+#
+# A column DEFAULT
+CREATE TABLE d1 (id INT PRIMARY KEY,
+v BVECTOR DEFAULT 0x0000803F000000400000404000008040);
+SHOW CREATE TABLE d1;
+Table	Create Table
+d1	CREATE TABLE `d1` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+INSERT INTO d1 (id) VALUES (1);
+FLUSH TABLES;
+INSERT INTO d1 (id) VALUES (2);
+SELECT id, BVECTOR::to_string(v) AS v FROM d1 ORDER BY id;
+id	v
+1	[1,2,3,4]
+2	[1,2,3,4]
+DROP TABLE d1;
+CREATE TABLE `d1` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+INSERT INTO d1 (id) VALUES (3);
+SELECT id, BVECTOR::to_string(v) AS v FROM d1 ORDER BY id;
+id	v
+3	[1,2,3,4]
+# A DEFAULT expression
+CREATE TABLE d2 (id INT PRIMARY KEY,
+v BVECTOR DEFAULT (0x0000803F000000400000404000008040));
+SHOW CREATE TABLE d2;
+Table	Create Table
+d2	CREATE TABLE `d2` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT (0x0000803f000000400000404000008040),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+INSERT INTO d2 (id) VALUES (1);
+FLUSH TABLES;
+INSERT INTO d2 (id) VALUES (2);
+SELECT id, BVECTOR::to_string(v) AS v FROM d2 ORDER BY id;
+id	v
+1	[1,2,3,4]
+2	[1,2,3,4]
+DROP TABLE d2;
+CREATE TABLE `d2` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT (0x0000803f000000400000404000008040),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+INSERT INTO d2 (id) VALUES (3);
+SELECT id, BVECTOR::to_string(v) AS v FROM d2 ORDER BY id;
+id	v
+3	[1,2,3,4]
+# A CHECK constraint
+CREATE TABLE d3 (id INT PRIMARY KEY,
+v BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+CHECK (v <> 0x00000000000000000000000000000000));
+SHOW CREATE TABLE d3;
+Table	Create Table
+d3	CREATE TABLE `d3` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `d3_chk_1` CHECK ((`v` <> 0x00000000000000000000000000000000))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+INSERT INTO d3 (id) VALUES (1);
+FLUSH TABLES;
+INSERT INTO d3 (id) VALUES (2);
+SELECT id, BVECTOR::to_string(v) AS v FROM d3 ORDER BY id;
+id	v
+1	[1,2,3,4]
+2	[1,2,3,4]
+DROP TABLE d3;
+CREATE TABLE `d3` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `d3_chk_1` CHECK ((`v` <> 0x00000000000000000000000000000000))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+INSERT INTO d3 (id) VALUES (3);
+SELECT id, BVECTOR::to_string(v) AS v FROM d3 ORDER BY id;
+id	v
+3	[1,2,3,4]
+INSERT INTO d3 VALUES (9, 0x00000000000000000000000000000000);
+ERROR HY000: Check constraint 'd3_chk_1' is violated.
+DROP TABLE d3;
+# A generated column
+CREATE TABLE d4 (id INT PRIMARY KEY,
+v BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+g DOUBLE AS (bvector_l2(v, 0x0000803F000000400000404000008040)));
+SHOW CREATE TABLE d4;
+Table	Create Table
+d4	CREATE TABLE `d4` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+  `g` double GENERATED ALWAYS AS (vsql_binary_type_test.bvector_l2(`v`,0x0000803F000000400000404000008040)) VIRTUAL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+INSERT INTO d4 (id) VALUES (1);
+FLUSH TABLES;
+INSERT INTO d4 (id) VALUES (2);
+SELECT id, BVECTOR::to_string(v) AS v FROM d4 ORDER BY id;
+id	v
+1	[1,2,3,4]
+2	[1,2,3,4]
+DROP TABLE d4;
+CREATE TABLE `d4` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+  `g` double GENERATED ALWAYS AS (vsql_binary_type_test.bvector_l2(`v`,0x0000803F000000400000404000008040)) VIRTUAL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+INSERT INTO d4 (id) VALUES (3);
+SELECT id, BVECTOR::to_string(v) AS v FROM d4 ORDER BY id;
+id	v
+3	[1,2,3,4]
+SELECT id, g FROM d4 ORDER BY id;
+id	g
+3	0
+DROP TABLE d4;
+# A functional index
+CREATE TABLE d5 (id INT PRIMARY KEY,
+v BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+INDEX fi ((bvector_l2(v, 0x0000803F000000400000404000008040))));
+SHOW CREATE TABLE d5;
+Table	Create Table
+d5	CREATE TABLE `d5` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+  PRIMARY KEY (`id`),
+  KEY `fi` ((vsql_binary_type_test.bvector_l2(`v`,0x0000803F000000400000404000008040)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+INSERT INTO d5 (id) VALUES (1);
+FLUSH TABLES;
+INSERT INTO d5 (id) VALUES (2);
+SELECT id, BVECTOR::to_string(v) AS v FROM d5 ORDER BY id;
+id	v
+1	[1,2,3,4]
+2	[1,2,3,4]
+DROP TABLE d5;
+CREATE TABLE `d5` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+  PRIMARY KEY (`id`),
+  KEY `fi` ((vsql_binary_type_test.bvector_l2(`v`,0x0000803F000000400000404000008040)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+INSERT INTO d5 (id) VALUES (3);
+SELECT id, BVECTOR::to_string(v) AS v FROM d5 ORDER BY id;
+id	v
+3	[1,2,3,4]
+DROP TABLE d5;
+DROP TABLE d1, d2;
+# The same generated column and functional index for COMPLEX, whose text
+# form is primary
+CREATE TABLE c4 (id INT PRIMARY KEY, v COMPLEX,
+g DOUBLE AS (complex_abs(complex_add(v, '(1,2)'))));
+INSERT INTO c4 (id, v) VALUES (1, '(2,2)');
+FLUSH TABLES;
+INSERT INTO c4 (id, v) VALUES (2, '(2,2)');
+SELECT id, g FROM c4 ORDER BY id;
+id	g
+1	5
+2	5
+DROP TABLE c4;
+CREATE TABLE c5 (id INT PRIMARY KEY, v COMPLEX,
+INDEX fi ((complex_abs(complex_add(v, '(1,2)')))));
+INSERT INTO c5 (id, v) VALUES (1, '(2,2)');
+FLUSH TABLES;
+INSERT INTO c5 (id, v) VALUES (2, '(2,2)');
+SELECT COUNT(*) FROM c5;
+COUNT(*)
+2
+DROP TABLE c5;
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_binary_type_test;
