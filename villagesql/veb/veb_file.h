@@ -17,6 +17,7 @@
 #ifndef VILLAGESQL_VEB_VEB_FILE_H_
 #define VILLAGESQL_VEB_VEB_FILE_H_
 
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -140,13 +141,14 @@ bool validate_cloned_extensions(THD *thd, const std::string &payload,
 // Returns false on success, true on error
 bool load_installed_extensions(THD *thd);
 
-// Remove orphaned expansion directories
-// Scans .veb_expansion_cache/{name}/ subdirectories for each extension
-// Removes SHA256 subdirectories if the extension is not in installed_extensions
-// set
-// Called during startup loading
+// Remove expansion-cache directories that no installed extension needs.
+// `kept_expansions` maps each installed extension's name to the sha256 values
+// of the expansions to keep. Removes the whole {name}/ directory of an
+// extension not in the map. For one in the map, removes staging directories
+// and every {sha256}/ directory not in its set. Leaves entries alone that
+// look like neither. Called during startup loading.
 void cleanup_orphaned_expansion_directories(
-    const std::set<std::string> &installed_extensions);
+    const std::map<std::string, std::set<std::string>> &kept_expansions);
 
 // The highest VEF protocol version this server build supports.
 // Exposed as the @@villagesql_vef_server_protocol system variable.

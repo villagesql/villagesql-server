@@ -1,0 +1,31 @@
+SET SESSION debug='+d,skip_dd_table_access_check';
+INSTALL EXTENSION update_test VERSION '1.0.0';
+# Plant an old build and an entry that is not a build
+ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
+# Before any restart, every entry is present
+not a build: present
+old build: present
+v1 build: present
+v2 build: present
+# Restart with the pending update skipped: both builds stay
+call mtr.add_suppression("--villagesql-skip-extension-updates is set");
+# restart:--villagesql-skip-extension-updates
+SELECT extension_name, extension_version, pending_version
+FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+EXTENSION_NAME	EXTENSION_VERSION	PENDING_VERSION
+update_test	1.0.0	2.0.0
+not a build: present
+old build: absent
+v1 build: present
+v2 build: present
+# Restart that applies the update: only the target build stays
+# restart
+SELECT extension_name, extension_version, pending_version
+FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+EXTENSION_NAME	EXTENSION_VERSION	PENDING_VERSION
+update_test	2.0.0	NULL
+not a build: present
+old build: absent
+v1 build: absent
+v2 build: present
+UNINSTALL EXTENSION update_test;
