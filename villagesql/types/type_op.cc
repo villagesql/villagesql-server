@@ -43,8 +43,8 @@ Error_log_throttle hash_error_throttle(
 
 // Reports a compare or hash VDF failure. A statement gets the error once, and
 // its later failures are skipped since the statement already failed. With no
-// client (no THD, or a background THD whose DA nobody reads or clears), it goes
-// to the error log, throttled.
+// client (no THD, or a background THD whose diagnostics area nobody reads or
+// clears), it goes to the error log, throttled.
 void report_vdf_error(Error_log_throttle &throttle, const char *op,
                       const char *name, const char *msg) {
   THD *thd = current_thd;
