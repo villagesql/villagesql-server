@@ -73,6 +73,7 @@ bool TypeEncoder::validate_length(size_t length, EncodeOutcome &outcome) {
       variable_length ? "0.." : "", buffer_size_);
   outcome.result_type = VEF_RESULT_ERROR;
   outcome.message = length_error_;
+  outcome.invalid_length = true;
   return false;
 }
 

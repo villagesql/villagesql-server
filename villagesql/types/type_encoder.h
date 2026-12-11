@@ -35,6 +35,8 @@ struct EncodeOutcome {
   vef_return_value_type_t result_type{VEF_RESULT_VALUE};
   // Points into the encoder's state; valid until the next encode call.
   const char *message{nullptr};
+  // The encoder reported success with an invalid output length.
+  bool invalid_length{false};
 
   bool is_null() const { return result_type == VEF_RESULT_NULL; }
   bool has_message() const { return message != nullptr && message[0] != '\0'; }
