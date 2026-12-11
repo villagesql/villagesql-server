@@ -157,7 +157,7 @@ TEST_F(CustomIndexesVictionaryTest, IndexColumnKeyPrefixExcludesLongerIds) {
   THD *fake_thd = reinterpret_cast<THD *>(0xB000);
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     IndexColumnEntry e1(IndexColumnKey(42, 0), "col_a", "ext", "1.0", "prof");
     IndexColumnEntry e2(IndexColumnKey(42, 1), "col_b", "ext", "1.0", "prof");
@@ -165,22 +165,22 @@ TEST_F(CustomIndexesVictionaryTest, IndexColumnKeyPrefixExcludesLongerIds) {
     IndexColumnEntry e4(IndexColumnKey(421, 0), "col_d", "ext", "1.0", "prof");
     IndexColumnEntry e5(IndexColumnKey(4, 2), "col_e", "ext", "1.0", "prof");
 
-    client_->custom_index_columns().MarkForInsertion(*fake_thd, std::move(e1));
-    client_->custom_index_columns().MarkForInsertion(*fake_thd, std::move(e2));
-    client_->custom_index_columns().MarkForInsertion(*fake_thd, std::move(e3));
-    client_->custom_index_columns().MarkForInsertion(*fake_thd, std::move(e4));
-    client_->custom_index_columns().MarkForInsertion(*fake_thd, std::move(e5));
+    guard.custom_index_columns().MarkForInsertion(*fake_thd, std::move(e1));
+    guard.custom_index_columns().MarkForInsertion(*fake_thd, std::move(e2));
+    guard.custom_index_columns().MarkForInsertion(*fake_thd, std::move(e3));
+    guard.custom_index_columns().MarkForInsertion(*fake_thd, std::move(e4));
+    guard.custom_index_columns().MarkForInsertion(*fake_thd, std::move(e5));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    auto results = client_->GetColumnsForIndex(42);
+    auto guard = client_->get_read_guard();
+    auto results = guard.GetColumnsForIndex(42);
     EXPECT_EQ(results.size(), 2u);
     for (const auto *e : results) EXPECT_EQ(e->index_id(), 42u);
 
-    EXPECT_EQ(client_->GetColumnsForIndex(420).size(), 1u);
-    EXPECT_EQ(client_->GetColumnsForIndex(4).size(), 1u);
+    EXPECT_EQ(guard.GetColumnsForIndex(420).size(), 1u);
+    EXPECT_EQ(guard.GetColumnsForIndex(4).size(), 1u);
   }
 }
 
@@ -202,7 +202,7 @@ TEST_F(CustomIndexesVictionaryTest, GetCustomIndexesForTable) {
   THD *fake_thd = reinterpret_cast<THD *>(0xB008);
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     uint64_t id1 = client_->allocate_index_id();
     IndexEntry e1(IndexKey("testdb", "t1", "idx_vec"), id1, "ext", "1.0",
@@ -216,18 +216,18 @@ TEST_F(CustomIndexesVictionaryTest, GetCustomIndexesForTable) {
     IndexEntry e3(IndexKey("testdb", "t2", "idx_vec"), id3, "ext", "1.0",
                   "VECTOR_INDEX");
 
-    client_->custom_indexes().MarkForInsertion(*fake_thd, std::move(e1));
-    client_->custom_indexes().MarkForInsertion(*fake_thd, std::move(e2));
-    client_->custom_indexes().MarkForInsertion(*fake_thd, std::move(e3));
+    guard.custom_indexes().MarkForInsertion(*fake_thd, std::move(e1));
+    guard.custom_indexes().MarkForInsertion(*fake_thd, std::move(e2));
+    guard.custom_indexes().MarkForInsertion(*fake_thd, std::move(e3));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->GetCustomIndexesForTable("testdb", "t1").size(), 2u);
-    EXPECT_EQ(client_->GetCustomIndexesForTable("testdb", "t2").size(), 1u);
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.GetCustomIndexesForTable("testdb", "t1").size(), 2u);
+    EXPECT_EQ(guard.GetCustomIndexesForTable("testdb", "t2").size(), 1u);
     EXPECT_TRUE(
-        client_->GetCustomIndexesForTable("testdb", "no_such_table").empty());
+        guard.GetCustomIndexesForTable("testdb", "no_such_table").empty());
   }
 }
 
@@ -240,13 +240,13 @@ TEST_F(CustomIndexesVictionaryTest, IndexOnlyHasUncommittedOnIndexMaps) {
   IndexEntry entry(IndexKey("db", "t", "idx"), id, "ext", "1.0", "MY_INDEX");
 
   {
-    auto guard = client_->get_write_lock();
-    client_->custom_indexes().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.custom_indexes().MarkForInsertion(*fake_thd, std::move(entry));
 
-    EXPECT_TRUE(client_->custom_indexes().has_uncommitted(fake_thd));
-    EXPECT_FALSE(client_->custom_index_columns().has_uncommitted(fake_thd));
-    EXPECT_FALSE(client_->columns().has_uncommitted(fake_thd));
-    EXPECT_FALSE(client_->properties().has_uncommitted(fake_thd));
+    EXPECT_TRUE(guard.custom_indexes().has_uncommitted(fake_thd));
+    EXPECT_FALSE(guard.custom_index_columns().has_uncommitted(fake_thd));
+    EXPECT_FALSE(guard.columns().has_uncommitted(fake_thd));
+    EXPECT_FALSE(guard.properties().has_uncommitted(fake_thd));
   }
 
   client_->rollback_all_tables(fake_thd);
@@ -261,30 +261,30 @@ TEST_F(CustomIndexesVictionaryTest, GetColumnsForIndexSeesUncommitted) {
   THD *other_thd = reinterpret_cast<THD *>(0xB020);
 
   {
-    auto guard = client_->get_write_lock();
-    client_->custom_index_columns().MarkForInsertion(
+    auto guard = client_->get_write_guard();
+    guard.custom_index_columns().MarkForInsertion(
         *fake_thd,
         IndexColumnEntry(IndexColumnKey(77, 0), "c0", "ext", "1.0", "prof0"));
-    client_->custom_index_columns().MarkForInsertion(
+    guard.custom_index_columns().MarkForInsertion(
         *fake_thd,
         IndexColumnEntry(IndexColumnKey(77, 1), "c1", "ext", "1.0", "prof1"));
 
-    auto staged = client_->GetColumnsForIndex(fake_thd, 77);
+    auto staged = guard.GetColumnsForIndex(fake_thd, 77);
     ASSERT_EQ(staged.size(), 2u);
     EXPECT_EQ(staged[0]->column_name, "c0");
     EXPECT_EQ(staged[1]->column_name, "c1");
 
     // Committed-only view and other sessions see nothing.
-    EXPECT_TRUE(client_->GetColumnsForIndex(77).empty());
-    EXPECT_TRUE(client_->GetColumnsForIndex(other_thd, 77).empty());
-    EXPECT_TRUE(client_->GetColumnsForIndex(fake_thd, 7).empty());
+    EXPECT_TRUE(guard.GetColumnsForIndex(77).empty());
+    EXPECT_TRUE(guard.GetColumnsForIndex(other_thd, 77).empty());
+    EXPECT_TRUE(guard.GetColumnsForIndex(fake_thd, 7).empty());
   }
 
   client_->rollback_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_TRUE(client_->GetColumnsForIndex(fake_thd, 77).empty());
+    auto guard = client_->get_read_guard();
+    EXPECT_TRUE(guard.GetColumnsForIndex(fake_thd, 77).empty());
   }
 }
 
@@ -296,34 +296,34 @@ TEST_F(CustomIndexesVictionaryTest, GetColumnsForIndexHidesStagedDelete) {
   THD *other_thd = reinterpret_cast<THD *>(0xB030);
 
   {
-    auto guard = client_->get_write_lock();
-    client_->custom_index_columns().MarkForInsertion(
+    auto guard = client_->get_write_guard();
+    guard.custom_index_columns().MarkForInsertion(
         *fake_thd,
         IndexColumnEntry(IndexColumnKey(88, 0), "c0", "ext", "1.0", "prof0"));
-    client_->custom_index_columns().MarkForInsertion(
+    guard.custom_index_columns().MarkForInsertion(
         *fake_thd,
         IndexColumnEntry(IndexColumnKey(88, 1), "c1", "ext", "1.0", "prof1"));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_write_lock();
-    client_->custom_index_columns().MarkForDeletion(*fake_thd,
-                                                    IndexColumnKey(88, 0));
+    auto guard = client_->get_write_guard();
+    guard.custom_index_columns().MarkForDeletion(*fake_thd,
+                                                 IndexColumnKey(88, 0));
 
-    auto visible = client_->GetColumnsForIndex(fake_thd, 88);
+    auto visible = guard.GetColumnsForIndex(fake_thd, 88);
     ASSERT_EQ(visible.size(), 1u);
     EXPECT_EQ(visible[0]->column_name, "c1");
 
-    EXPECT_EQ(client_->GetColumnsForIndex(88).size(), 2u);
-    EXPECT_EQ(client_->GetColumnsForIndex(other_thd, 88).size(), 2u);
+    EXPECT_EQ(guard.GetColumnsForIndex(88).size(), 2u);
+    EXPECT_EQ(guard.GetColumnsForIndex(other_thd, 88).size(), 2u);
   }
 
   client_->rollback_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->GetColumnsForIndex(fake_thd, 88).size(), 2u);
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.GetColumnsForIndex(fake_thd, 88).size(), 2u);
   }
 }
 
@@ -334,22 +334,22 @@ TEST_F(CustomIndexesVictionaryTest, GetColumnsForIndexUncommittedPrefixBounds) {
   THD *fake_thd = reinterpret_cast<THD *>(0xB038);
 
   {
-    auto guard = client_->get_write_lock();
-    client_->custom_index_columns().MarkForInsertion(
+    auto guard = client_->get_write_guard();
+    guard.custom_index_columns().MarkForInsertion(
         *fake_thd,
         IndexColumnEntry(IndexColumnKey(42, 0), "col_a", "ext", "1.0", "prof"));
-    client_->custom_index_columns().MarkForInsertion(
+    guard.custom_index_columns().MarkForInsertion(
         *fake_thd, IndexColumnEntry(IndexColumnKey(420, 0), "col_b", "ext",
                                     "1.0", "prof"));
-    client_->custom_index_columns().MarkForInsertion(
+    guard.custom_index_columns().MarkForInsertion(
         *fake_thd,
         IndexColumnEntry(IndexColumnKey(4, 2), "col_c", "ext", "1.0", "prof"));
 
-    auto results = client_->GetColumnsForIndex(fake_thd, 42);
+    auto results = guard.GetColumnsForIndex(fake_thd, 42);
     ASSERT_EQ(results.size(), 1u);
     EXPECT_EQ(results[0]->column_name, "col_a");
-    EXPECT_EQ(client_->GetColumnsForIndex(fake_thd, 420).size(), 1u);
-    EXPECT_EQ(client_->GetColumnsForIndex(fake_thd, 4).size(), 1u);
+    EXPECT_EQ(guard.GetColumnsForIndex(fake_thd, 420).size(), 1u);
+    EXPECT_EQ(guard.GetColumnsForIndex(fake_thd, 4).size(), 1u);
   }
 
   client_->rollback_all_tables(fake_thd);

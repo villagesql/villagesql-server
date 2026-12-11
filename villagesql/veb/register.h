@@ -18,8 +18,8 @@
 //
 // register_validated_extension() inserts pre-validated TypeDescriptors and
 // FuncDescriptors into the victionary.  The caller must hold the victionary
-// write lock and supply a ValidatedRegistration produced by
-// parse_extension_registration().
+// write lock, passing its guard, and supply a ValidatedRegistration produced
+// by parse_extension_registration().
 
 #ifndef VILLAGESQL_VEB_REGISTER_H_
 #define VILLAGESQL_VEB_REGISTER_H_
@@ -31,22 +31,26 @@
 class THD;
 
 namespace villagesql {
+
+class VictionaryWriteGuard;
+
 namespace veb {
 
-// Registers the validated types and funcs into the victionary.
-// REQUIRES: Caller must hold victionary write lock.
+// Registers the validated types and funcs into the victionary, through the
+// caller's write guard.
 // Returns false on success, true on error; error_out is set to a descriptive
 // message.
-bool register_validated_extension(THD &thd, ValidatedRegistration validated,
+bool register_validated_extension(const VictionaryWriteGuard &guard, THD &thd,
+                                  ValidatedRegistration validated,
                                   std::string &error_out);
 
-// Registers index types and index profiles into the victionary.
+// Registers index types and index profiles into the victionary, through the
+// caller's write guard.
 // validated is used read-only to resolve same-batch data-type references
 // during profile validation; it must not have been moved-from yet.
-// REQUIRES: Caller must hold victionary write lock.
 // Returns false on success, true on error; error_out is set to a descriptive
 // message.
-bool register_preview_capabilities(THD &thd,
+bool register_preview_capabilities(const VictionaryWriteGuard &guard, THD &thd,
                                    ValidatedPreviewCapabilities preview,
                                    const ValidatedRegistration &validated,
                                    std::string &error_out);

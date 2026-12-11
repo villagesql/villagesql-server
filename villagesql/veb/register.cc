@@ -33,11 +33,9 @@
 namespace villagesql {
 namespace veb {
 
-bool register_validated_extension(THD &thd, ValidatedRegistration validated,
+bool register_validated_extension(const VictionaryWriteGuard &guard, THD &thd,
+                                  ValidatedRegistration validated,
                                   std::string &error_out) {
-  auto &victionary = VictionaryClient::instance();
-  victionary.assert_write_lock_held();
-
   // Detects a type registered more than once within this same extension batch.
   // get_committed() below only sees already-committed descriptors, not the ones
   // marked for insertion earlier in this loop, so a same-named duplicate inside
@@ -59,7 +57,7 @@ bool register_validated_extension(THD &thd, ValidatedRegistration validated,
     }
 
     const TypeDescriptor *existing =
-        victionary.type_descriptors().get_committed(descriptor.key());
+        guard.type_descriptors().get_committed(descriptor.key());
     if (existing) {
       error_out = "type '" + type_name + "' already exists";
       LogVSQL(ERROR_LEVEL, "Extension '%s': %s", ext_name.c_str(),
@@ -67,8 +65,7 @@ bool register_validated_extension(THD &thd, ValidatedRegistration validated,
       return true;
     }
 
-    if (victionary.type_descriptors().MarkForInsertion(thd,
-                                                       std::move(descriptor))) {
+    if (guard.type_descriptors().MarkForInsertion(thd, std::move(descriptor))) {
       error_out = "failed to register type '" + type_name + "'";
       LogVSQL(ERROR_LEVEL, "Extension '%s': %s", ext_name.c_str(),
               error_out.c_str());
@@ -108,7 +105,7 @@ bool register_validated_extension(THD &thd, ValidatedRegistration validated,
     }
 
     const FuncDescriptor *existing =
-        victionary.funcs().get_committed(descriptor.key());
+        guard.funcs().get_committed(descriptor.key());
     if (existing) {
       error_out = "VDF '" + func_name + "' already exists";
       LogVSQL(ERROR_LEVEL, "Extension '%s': %s", ext_name.c_str(),
@@ -116,7 +113,7 @@ bool register_validated_extension(THD &thd, ValidatedRegistration validated,
       return true;
     }
 
-    if (victionary.funcs().MarkForInsertion(thd, std::move(descriptor))) {
+    if (guard.funcs().MarkForInsertion(thd, std::move(descriptor))) {
       error_out = "failed to register VDF '" + func_name + "'";
       LogVSQL(ERROR_LEVEL, "Extension '%s': %s", ext_name.c_str(),
               error_out.c_str());
@@ -130,13 +127,10 @@ bool register_validated_extension(THD &thd, ValidatedRegistration validated,
   return false;
 }
 
-bool register_preview_capabilities(THD &thd,
+bool register_preview_capabilities(const VictionaryWriteGuard &guard, THD &thd,
                                    ValidatedPreviewCapabilities preview,
                                    const ValidatedRegistration &validated,
                                    std::string &error_out) {
-  auto &victionary = VictionaryClient::instance();
-  victionary.assert_write_lock_held();
-
   // Tracks which (data type, index type) pairs already have a default profile
   // in this batch, keyed by the resolved normalized prefixes. At most one
   // profile may be the default for a pair.
@@ -258,7 +252,7 @@ bool register_preview_capabilities(THD &thd,
     }
 
     const IndexTypeDescriptor *existing =
-        victionary.index_type_descriptors().get_committed(descriptor.key());
+        guard.index_type_descriptors().get_committed(descriptor.key());
     if (existing) {
       error_out = "index type '" + index_type_name + "' already exists";
       LogVSQL(ERROR_LEVEL, "Extension '%s': %s", ext_name.c_str(),
@@ -266,7 +260,7 @@ bool register_preview_capabilities(THD &thd,
       return true;
     }
 
-    if (victionary.index_type_descriptors().MarkForInsertion(
+    if (guard.index_type_descriptors().MarkForInsertion(
             thd, std::move(descriptor))) {
       error_out = "failed to register index type '" + index_type_name + "'";
       LogVSQL(ERROR_LEVEL, "Extension '%s': %s", ext_name.c_str(),
@@ -300,7 +294,7 @@ bool register_preview_capabilities(THD &thd,
     }
 
     const IndexProfileDescriptor *existing =
-        victionary.index_profile_descriptors().get_committed(descriptor.key());
+        guard.index_profile_descriptors().get_committed(descriptor.key());
     if (existing) {
       error_out = "index profile '" + profile_name + "' already exists";
       LogVSQL(ERROR_LEVEL, "Extension '%s': %s", ext_name.c_str(),
@@ -308,7 +302,7 @@ bool register_preview_capabilities(THD &thd,
       return true;
     }
 
-    if (victionary.index_profile_descriptors().MarkForInsertion(
+    if (guard.index_profile_descriptors().MarkForInsertion(
             thd, std::move(descriptor))) {
       error_out = "failed to register index profile '" + profile_name + "'";
       LogVSQL(ERROR_LEVEL, "Extension '%s': %s", ext_name.c_str(),

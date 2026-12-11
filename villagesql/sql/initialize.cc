@@ -160,9 +160,9 @@ static Sys_var_uint Sys_villagesql_vef_server_protocol(
 static std::string installed_extension_needing_opt_in() {
   VictionaryClient &vclient = VictionaryClient::instance();
   if (!vclient.is_initialized()) return {};
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
   for (const ExtensionDescriptor *desc :
-       vclient.extension_descriptors().get_all_committed()) {
+       guard.extension_descriptors().get_all_committed()) {
     const vef_registration_t *reg = desc->registration().registration;
     if (services::needs_preview_opt_in(reg)) return desc->extension_name();
   }
@@ -364,9 +364,9 @@ void run_extension_init_hooks() {
   // INSTALL/UNINSTALL EXTENSION can mutate it.
   std::vector<const vef_registration_t *> targets;
   {
-    auto guard = vclient.get_read_lock();
+    auto guard = vclient.get_read_guard();
     for (const ExtensionDescriptor *desc :
-         vclient.extension_descriptors().get_all_committed()) {
+         guard.extension_descriptors().get_all_committed()) {
       const veb::ExtensionRegistration &reg = desc->registration();
       if (should_assert_if_null(reg.registration)) continue;
       targets.push_back(reg.registration);
@@ -424,9 +424,9 @@ void depopulate_extension_capabilities() {
   };
   std::vector<DepopulateTarget> targets;
   {
-    auto guard = vclient.get_read_lock();
+    auto guard = vclient.get_read_guard();
     for (const ExtensionDescriptor *desc :
-         vclient.extension_descriptors().get_all_committed()) {
+         guard.extension_descriptors().get_all_committed()) {
       const veb::ExtensionRegistration &reg = desc->registration();
       // A committed descriptor is only inserted after a successful
       // load_vef_extension(), so both registration and dlhandle are always
@@ -469,9 +469,9 @@ void destroy_extension_state() {
   // depopulate_extension_capabilities().
   if (vclient.is_initialized()) {
     // Release the write lock before destroy() below tears the lock down.
-    auto guard = vclient.get_write_lock();
+    auto guard = vclient.get_write_guard();
     for (const ExtensionDescriptor *desc :
-         vclient.extension_descriptors().get_all_committed()) {
+         guard.extension_descriptors().get_all_committed()) {
       const veb::ExtensionRegistration &reg = desc->registration();
       // As in phase 1, a committed descriptor always has an open dlhandle;
       // skip defensively in release if that invariant is ever broken.

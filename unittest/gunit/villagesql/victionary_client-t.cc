@@ -63,6 +63,13 @@ class VictionaryClientTest : public ::testing::Test {
     return client_->has_uncommitted_operations();
   }
 
+  // The pending-operation count of the columns map, which is readable without
+  // the lock. The maps are otherwise reached only through a guard, so the
+  // tests call this for the same reason as has_uncommitted_operations().
+  uint64_t uncommitted_column_entry_count() const {
+    return client_->m_columns.uncommitted_entry_count();
+  }
+
   VictionaryClient *client_;
 };
 
@@ -90,8 +97,8 @@ TEST_F(VictionaryClientTest, PropertyEntryBasics) {
 TEST_F(VictionaryClientTest, OperationsWithoutInit) {
   // Operations should handle uninitialized state gracefully
   {
-    auto guard = client_->get_read_lock();
-    const PropertyEntry *entry = client_->properties().get_committed("version");
+    auto guard = client_->get_read_guard();
+    const PropertyEntry *entry = guard.properties().get_committed("version");
     EXPECT_EQ(entry, nullptr);
   }
 
@@ -101,14 +108,14 @@ TEST_F(VictionaryClientTest, OperationsWithoutInit) {
 
 // Test SystemTableMap basic structure
 TEST_F(VictionaryClientTest, SystemTableMapStructure) {
-  auto guard = client_->get_read_lock();
+  auto guard = client_->get_read_guard();
 
   // Initially, map should be empty
-  const PropertyEntry *entry = client_->properties().get_committed("version");
+  const PropertyEntry *entry = guard.properties().get_committed("version");
   EXPECT_EQ(entry, nullptr);
 
   // Stats should show a miss
-  auto stats = client_->properties().get_stats();
+  auto stats = guard.properties().get_stats();
   EXPECT_EQ(stats.hits, 0);
   EXPECT_GE(stats.misses, 1);  // May have accumulated from other tests
   EXPECT_EQ(stats.committed_entries, 0);
@@ -119,29 +126,29 @@ TEST_F(VictionaryClientTest, ClearAllTables) {
   // Clear should reset all tables
   client_->clear_all_tables();
 
-  auto guard = client_->get_read_lock();
-  auto stats = client_->properties().get_stats();
+  auto guard = client_->get_read_guard();
+  auto stats = guard.properties().get_stats();
 
   EXPECT_EQ(stats.committed_entries, 0);
 }
 
 // Test get_prefix_committed for columns (which uses db.table prefix)
 TEST_F(VictionaryClientTest, GetPrefixEntries) {
-  auto guard = client_->get_read_lock();
+  auto guard = client_->get_read_guard();
 
   // Columns support prefix queries via ColumnKeyPrefix
   auto entries =
-      client_->columns().get_prefix_committed(ColumnKeyPrefix("testdb", "t1"));
+      guard.columns().get_prefix_committed(ColumnKeyPrefix("testdb", "t1"));
   EXPECT_TRUE(entries.empty());  // No entries added yet
 }
 
 // Test has_prefix_committed for columns
 TEST_F(VictionaryClientTest, HasPrefixEntries) {
-  auto guard = client_->get_read_lock();
+  auto guard = client_->get_read_guard();
 
   // Columns support prefix queries via ColumnKeyPrefix
   EXPECT_FALSE(
-      client_->columns().has_prefix_committed(ColumnKeyPrefix("testdb", "t1")));
+      guard.columns().has_prefix_committed(ColumnKeyPrefix("testdb", "t1")));
 }
 
 // Test transaction operations with null THD
@@ -159,12 +166,12 @@ TEST_F(VictionaryClientTest, ThreadSafetyBasic) {
   // Multiple operations should not crash
   for (int i = 0; i < 100; ++i) {
     {
-      auto guard = client_->get_read_lock();
-      client_->properties().get_committed("version");
+      auto guard = client_->get_read_guard();
+      guard.properties().get_committed("version");
       // Test prefix queries on columns (properties don't support prefix
       // queries)
-      client_->columns().get_prefix_committed(ColumnKeyPrefix("testdb", "t1"));
-      client_->columns().has_prefix_committed(ColumnKeyPrefix("testdb", "t1"));
+      guard.columns().get_prefix_committed(ColumnKeyPrefix("testdb", "t1"));
+      guard.columns().has_prefix_committed(ColumnKeyPrefix("testdb", "t1"));
     }
 
     if (i % 10 == 0) {
@@ -173,8 +180,8 @@ TEST_F(VictionaryClientTest, ThreadSafetyBasic) {
   }
 
   // Client should still be functional
-  auto guard = client_->get_read_lock();
-  auto stats = client_->properties().get_stats();
+  auto guard = client_->get_read_guard();
+  auto stats = guard.properties().get_stats();
 
   EXPECT_GE(stats.misses, 0);
 }
@@ -184,8 +191,8 @@ TEST_F(VictionaryClientTest, GetUncommittedEntries) {
   // With the new design, uncommitted operations are tracked in a list
   // We don't expose get_uncommitted_entries anymore
   // Just verify the client works correctly
-  auto guard = client_->get_read_lock();
-  auto stats = client_->properties().get_stats();
+  auto guard = client_->get_read_guard();
+  auto stats = guard.properties().get_stats();
   EXPECT_EQ(stats.uncommitted_entries, 0);
 }
 
@@ -202,10 +209,10 @@ TEST_F(VictionaryClientTest, CommitRollbackWithFakeTHD) {
 // Test RAII read lock guard
 TEST_F(VictionaryClientTest, ReadLockGuard) {
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     // Lock should be held, we can safely access data
-    const PropertyEntry *entry = client_->properties().get_committed("version");
+    const PropertyEntry *entry = guard.properties().get_committed("version");
     EXPECT_EQ(entry, nullptr);  // No entries in empty map
 
     // Lock automatically released when guard goes out of scope
@@ -213,8 +220,8 @@ TEST_F(VictionaryClientTest, ReadLockGuard) {
 
   // Lock should have been released, we can acquire it again
   {
-    auto guard = client_->get_read_lock();
-    auto stats = client_->properties().get_stats();
+    auto guard = client_->get_read_guard();
+    auto stats = guard.properties().get_stats();
     EXPECT_GE(stats.misses, 1);
   }
 }
@@ -229,11 +236,11 @@ TEST_F(VictionaryClientTest, WriteLockGuard) {
   THD *fake_thd = reinterpret_cast<THD *>(0x1238);
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     // Lock should be held, we can mark entries for insertion
     bool error =
-        client_->properties().MarkForInsertion(*fake_thd, std::move(entry));
+        guard.properties().MarkForInsertion(*fake_thd, std::move(entry));
     EXPECT_FALSE(error);  // Should succeed
 
     // Lock automatically released when guard goes out of scope
@@ -247,10 +254,10 @@ TEST_F(VictionaryClientTest, WriteLockGuard) {
 // Test that lock guards work correctly with early returns
 TEST_F(VictionaryClientTest, LockGuardEarlyReturn) {
   auto test_function = [this]() -> bool {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     // Simulate early return (e.g., error condition)
-    const PropertyEntry *entry = client_->properties().get_committed("missing");
+    const PropertyEntry *entry = guard.properties().get_committed("missing");
     if (!entry) {
       return false;  // Lock should still be released
     }
@@ -264,8 +271,8 @@ TEST_F(VictionaryClientTest, LockGuardEarlyReturn) {
   }
 
   // Should still be able to acquire lock after all those early returns
-  auto guard = client_->get_read_lock();
-  auto stats = client_->properties().get_stats();
+  auto guard = client_->get_read_guard();
+  auto stats = guard.properties().get_stats();
   EXPECT_GE(stats.misses, 0);
 }
 
@@ -274,12 +281,12 @@ TEST_F(VictionaryClientTest, LockGuardEarlyReturn) {
 TEST_F(VictionaryClientTest, LockAssertionsFollowGuards) {
   client_->assert_lock_not_held();
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     client_->assert_read_or_write_lock_held();
   }
   client_->assert_lock_not_held();
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
     client_->assert_write_lock_held();
     client_->assert_read_or_write_lock_held();
   }
@@ -291,7 +298,7 @@ TEST_F(VictionaryClientTest, AssertLockNotHeldIgnoresOtherThreads) {
   std::promise<void> locked;
   std::promise<void> done;
   std::thread holder([&] {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     client_->assert_read_or_write_lock_held();
     locked.set_value();
     done.get_future().wait();
@@ -309,7 +316,7 @@ TEST_F(VictionaryClientTest, AssertLockNotHeldIgnoresOtherThreads) {
 TEST_F(VictionaryClientTest, AssertLockNotHeldFailsWithReadLock) {
   EXPECT_DEATH_IF_SUPPORTED(
       {
-        auto guard = client_->get_read_lock();
+        auto guard = client_->get_read_guard();
         client_->assert_lock_not_held();
       },
       "already held by this thread");
@@ -318,7 +325,7 @@ TEST_F(VictionaryClientTest, AssertLockNotHeldFailsWithReadLock) {
 TEST_F(VictionaryClientTest, AssertLockNotHeldFailsWithWriteLock) {
   EXPECT_DEATH_IF_SUPPORTED(
       {
-        auto guard = client_->get_write_lock();
+        auto guard = client_->get_write_guard();
         client_->assert_lock_not_held();
       },
       "already held by this thread");
@@ -329,8 +336,8 @@ TEST_F(VictionaryClientTest, AssertLockNotHeldFailsWithWriteLock) {
 TEST_F(VictionaryClientTest, NestedReadLockFails) {
   EXPECT_DEATH_IF_SUPPORTED(
       {
-        auto guard = client_->get_read_lock();
-        auto nested = client_->get_read_lock();
+        auto guard = client_->get_read_guard();
+        auto nested = client_->get_read_guard();
       },
       "already held by this thread");
 }
@@ -338,8 +345,8 @@ TEST_F(VictionaryClientTest, NestedReadLockFails) {
 TEST_F(VictionaryClientTest, ReadLockWhileHoldingWriteLockFails) {
   EXPECT_DEATH_IF_SUPPORTED(
       {
-        auto guard = client_->get_write_lock();
-        auto nested = client_->get_read_lock();
+        auto guard = client_->get_write_guard();
+        auto nested = client_->get_read_guard();
       },
       "already held by this thread");
 }
@@ -347,8 +354,8 @@ TEST_F(VictionaryClientTest, ReadLockWhileHoldingWriteLockFails) {
 TEST_F(VictionaryClientTest, WriteLockWhileHoldingReadLockFails) {
   EXPECT_DEATH_IF_SUPPORTED(
       {
-        auto guard = client_->get_read_lock();
-        auto nested = client_->get_write_lock();
+        auto guard = client_->get_read_guard();
+        auto nested = client_->get_write_guard();
       },
       "already held by this thread");
 }
@@ -356,8 +363,8 @@ TEST_F(VictionaryClientTest, WriteLockWhileHoldingReadLockFails) {
 TEST_F(VictionaryClientTest, NestedWriteLockFails) {
   EXPECT_DEATH_IF_SUPPORTED(
       {
-        auto guard = client_->get_write_lock();
-        auto nested = client_->get_write_lock();
+        auto guard = client_->get_write_guard();
+        auto nested = client_->get_write_guard();
       },
       "already held by this thread");
 }
@@ -365,7 +372,7 @@ TEST_F(VictionaryClientTest, NestedWriteLockFails) {
 TEST_F(VictionaryClientTest, AssertWriteLockHeldFailsWithReadLock) {
   EXPECT_DEATH_IF_SUPPORTED(
       {
-        auto guard = client_->get_read_lock();
+        auto guard = client_->get_read_guard();
         client_->assert_write_lock_held();
       },
       "Write lock not held by this thread");
@@ -383,7 +390,7 @@ TEST_F(VictionaryClientTest, CommitAllTablesFailsWithLockHeld) {
   THD *fake_thd = reinterpret_cast<THD *>(0x1240);
   EXPECT_DEATH_IF_SUPPORTED(
       {
-        auto guard = client_->get_read_lock();
+        auto guard = client_->get_read_guard();
         client_->commit_all_tables(fake_thd);
       },
       "already held by this thread");
@@ -394,7 +401,7 @@ TEST_F(VictionaryClientTest, RollbackAllTablesFailsWithLockHeld) {
   THD *fake_thd = reinterpret_cast<THD *>(0x1248);
   EXPECT_DEATH_IF_SUPPORTED(
       {
-        auto guard = client_->get_write_lock();
+        auto guard = client_->get_write_guard();
         client_->rollback_all_tables(fake_thd);
       },
       "already held by this thread");
@@ -557,7 +564,7 @@ TEST_F(VictionaryClientTest, PrefixQueriesBasic) {
   THD *fake_thd = reinterpret_cast<THD *>(0x1230);
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     // Add entries with consistent casing
     ColumnEntry entry1(ColumnKey("testdb", "testtable", "col1"));
@@ -570,8 +577,8 @@ TEST_F(VictionaryClientTest, PrefixQueriesBasic) {
     entry2.extension_version = "1.0";
     entry2.type_name = "TEST_TYPE";
 
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry1));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry2));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry2));
   }
 
   // Commit the entries
@@ -580,8 +587,8 @@ TEST_F(VictionaryClientTest, PrefixQueriesBasic) {
 
   {
     // Prefix query should find both entries for the same table
-    auto guard = client_->get_read_lock();
-    auto results = client_->columns().get_prefix_committed(
+    auto guard = client_->get_read_guard();
+    auto results = guard.columns().get_prefix_committed(
         ColumnKeyPrefix("testdb", "testtable"));
     EXPECT_EQ(results.size(), 2);
   }
@@ -605,21 +612,21 @@ TEST_F(VictionaryClientTest, DeleteOperation) {
   entry.type_name = "COMPLEX";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
   // Verify it exists
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_NE(client_->columns().get_committed(key), nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_NE(guard.columns().get_committed(key), nullptr);
   }
 
   // Now mark for deletion
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->columns().MarkForDeletion(*fake_thd, key));
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.columns().MarkForDeletion(*fake_thd, key));
   }
 
   // Commit the deletion
@@ -627,8 +634,8 @@ TEST_F(VictionaryClientTest, DeleteOperation) {
 
   // Verify it's gone
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->columns().get_committed(key), nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.columns().get_committed(key), nullptr);
   }
 }
 
@@ -645,8 +652,8 @@ TEST_F(VictionaryClientTest, UpdateOperationWithRename) {
   old_entry.type_name = "COMPLEX";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(old_entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(old_entry));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -658,9 +665,9 @@ TEST_F(VictionaryClientTest, UpdateOperationWithRename) {
   new_entry.type_name = "COMPLEX";
 
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->columns().MarkForUpdate(
-        *fake_thd, std::move(new_entry), old_key));
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.columns().MarkForUpdate(*fake_thd, std::move(new_entry),
+                                               old_key));
   }
 
   // Commit the update
@@ -668,9 +675,9 @@ TEST_F(VictionaryClientTest, UpdateOperationWithRename) {
 
   // Verify old key is gone, new key exists
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->columns().get_committed(old_key), nullptr);
-    EXPECT_NE(client_->columns().get_committed(new_key), nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.columns().get_committed(old_key), nullptr);
+    EXPECT_NE(guard.columns().get_committed(new_key), nullptr);
   }
 }
 
@@ -689,15 +696,15 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCasePreserving) {
   entry.type_name = "COMPLEX";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    const ColumnEntry *found = client_->columns().get_committed(
-        ColumnKey("MYDB", "mytable", "MyCoLuMn"));
+    auto guard = client_->get_read_guard();
+    const ColumnEntry *found =
+        guard.columns().get_committed(ColumnKey("MYDB", "mytable", "MyCoLuMn"));
     ASSERT_NE(found, nullptr);
     EXPECT_EQ(found->db_name(), "MyDB");
     EXPECT_EQ(found->table_name(), "MyTable");
@@ -710,19 +717,19 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCasePreserving) {
   renamed.extension_version = "1.0";
   renamed.type_name = "COMPLEX";
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->columns().MarkForUpdate(
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.columns().MarkForUpdate(
         *fake_thd, std::move(renamed),
         ColumnKey("mydb", "MYTABLE", "mycolumn")));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->columns().get_committed(
-                  ColumnKey("MyDB", "MyTable", "MyColumn")),
-              nullptr);
-    const ColumnEntry *found = client_->columns().get_committed(
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(
+        guard.columns().get_committed(ColumnKey("MyDB", "MyTable", "MyColumn")),
+        nullptr);
+    const ColumnEntry *found = guard.columns().get_committed(
         ColumnKey("mydb", "mytable", "newcolumn"));
     ASSERT_NE(found, nullptr);
     EXPECT_EQ(found->column_name(), "NewColumn");
@@ -730,15 +737,15 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCasePreserving) {
 
   // Delete via a key spelled with different case.
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->columns().MarkForDeletion(
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.columns().MarkForDeletion(
         *fake_thd, ColumnKey("MYDB", "MYTABLE", "NEWCOLUMN")));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->columns().get_committed(
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.columns().get_committed(
                   ColumnKey("MyDB", "MyTable", "NewColumn")),
               nullptr);
   }
@@ -760,36 +767,36 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCaseSensitive) {
   entry.type_name = "COMPLEX";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     // Differently-cased db/table names do not match.
-    EXPECT_EQ(client_->columns().get_committed(
-                  ColumnKey("mydb", "mytable", "MyColumn")),
-              nullptr);
+    EXPECT_EQ(
+        guard.columns().get_committed(ColumnKey("mydb", "mytable", "MyColumn")),
+        nullptr);
     // Column lookup stays case-insensitive.
-    const ColumnEntry *found = client_->columns().get_committed(
-        ColumnKey("MyDB", "MyTable", "MYCOLUMN"));
+    const ColumnEntry *found =
+        guard.columns().get_committed(ColumnKey("MyDB", "MyTable", "MYCOLUMN"));
     ASSERT_NE(found, nullptr);
     EXPECT_EQ(found->column_name(), "MyColumn");
   }
 
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->columns().MarkForDeletion(
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.columns().MarkForDeletion(
         *fake_thd, ColumnKey("MyDB", "MyTable", "mycolumn")));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->columns().get_committed(
-                  ColumnKey("MyDB", "MyTable", "MyColumn")),
-              nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(
+        guard.columns().get_committed(ColumnKey("MyDB", "MyTable", "MyColumn")),
+        nullptr);
   }
 
   test_set_lower_case_table_names(original_setting);
@@ -809,36 +816,35 @@ TEST_F(VictionaryClientTest, AccentedNameRoundTrip) {
   entry.type_name = "COMPLEX";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     // A differently-cased accented lookup finds the entry.
-    const ColumnEntry *found = client_->columns().get_committed(
+    const ColumnEntry *found = guard.columns().get_committed(
         ColumnKey("db1", "table1", "CAF\xC3\x89"));  // CAFÉ
     ASSERT_NE(found, nullptr);
     EXPECT_EQ(found->column_name(), "caf\xC3\xA9");
 
     // The unaccented spelling is a different identifier.
-    EXPECT_EQ(
-        client_->columns().get_committed(ColumnKey("db1", "table1", "cafe")),
-        nullptr);
+    EXPECT_EQ(guard.columns().get_committed(ColumnKey("db1", "table1", "cafe")),
+              nullptr);
   }
 
   // Delete via the differently-cased accented spelling.
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->columns().MarkForDeletion(
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.columns().MarkForDeletion(
         *fake_thd, ColumnKey("db1", "table1", "CAF\xC3\x89")));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->columns().get_committed(
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.columns().get_committed(
                   ColumnKey("db1", "table1", "caf\xC3\xA9")),
               nullptr);
   }
@@ -859,8 +865,8 @@ TEST_F(VictionaryClientTest, MultipleOperationsSameKey) {
   entry1.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry1));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -875,9 +881,9 @@ TEST_F(VictionaryClientTest, MultipleOperationsSameKey) {
   entry2.type_name = "TYPE2";
 
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->columns().MarkForDeletion(*fake_thd2, key));
-    client_->columns().MarkForInsertion(*fake_thd2, std::move(entry2));
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.columns().MarkForDeletion(*fake_thd2, key));
+    guard.columns().MarkForInsertion(*fake_thd2, std::move(entry2));
   }
 
   // Commit should apply DELETE first, then INSERT
@@ -885,8 +891,8 @@ TEST_F(VictionaryClientTest, MultipleOperationsSameKey) {
 
   // Verify final state has the new entry
   {
-    auto guard = client_->get_read_lock();
-    const ColumnEntry *result = client_->columns().get_committed(key);
+    auto guard = client_->get_read_guard();
+    const ColumnEntry *result = guard.columns().get_committed(key);
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->extension_name, "ext2");
     EXPECT_EQ(result->type_name, "TYPE2");
@@ -916,9 +922,9 @@ TEST_F(VictionaryClientTest, MarkTableForRename) {
   col2.type_name = "TYPE2";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(col1));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(col2));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(col1));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(col2));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -926,23 +932,23 @@ TEST_F(VictionaryClientTest, MarkTableForRename) {
   // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
   THD *fake_thd2 = reinterpret_cast<THD *>(0x2220);
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     // Rename col1
     ColumnEntry new_col1(new_key1);
     new_col1.extension_name = "ext1";
     new_col1.extension_version = "1.0";
     new_col1.type_name = "TYPE1";
-    EXPECT_FALSE(client_->columns().MarkForUpdate(
-        *fake_thd2, std::move(new_col1), old_key1));
+    EXPECT_FALSE(guard.columns().MarkForUpdate(*fake_thd2, std::move(new_col1),
+                                               old_key1));
 
     // Rename col2
     ColumnEntry new_col2(new_key2);
     new_col2.extension_name = "ext1";
     new_col2.extension_version = "1.0";
     new_col2.type_name = "TYPE2";
-    EXPECT_FALSE(client_->columns().MarkForUpdate(
-        *fake_thd2, std::move(new_col2), old_key2));
+    EXPECT_FALSE(guard.columns().MarkForUpdate(*fake_thd2, std::move(new_col2),
+                                               old_key2));
   }
 
   // Commit the rename
@@ -950,11 +956,11 @@ TEST_F(VictionaryClientTest, MarkTableForRename) {
 
   // Verify old entries are gone, new entries exist
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->columns().get_committed(old_key1), nullptr);
-    EXPECT_EQ(client_->columns().get_committed(old_key2), nullptr);
-    EXPECT_NE(client_->columns().get_committed(new_key1), nullptr);
-    EXPECT_NE(client_->columns().get_committed(new_key2), nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.columns().get_committed(old_key1), nullptr);
+    EXPECT_EQ(guard.columns().get_committed(old_key2), nullptr);
+    EXPECT_NE(guard.columns().get_committed(new_key1), nullptr);
+    EXPECT_NE(guard.columns().get_committed(new_key2), nullptr);
   }
 }
 
@@ -980,17 +986,17 @@ TEST_F(VictionaryClientTest, GetCustomColumnsForTable) {
   t2c1.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(t1c1));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(t1c2));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(t2c1));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(t1c1));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(t1c2));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(t2c1));
   }
   client_->commit_all_tables(fake_thd);
 
   // Get columns for table1
   {
-    auto guard = client_->get_read_lock();
-    auto columns = client_->GetCustomColumnsForTable("db1", "table1");
+    auto guard = client_->get_read_guard();
+    auto columns = guard.GetCustomColumnsForTable("db1", "table1");
     EXPECT_EQ(columns.size(), 2);
 
     // Verify correct columns returned
@@ -1005,8 +1011,8 @@ TEST_F(VictionaryClientTest, GetCustomColumnsForTable) {
 
   // Get columns for table2
   {
-    auto guard = client_->get_read_lock();
-    auto columns = client_->GetCustomColumnsForTable("db1", "table2");
+    auto guard = client_->get_read_guard();
+    auto columns = guard.GetCustomColumnsForTable("db1", "table2");
     EXPECT_EQ(columns.size(), 1);
     EXPECT_EQ(columns[0]->column_name(), "col1");
   }
@@ -1025,8 +1031,8 @@ TEST_F(VictionaryClientTest, TransactionRollback) {
   entry.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -1034,8 +1040,8 @@ TEST_F(VictionaryClientTest, TransactionRollback) {
   // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
   THD *fake_thd2 = reinterpret_cast<THD *>(0x5558);
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->columns().MarkForDeletion(*fake_thd2, key));
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.columns().MarkForDeletion(*fake_thd2, key));
   }
 
   // Rollback instead of commit
@@ -1043,8 +1049,8 @@ TEST_F(VictionaryClientTest, TransactionRollback) {
 
   // Entry should still exist (deletion was rolled back)
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_NE(client_->columns().get_committed(key), nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_NE(guard.columns().get_committed(key), nullptr);
   }
 }
 
@@ -1068,8 +1074,8 @@ TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
     entry.extension_name = "ext1";
     entry.extension_version = "1.0";
     entry.type_name = "TYPE1";
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->rollback_all_tables(fake_thd);
   EXPECT_EQ(villagesql::VictionaryGeneration(), g0);
@@ -1080,8 +1086,8 @@ TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
     entry.extension_name = "ext1";
     entry.extension_version = "1.0";
     entry.type_name = "TYPE1";
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
   const uint64_t g1 = villagesql::VictionaryGeneration();
@@ -1089,15 +1095,15 @@ TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
 
   // Reads: unchanged.
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_NE(client_->columns().get_committed(key), nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_NE(guard.columns().get_committed(key), nullptr);
   }
   EXPECT_EQ(villagesql::VictionaryGeneration(), g1);
 
   // A committed delete: changed.
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->columns().MarkForDeletion(*fake_thd, key));
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.columns().MarkForDeletion(*fake_thd, key));
   }
   client_->commit_all_tables(fake_thd);
   const uint64_t g2 = villagesql::VictionaryGeneration();
@@ -1105,8 +1111,8 @@ TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
 
   // clear(): changed.
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().clear();
+    auto guard = client_->get_write_guard();
+    guard.columns().clear();
   }
   EXPECT_GT(villagesql::VictionaryGeneration(), g2);
 }
@@ -1135,9 +1141,9 @@ TEST_F(VictionaryClientTest, ComplexOperationOrdering) {
   col2.type_name = "TYPE2";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(col1));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(col2));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(col1));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(col2));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -1158,25 +1164,25 @@ TEST_F(VictionaryClientTest, ComplexOperationOrdering) {
   new_col1.type_name = "TYPE3";
 
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->columns().MarkForUpdate(
-        *fake_thd2, std::move(col1_renamed), key1));
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.columns().MarkForUpdate(*fake_thd2,
+                                               std::move(col1_renamed), key1));
 
     // Operation 2: Delete original col2
-    EXPECT_FALSE(client_->columns().MarkForDeletion(*fake_thd2, key2));
+    EXPECT_FALSE(guard.columns().MarkForDeletion(*fake_thd2, key2));
 
     // Operation 3: Insert new col1
-    client_->columns().MarkForInsertion(*fake_thd2, std::move(new_col1));
+    guard.columns().MarkForInsertion(*fake_thd2, std::move(new_col1));
   }
 
   // Commit and verify final state
   client_->commit_all_tables(fake_thd2);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     // Should have: col1 (TYPE3) and col2 (TYPE1 from original col1)
-    const ColumnEntry *final_col1 = client_->columns().get_committed(key1);
-    const ColumnEntry *final_col2 = client_->columns().get_committed(key2);
+    const ColumnEntry *final_col1 = guard.columns().get_committed(key1);
+    const ColumnEntry *final_col2 = guard.columns().get_committed(key2);
 
     ASSERT_NE(final_col1, nullptr);
     EXPECT_EQ(final_col1->type_name, "TYPE3");
@@ -1204,9 +1210,9 @@ TEST_F(VictionaryClientTest, ExtensionEntry_BasicOperations) {
 
   {
     // Mark for insertion
-    auto guard = client_->get_write_lock();
-    client_->extensions().MarkForInsertion(*fake_thd, std::move(ext1));
-    client_->extensions().MarkForInsertion(*fake_thd, std::move(ext2));
+    auto guard = client_->get_write_guard();
+    guard.extensions().MarkForInsertion(*fake_thd, std::move(ext1));
+    guard.extensions().MarkForInsertion(*fake_thd, std::move(ext2));
   }
 
   // Commit changes
@@ -1214,15 +1220,15 @@ TEST_F(VictionaryClientTest, ExtensionEntry_BasicOperations) {
 
   {
     // Verify both extensions exist
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     const ExtensionEntry *retrieved1 =
-        client_->extensions().get_committed(key1.str());
+        guard.extensions().get_committed(key1.str());
     ASSERT_NE(retrieved1, nullptr);
     EXPECT_EQ(retrieved1->extension_name(), "myext");
     EXPECT_EQ(retrieved1->extension_version, "1.0.0");
 
     const ExtensionEntry *retrieved2 =
-        client_->extensions().get_committed(key2.str());
+        guard.extensions().get_committed(key2.str());
     ASSERT_NE(retrieved2, nullptr);
     EXPECT_EQ(retrieved2->extension_name(), "otherext");
     EXPECT_EQ(retrieved2->extension_version, "2.0.0");
@@ -1248,19 +1254,19 @@ TEST_F(VictionaryClientTest, ExtensionEntry_GetAllCommitted) {
   ext3.veb_sha256 = "sha256_3";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->extensions().MarkForInsertion(*fake_thd, std::move(ext1));
-    client_->extensions().MarkForInsertion(*fake_thd, std::move(ext2));
-    client_->extensions().MarkForInsertion(*fake_thd, std::move(ext3));
+    auto guard = client_->get_write_guard();
+    guard.extensions().MarkForInsertion(*fake_thd, std::move(ext1));
+    guard.extensions().MarkForInsertion(*fake_thd, std::move(ext2));
+    guard.extensions().MarkForInsertion(*fake_thd, std::move(ext3));
   }
 
   client_->commit_all_tables(fake_thd);
 
   {
     // Get all committed extensions
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     std::vector<const ExtensionEntry *> all_extensions =
-        client_->extensions().get_all_committed();
+        guard.extensions().get_all_committed();
 
     EXPECT_EQ(all_extensions.size(), 3);
 
@@ -1332,82 +1338,78 @@ TEST_F(VictionaryClientTest, GetMultipleInterleavedKeys) {
   col3_v2.type_name = "TYPE3_RECREATED";
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     // Interleave operations on different keys:
     // - col1: INSERT -> UPDATE (simple update)
     // - col2: INSERT -> UPDATE (simple update)
     // - col3: INSERT -> DELETE -> INSERT (delete and recreate)
     // - col4: INSERT -> DELETE (just delete)
-    client_->columns().MarkForInsertion(*fake_thd, std::move(col1_v1));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(col2_v1));
-    client_->columns().MarkForUpdate(*fake_thd, std::move(col1_v2),
-                                     key1);  // Update col1
-    client_->columns().MarkForInsertion(*fake_thd, std::move(col3_v1));
-    client_->columns().MarkForUpdate(*fake_thd, std::move(col2_v2),
-                                     key2);  // Update col2
-    client_->columns().MarkForInsertion(*fake_thd, std::move(col4_v1));
-    client_->columns().MarkForDeletion(*fake_thd, key3);  // Delete col3
-    client_->columns().MarkForInsertion(*fake_thd,
-                                        std::move(col3_v2));  // Recreate col3
-    client_->columns().MarkForDeletion(*fake_thd, key4);      // Delete col4
+    guard.columns().MarkForInsertion(*fake_thd, std::move(col1_v1));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(col2_v1));
+    guard.columns().MarkForUpdate(*fake_thd, std::move(col1_v2),
+                                  key1);  // Update col1
+    guard.columns().MarkForInsertion(*fake_thd, std::move(col3_v1));
+    guard.columns().MarkForUpdate(*fake_thd, std::move(col2_v2),
+                                  key2);  // Update col2
+    guard.columns().MarkForInsertion(*fake_thd, std::move(col4_v1));
+    guard.columns().MarkForDeletion(*fake_thd, key3);  // Delete col3
+    guard.columns().MarkForInsertion(*fake_thd,
+                                     std::move(col3_v2));  // Recreate col3
+    guard.columns().MarkForDeletion(*fake_thd, key4);      // Delete col4
 
     // Verify each key returns its most recent version
-    const ColumnEntry *result1 = client_->columns().get(fake_thd, key1.str());
+    const ColumnEntry *result1 = guard.columns().get(fake_thd, key1.str());
     ASSERT_NE(result1, nullptr);
     EXPECT_EQ(result1->type_name, "TYPE1_UPDATED");
     EXPECT_EQ(result1->extension_name, "ext2");
 
-    const ColumnEntry *result2 = client_->columns().get(fake_thd, key2.str());
+    const ColumnEntry *result2 = guard.columns().get(fake_thd, key2.str());
     ASSERT_NE(result2, nullptr);
     EXPECT_EQ(result2->type_name, "TYPE2_UPDATED");
     EXPECT_EQ(result2->extension_name, "ext2");
 
     // col3 was deleted then recreated - should see recreated version
-    const ColumnEntry *result3 = client_->columns().get(fake_thd, key3.str());
+    const ColumnEntry *result3 = guard.columns().get(fake_thd, key3.str());
     ASSERT_NE(result3, nullptr);
     EXPECT_EQ(result3->type_name, "TYPE3_RECREATED");
     EXPECT_EQ(result3->extension_name, "ext3");
 
     // col4 was deleted - should return nullptr
-    const ColumnEntry *result4 = client_->columns().get(fake_thd, key4.str());
+    const ColumnEntry *result4 = guard.columns().get(fake_thd, key4.str());
     EXPECT_EQ(result4, nullptr);
 
     // Verify that committed state is still empty for all keys
-    EXPECT_EQ(client_->columns().get_committed(key1.str()), nullptr);
-    EXPECT_EQ(client_->columns().get_committed(key2.str()), nullptr);
-    EXPECT_EQ(client_->columns().get_committed(key3.str()), nullptr);
-    EXPECT_EQ(client_->columns().get_committed(key4.str()), nullptr);
+    EXPECT_EQ(guard.columns().get_committed(key1.str()), nullptr);
+    EXPECT_EQ(guard.columns().get_committed(key2.str()), nullptr);
+    EXPECT_EQ(guard.columns().get_committed(key3.str()), nullptr);
+    EXPECT_EQ(guard.columns().get_committed(key4.str()), nullptr);
   }
 
   // Commit and verify final state
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     // col1 should be updated
-    const ColumnEntry *committed1 =
-        client_->columns().get_committed(key1.str());
+    const ColumnEntry *committed1 = guard.columns().get_committed(key1.str());
     ASSERT_NE(committed1, nullptr);
     EXPECT_EQ(committed1->type_name, "TYPE1_UPDATED");
 
     // col2 should be updated
-    const ColumnEntry *committed2 =
-        client_->columns().get_committed(key2.str());
+    const ColumnEntry *committed2 = guard.columns().get_committed(key2.str());
     ASSERT_NE(committed2, nullptr);
     EXPECT_EQ(committed2->type_name, "TYPE2_UPDATED");
 
     // col3 should be recreated version
-    const ColumnEntry *committed3 =
-        client_->columns().get_committed(key3.str());
+    const ColumnEntry *committed3 = guard.columns().get_committed(key3.str());
     ASSERT_NE(committed3, nullptr);
     EXPECT_EQ(committed3->type_name, "TYPE3_RECREATED");
     EXPECT_EQ(committed3->extension_name, "ext3");
 
     // col4 should be deleted
-    const ColumnEntry *committed4 =
-        client_->columns().get_committed(key4.str());
+    const ColumnEntry *committed4 = guard.columns().get_committed(key4.str());
     EXPECT_EQ(committed4, nullptr);
   }
 
@@ -1426,25 +1428,25 @@ TEST_F(VictionaryClientTest, GetUncommittedInsert) {
   entry.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
 
     // get() should return the uncommitted entry
-    const ColumnEntry *result = client_->columns().get(fake_thd, key.str());
+    const ColumnEntry *result = guard.columns().get(fake_thd, key.str());
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->type_name, "TYPE1");
 
     // get_committed() should still return nullptr
-    EXPECT_EQ(client_->columns().get_committed(key.str()), nullptr);
+    EXPECT_EQ(guard.columns().get_committed(key.str()), nullptr);
   }
 
   // After commit, both should return the entry
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    const ColumnEntry *result1 = client_->columns().get(fake_thd, key.str());
-    const ColumnEntry *result2 = client_->columns().get_committed(key.str());
+    auto guard = client_->get_read_guard();
+    const ColumnEntry *result1 = guard.columns().get(fake_thd, key.str());
+    const ColumnEntry *result2 = guard.columns().get_committed(key.str());
 
     ASSERT_NE(result1, nullptr);
     ASSERT_NE(result2, nullptr);
@@ -1468,30 +1470,30 @@ TEST_F(VictionaryClientTest, GetUncommittedDelete) {
   entry.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd1, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd1, std::move(entry));
   }
   client_->commit_all_tables(fake_thd1);
 
   // Now mark for deletion in a new transaction
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForDeletion(*fake_thd2, key);
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForDeletion(*fake_thd2, key);
 
     // get() should return nullptr (deleted in this transaction)
-    EXPECT_EQ(client_->columns().get(fake_thd2, key.str()), nullptr);
+    EXPECT_EQ(guard.columns().get(fake_thd2, key.str()), nullptr);
 
     // But get_committed() should still return the entry
-    EXPECT_NE(client_->columns().get_committed(key.str()), nullptr);
+    EXPECT_NE(guard.columns().get_committed(key.str()), nullptr);
   }
 
   // After commit, both should return nullptr
   client_->commit_all_tables(fake_thd2);
 
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->columns().get(fake_thd2, key.str()), nullptr);
-    EXPECT_EQ(client_->columns().get_committed(key.str()), nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.columns().get(fake_thd2, key.str()), nullptr);
+    EXPECT_EQ(guard.columns().get_committed(key.str()), nullptr);
   }
 
   client_->clear_all_tables();
@@ -1511,8 +1513,8 @@ TEST_F(VictionaryClientTest, GetUncommittedUpdate) {
   entry.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd1, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd1, std::move(entry));
   }
   client_->commit_all_tables(fake_thd1);
 
@@ -1523,17 +1525,17 @@ TEST_F(VictionaryClientTest, GetUncommittedUpdate) {
   updated_entry.type_name = "TYPE2";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForUpdate(*fake_thd2, std::move(updated_entry), key);
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForUpdate(*fake_thd2, std::move(updated_entry), key);
 
     // get() should return the updated entry
-    const ColumnEntry *result = client_->columns().get(fake_thd2, key.str());
+    const ColumnEntry *result = guard.columns().get(fake_thd2, key.str());
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->type_name, "TYPE2");
     EXPECT_EQ(result->extension_name, "ext2");
 
     // get_committed() should still return the old entry
-    const ColumnEntry *committed = client_->columns().get_committed(key.str());
+    const ColumnEntry *committed = guard.columns().get_committed(key.str());
     ASSERT_NE(committed, nullptr);
     EXPECT_EQ(committed->type_name, "TYPE1");
   }
@@ -1556,8 +1558,8 @@ TEST_F(VictionaryClientTest, GetUncommittedUpdateWithKeyChange) {
   old_entry.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd1, std::move(old_entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd1, std::move(old_entry));
   }
   client_->commit_all_tables(fake_thd1);
 
@@ -1568,29 +1570,29 @@ TEST_F(VictionaryClientTest, GetUncommittedUpdateWithKeyChange) {
   new_entry.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForUpdate(*fake_thd2, std::move(new_entry), old_key);
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForUpdate(*fake_thd2, std::move(new_entry), old_key);
 
     // get() with old key should return the renamed entry
     const ColumnEntry *result_old =
-        client_->columns().get(fake_thd2, old_key.str());
+        guard.columns().get(fake_thd2, old_key.str());
     ASSERT_NE(result_old, nullptr);
     EXPECT_EQ(result_old->column_name(), "new_col");
 
     // get() with new key should also return the entry
     const ColumnEntry *result_new =
-        client_->columns().get(fake_thd2, new_key.str());
+        guard.columns().get(fake_thd2, new_key.str());
     ASSERT_NE(result_new, nullptr);
     EXPECT_EQ(result_new->column_name(), "new_col");
 
     // get_committed() with old key should still return old entry
     const ColumnEntry *committed_old =
-        client_->columns().get_committed(old_key.str());
+        guard.columns().get_committed(old_key.str());
     ASSERT_NE(committed_old, nullptr);
     EXPECT_EQ(committed_old->column_name(), "old_col");
 
     // get_committed() with new key should return nullptr
-    EXPECT_EQ(client_->columns().get_committed(new_key.str()), nullptr);
+    EXPECT_EQ(guard.columns().get_committed(new_key.str()), nullptr);
   }
 
   client_->clear_all_tables();
@@ -1618,15 +1620,15 @@ TEST_F(VictionaryClientTest, GetMultipleUncommittedOperations) {
   entry3.type_name = "TYPE3";
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     // INSERT, then UPDATE, then UPDATE again
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry1));
-    client_->columns().MarkForUpdate(*fake_thd, std::move(entry2), key);
-    client_->columns().MarkForUpdate(*fake_thd, std::move(entry3), key);
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
+    guard.columns().MarkForUpdate(*fake_thd, std::move(entry2), key);
+    guard.columns().MarkForUpdate(*fake_thd, std::move(entry3), key);
 
     // get() should return the most recent (entry3)
-    const ColumnEntry *result = client_->columns().get(fake_thd, key.str());
+    const ColumnEntry *result = guard.columns().get(fake_thd, key.str());
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->type_name, "TYPE3");
     EXPECT_EQ(result->extension_name, "ext3");
@@ -1652,15 +1654,15 @@ TEST_F(VictionaryClientTest, GetDeleteAfterMultipleOperations) {
   entry2.type_name = "TYPE2";
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     // INSERT, UPDATE, then DELETE
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry1));
-    client_->columns().MarkForUpdate(*fake_thd, std::move(entry2), key);
-    client_->columns().MarkForDeletion(*fake_thd, key);
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
+    guard.columns().MarkForUpdate(*fake_thd, std::move(entry2), key);
+    guard.columns().MarkForDeletion(*fake_thd, key);
 
     // get() should return nullptr (most recent operation is DELETE)
-    EXPECT_EQ(client_->columns().get(fake_thd, key.str()), nullptr);
+    EXPECT_EQ(guard.columns().get(fake_thd, key.str()), nullptr);
   }
 
   client_->clear_all_tables();
@@ -1678,17 +1680,17 @@ TEST_F(VictionaryClientTest, GetWithNullTHD) {
   entry.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     // get() with nullptr THD should behave like get_committed()
-    const ColumnEntry *result1 = client_->columns().get(nullptr, key.str());
-    const ColumnEntry *result2 = client_->columns().get_committed(key.str());
+    const ColumnEntry *result1 = guard.columns().get(nullptr, key.str());
+    const ColumnEntry *result2 = guard.columns().get_committed(key.str());
 
     ASSERT_NE(result1, nullptr);
     ASSERT_NE(result2, nullptr);
@@ -1711,18 +1713,18 @@ TEST_F(VictionaryClientTest, GetFromDifferentTHD) {
   entry.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     // fake_thd1 marks for insertion
-    client_->columns().MarkForInsertion(*fake_thd1, std::move(entry));
+    guard.columns().MarkForInsertion(*fake_thd1, std::move(entry));
 
     // fake_thd1 should see the uncommitted entry
-    const ColumnEntry *result1 = client_->columns().get(fake_thd1, key.str());
+    const ColumnEntry *result1 = guard.columns().get(fake_thd1, key.str());
     ASSERT_NE(result1, nullptr);
     EXPECT_EQ(result1->type_name, "TYPE1");
 
     // fake_thd2 should NOT see it (different transaction)
-    const ColumnEntry *result2 = client_->columns().get(fake_thd2, key.str());
+    const ColumnEntry *result2 = guard.columns().get(fake_thd2, key.str());
     EXPECT_EQ(result2, nullptr);
   }
 
@@ -1743,8 +1745,8 @@ TEST_F(VictionaryClientTest, GetAfterRollback) {
   entry1.type_name = "TYPE1";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd1, std::move(entry1));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd1, std::move(entry1));
   }
   client_->commit_all_tables(fake_thd1);
 
@@ -1755,11 +1757,11 @@ TEST_F(VictionaryClientTest, GetAfterRollback) {
   entry2.type_name = "TYPE2";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForUpdate(*fake_thd2, std::move(entry2), key);
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForUpdate(*fake_thd2, std::move(entry2), key);
 
     // Before rollback, get() sees updated entry
-    const ColumnEntry *result = client_->columns().get(fake_thd2, key.str());
+    const ColumnEntry *result = guard.columns().get(fake_thd2, key.str());
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->type_name, "TYPE2");
   }
@@ -1768,10 +1770,10 @@ TEST_F(VictionaryClientTest, GetAfterRollback) {
   client_->rollback_all_tables(fake_thd2);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     // After rollback, get() should see original committed entry
-    const ColumnEntry *result = client_->columns().get(fake_thd2, key.str());
+    const ColumnEntry *result = guard.columns().get(fake_thd2, key.str());
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->type_name, "TYPE1");
   }
@@ -2012,25 +2014,25 @@ TEST_F(VictionaryClientTest, TypeDescriptorOperations) {
       villagesql::CompareFunction(test_compare));
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     // Mark for insertion
-    EXPECT_FALSE(client_->type_descriptors().MarkForInsertion(*fake_thd,
-                                                              std::move(desc)));
+    EXPECT_FALSE(
+        guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(desc)));
 
     // Create another descriptor to look up the key
     villagesql::TypeDescriptorKey key("COMPLEX", "test_ext", "1.0.0");
 
     // Should be visible via get() but not get_committed()
     const villagesql::TypeDescriptor *uncommitted =
-        client_->type_descriptors().get(fake_thd, key.str());
+        guard.type_descriptors().get(fake_thd, key.str());
     ASSERT_NE(uncommitted, nullptr);
     EXPECT_EQ(uncommitted->type_name(), "COMPLEX");
     EXPECT_EQ(uncommitted->extension_name(), "test_ext");
     EXPECT_EQ(uncommitted->persisted_length(), 16);
 
     const villagesql::TypeDescriptor *committed =
-        client_->type_descriptors().get_committed(key.str());
+        guard.type_descriptors().get_committed(key.str());
     EXPECT_EQ(committed, nullptr);
   }
 
@@ -2038,11 +2040,11 @@ TEST_F(VictionaryClientTest, TypeDescriptorOperations) {
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     villagesql::TypeDescriptorKey key("COMPLEX", "test_ext", "1.0.0");
     const villagesql::TypeDescriptor *committed =
-        client_->type_descriptors().get_committed(key.str());
+        guard.type_descriptors().get_committed(key.str());
     ASSERT_NE(committed, nullptr);
     EXPECT_EQ(committed->type_name(), "COMPLEX");
     EXPECT_EQ(committed->extension_name(), "test_ext");
@@ -2067,21 +2069,21 @@ TEST_F(VictionaryClientTest, TypeDescriptorRollback) {
       villagesql::CompareFunction(test_compare));
 
   {
-    auto guard = client_->get_write_lock();
-    client_->type_descriptors().MarkForInsertion(*fake_thd, std::move(desc));
+    auto guard = client_->get_write_guard();
+    guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(desc));
 
     // Verify it's visible
     villagesql::TypeDescriptorKey key("ROLLBACK_TYPE", "ext", "1.0");
-    EXPECT_NE(client_->type_descriptors().get(fake_thd, key.str()), nullptr);
+    EXPECT_NE(guard.type_descriptors().get(fake_thd, key.str()), nullptr);
   }
 
   // Rollback instead of commit
   client_->rollback_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     villagesql::TypeDescriptorKey key("ROLLBACK_TYPE", "ext", "1.0");
-    EXPECT_EQ(client_->type_descriptors().get_committed(key.str()), nullptr);
+    EXPECT_EQ(guard.type_descriptors().get_committed(key.str()), nullptr);
   }
 }
 
@@ -2099,8 +2101,8 @@ TEST_F(VictionaryClientTest, AcquireBasic) {
   entry.type_name = "COMPLEX";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -2108,11 +2110,10 @@ TEST_F(VictionaryClientTest, AcquireBasic) {
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 1024);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     // Acquire the entry
-    const ColumnEntry *acquired =
-        client_->columns().acquire(key.str(), mem_root);
+    const ColumnEntry *acquired = guard.columns().acquire(key.str(), mem_root);
 
     ASSERT_NE(acquired, nullptr);
     EXPECT_EQ(acquired->db_name(), "testdb");
@@ -2129,10 +2130,10 @@ TEST_F(VictionaryClientTest, AcquireNonExistent) {
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 1024);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     const ColumnEntry *acquired =
-        client_->columns().acquire("nonexistent.key.here", mem_root);
+        guard.columns().acquire("nonexistent.key.here", mem_root);
 
     EXPECT_EQ(acquired, nullptr);
   }
@@ -2153,8 +2154,8 @@ TEST_F(VictionaryClientTest, AcquireKeepsEntryAlive) {
                        CompareFunction(test_compare));
 
   {
-    auto guard = client_->get_write_lock();
-    client_->type_descriptors().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -2163,16 +2164,16 @@ TEST_F(VictionaryClientTest, AcquireKeepsEntryAlive) {
   const TypeDescriptor *acquired = nullptr;
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     // Before acquire, refcount should be 1 (only in the map)
-    EXPECT_EQ(client_->type_descriptors().get_use_count(key.str()), 1);
+    EXPECT_EQ(guard.type_descriptors().get_use_count(key.str()), 1);
 
-    acquired = client_->type_descriptors().acquire(key.str(), mem_root);
+    acquired = guard.type_descriptors().acquire(key.str(), mem_root);
     ASSERT_NE(acquired, nullptr);
 
     // After acquire, refcount should be 2 (map + cleanup callback copy)
-    EXPECT_EQ(client_->type_descriptors().get_use_count(key.str()), 2);
+    EXPECT_EQ(guard.type_descriptors().get_use_count(key.str()), 2);
   }
   // Lock is released here, but acquired pointer should still be valid
   // because the shared_ptr copy is keeping the entry alive
@@ -2182,18 +2183,18 @@ TEST_F(VictionaryClientTest, AcquireKeepsEntryAlive) {
   EXPECT_EQ(acquired->persisted_length(), 42);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     // Refcount should still be 2 before Clear
-    EXPECT_EQ(client_->type_descriptors().get_use_count(key.str()), 2);
+    EXPECT_EQ(guard.type_descriptors().get_use_count(key.str()), 2);
   }
 
   // Clear the MEM_ROOT - this triggers the cleanup callback
   mem_root.Clear();
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     // After Clear(), refcount should be back to 1
-    EXPECT_EQ(client_->type_descriptors().get_use_count(key.str()), 1);
+    EXPECT_EQ(guard.type_descriptors().get_use_count(key.str()), 1);
   }
 }
 
@@ -2207,19 +2208,18 @@ TEST_F(VictionaryClientTest, AcquireWithKeyType) {
   entry.value = "test_value";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->properties().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.properties().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 1024);
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     // Use the key_type overload
-    const PropertyEntry *acquired =
-        client_->properties().acquire(key, mem_root);
+    const PropertyEntry *acquired = guard.properties().acquire(key, mem_root);
 
     ASSERT_NE(acquired, nullptr);
     EXPECT_EQ(acquired->name(), "test_property");
@@ -2237,8 +2237,8 @@ TEST_F(VictionaryClientTest, AcquireMultipleTimes) {
   entry.type_name = "TYPE";
 
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -2249,11 +2249,11 @@ TEST_F(VictionaryClientTest, AcquireMultipleTimes) {
   const ColumnEntry *acquired2 = nullptr;
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
 
     // Acquire twice with different MEM_ROOTs
-    acquired1 = client_->columns().acquire(key.str(), mem_root1);
-    acquired2 = client_->columns().acquire(key.str(), mem_root2);
+    acquired1 = guard.columns().acquire(key.str(), mem_root1);
+    acquired2 = guard.columns().acquire(key.str(), mem_root2);
 
     ASSERT_NE(acquired1, nullptr);
     ASSERT_NE(acquired2, nullptr);
@@ -2280,9 +2280,8 @@ TEST_F(VictionaryClientTest, AcquireOrCreateNew) {
   TypeDescriptor type_desc(TypeDescriptorKey("AOTEST_TYPE", "test_ext", "1.0.0"));
 
   {
-    auto guard = client_->get_write_lock();
-    client_->type_descriptors().MarkForInsertion(*fake_thd,
-                                                 std::move(type_desc));
+    auto guard = client_->get_write_guard();
+    guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(type_desc));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -2292,19 +2291,19 @@ TEST_F(VictionaryClientTest, AcquireOrCreateNew) {
   TypeContextKey ctx_key("AOTEST_TYPE", "test_ext", "1.0.0", TypeParameters());
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     // Get the TypeDescriptor pointer
     const TypeDescriptor *desc_ptr =
-        client_->type_descriptors().get_committed(ctx_key.descriptor_key());
+        guard.type_descriptors().get_committed(ctx_key.descriptor_key());
     ASSERT_NE(desc_ptr, nullptr);
 
     // Verify entry doesn't exist yet
-    EXPECT_EQ(client_->type_contexts().get_committed(ctx_key), nullptr);
+    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), nullptr);
 
     // acquire_or_create should create the entry
     const TypeContext *ctx =
-        client_->type_contexts().acquire_or_create(ctx_key, mem_root, desc_ptr);
+        guard.type_contexts().acquire_or_create(ctx_key, mem_root, desc_ptr);
 
     ASSERT_NE(ctx, nullptr);
     EXPECT_EQ(ctx->type_name(), "AOTEST_TYPE");
@@ -2313,10 +2312,10 @@ TEST_F(VictionaryClientTest, AcquireOrCreateNew) {
     EXPECT_EQ(ctx->descriptor(), desc_ptr);
 
     // Entry should now exist in the map
-    EXPECT_NE(client_->type_contexts().get_committed(ctx_key), nullptr);
+    EXPECT_NE(guard.type_contexts().get_committed(ctx_key), nullptr);
 
     // Reference count should be 2 (map + our acquire)
-    EXPECT_EQ(client_->type_contexts().get_use_count(ctx_key.str()), 2);
+    EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 2);
   }
 }
 
@@ -2329,9 +2328,8 @@ TEST_F(VictionaryClientTest, AcquireOrCreateExisting) {
   TypeDescriptor type_desc(TypeDescriptorKey("AOTEST_TYPE2", "test_ext", "1.0.0"));
 
   {
-    auto guard = client_->get_write_lock();
-    client_->type_descriptors().MarkForInsertion(*fake_thd,
-                                                 std::move(type_desc));
+    auto guard = client_->get_write_guard();
+    guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(type_desc));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -2344,48 +2342,48 @@ TEST_F(VictionaryClientTest, AcquireOrCreateExisting) {
   const TypeContext *ctx2 = nullptr;
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     const TypeDescriptor *desc_ptr =
-        client_->type_descriptors().get_committed(ctx_key.descriptor_key());
+        guard.type_descriptors().get_committed(ctx_key.descriptor_key());
     ASSERT_NE(desc_ptr, nullptr);
 
     // First call creates the entry
-    ctx1 = client_->type_contexts().acquire_or_create(ctx_key, mem_root1,
-                                                      desc_ptr);
+    ctx1 =
+        guard.type_contexts().acquire_or_create(ctx_key, mem_root1, desc_ptr);
     ASSERT_NE(ctx1, nullptr);
 
     // Refcount should be 2
-    EXPECT_EQ(client_->type_contexts().get_use_count(ctx_key.str()), 2);
+    EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 2);
 
     // Second call should return the same entry
-    ctx2 = client_->type_contexts().acquire_or_create(ctx_key, mem_root2,
-                                                      desc_ptr);
+    ctx2 =
+        guard.type_contexts().acquire_or_create(ctx_key, mem_root2, desc_ptr);
     ASSERT_NE(ctx2, nullptr);
 
     // Both pointers should be the same
     EXPECT_EQ(ctx1, ctx2);
 
     // Refcount should now be 3 (map + two acquires)
-    EXPECT_EQ(client_->type_contexts().get_use_count(ctx_key.str()), 3);
+    EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 3);
   }
 
   // Clear first MEM_ROOT
   mem_root1.Clear();
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     // Refcount should be 2 now
-    EXPECT_EQ(client_->type_contexts().get_use_count(ctx_key.str()), 2);
+    EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 2);
   }
 
   // Clear second MEM_ROOT
   mem_root2.Clear();
 
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     // Refcount should be 1 now (only in map)
-    EXPECT_EQ(client_->type_contexts().get_use_count(ctx_key.str()), 1);
+    EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 1);
   }
 }
 
@@ -2397,16 +2395,16 @@ TEST_F(VictionaryClientTest, AcquireOrCreateFailure) {
                          TypeParameters());
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     // Pass nullptr for descriptor - create() should fail
     const TypeContext *ctx =
-        client_->type_contexts().acquire_or_create(ctx_key, mem_root, nullptr);
+        guard.type_contexts().acquire_or_create(ctx_key, mem_root, nullptr);
 
     EXPECT_EQ(ctx, nullptr);
 
     // Entry should not be in the map
-    EXPECT_EQ(client_->type_contexts().get_committed(ctx_key), nullptr);
+    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), nullptr);
   }
 }
 
@@ -2419,9 +2417,8 @@ TEST_F(VictionaryClientTest, AcquireOrCreateWithParameters) {
   TypeDescriptor type_desc(TypeDescriptorKey("VECTOR", "vector_ext", "2.0.0"));
 
   {
-    auto guard = client_->get_write_lock();
-    client_->type_descriptors().MarkForInsertion(*fake_thd,
-                                                 std::move(type_desc));
+    auto guard = client_->get_write_guard();
+    guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(type_desc));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -2435,18 +2432,18 @@ TEST_F(VictionaryClientTest, AcquireOrCreateWithParameters) {
   TypeContextKey ctx_key2("VECTOR", "vector_ext", "2.0.0", params2);
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
 
     TypeDescriptorKey desc_key("VECTOR", "vector_ext", "2.0.0");
     const TypeDescriptor *desc_ptr =
-        client_->type_descriptors().get_committed(desc_key);
+        guard.type_descriptors().get_committed(desc_key);
     ASSERT_NE(desc_ptr, nullptr);
 
     // Create two contexts with different parameters
-    const TypeContext *ctx1 = client_->type_contexts().acquire_or_create(
-        ctx_key1, mem_root, desc_ptr);
-    const TypeContext *ctx2 = client_->type_contexts().acquire_or_create(
-        ctx_key2, mem_root, desc_ptr);
+    const TypeContext *ctx1 =
+        guard.type_contexts().acquire_or_create(ctx_key1, mem_root, desc_ptr);
+    const TypeContext *ctx2 =
+        guard.type_contexts().acquire_or_create(ctx_key2, mem_root, desc_ptr);
 
     ASSERT_NE(ctx1, nullptr);
     ASSERT_NE(ctx2, nullptr);
@@ -2459,8 +2456,8 @@ TEST_F(VictionaryClientTest, AcquireOrCreateWithParameters) {
     EXPECT_EQ(ctx2->parameters().str(), "dimension=3");
 
     // Both should be in the map
-    EXPECT_NE(client_->type_contexts().get_committed(ctx_key1), nullptr);
-    EXPECT_NE(client_->type_contexts().get_committed(ctx_key2), nullptr);
+    EXPECT_NE(guard.type_contexts().get_committed(ctx_key1), nullptr);
+    EXPECT_NE(guard.type_contexts().get_committed(ctx_key2), nullptr);
   }
 }
 
@@ -2514,15 +2511,15 @@ TEST_F(VictionaryClientTest, SpParamInsertAndLookup) {
   SpParamEntry entry(key, "test_ext", "1.0", "VECTOR", "{\"dim\":\"3\"}");
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
     EXPECT_FALSE(
-        client_->sp_params().MarkForInsertion(*fake_thd, std::move(entry)));
+        guard.sp_params().MarkForInsertion(*fake_thd, std::move(entry)));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    const SpParamEntry *result = client_->sp_params().get_committed(key);
+    auto guard = client_->get_read_guard();
+    const SpParamEntry *result = guard.sp_params().get_committed(key);
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->extension_name, "test_ext");
     EXPECT_EQ(result->type_name, "VECTOR");
@@ -2543,20 +2540,20 @@ TEST_F(VictionaryClientTest, SpParamPrefixQuery) {
                   "VECTOR");
 
   {
-    auto guard = client_->get_write_lock();
-    client_->sp_params().MarkForInsertion(*fake_thd, std::move(p1));
-    client_->sp_params().MarkForInsertion(*fake_thd, std::move(p2));
-    client_->sp_params().MarkForInsertion(*fake_thd, std::move(p3));
+    auto guard = client_->get_write_guard();
+    guard.sp_params().MarkForInsertion(*fake_thd, std::move(p1));
+    guard.sp_params().MarkForInsertion(*fake_thd, std::move(p2));
+    guard.sp_params().MarkForInsertion(*fake_thd, std::move(p3));
   }
   client_->commit_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    auto results = client_->sp_params().get_prefix_committed(
+    auto guard = client_->get_read_guard();
+    auto results = guard.sp_params().get_prefix_committed(
         SpParamKeyPrefix("db1", "proc1"));
     EXPECT_EQ(results.size(), 2);
 
-    auto all = client_->sp_params().get_prefix_committed(
+    auto all = guard.sp_params().get_prefix_committed(
         SpParamKeyPrefix("db1", "proc2"));
     EXPECT_EQ(all.size(), 1);
   }
@@ -2571,22 +2568,22 @@ TEST_F(VictionaryClientTest, SpParamDelete) {
   SpParamEntry entry(key, "ext1", "1.0", "VECTOR");
 
   {
-    auto guard = client_->get_write_lock();
-    client_->sp_params().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.sp_params().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
 
   // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
   THD *fake_thd2 = reinterpret_cast<THD *>(0xAA18);
   {
-    auto guard = client_->get_write_lock();
-    EXPECT_FALSE(client_->sp_params().MarkForDeletion(*fake_thd2, key));
+    auto guard = client_->get_write_guard();
+    EXPECT_FALSE(guard.sp_params().MarkForDeletion(*fake_thd2, key));
   }
   client_->commit_all_tables(fake_thd2);
 
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->sp_params().get_committed(key), nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.sp_params().get_committed(key), nullptr);
   }
 }
 
@@ -2599,14 +2596,14 @@ TEST_F(VictionaryClientTest, SpParamRollback) {
   SpParamEntry entry(key, "ext1", "1.0", "VECTOR");
 
   {
-    auto guard = client_->get_write_lock();
-    client_->sp_params().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.sp_params().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->rollback_all_tables(fake_thd);
 
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->sp_params().get_committed(key), nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.sp_params().get_committed(key), nullptr);
   }
 }
 
@@ -2621,15 +2618,15 @@ TEST_F(VictionaryClientTest, SpParamOnlyHasUncommittedOnSpParams) {
                      "VECTOR");
 
   {
-    auto guard = client_->get_write_lock();
-    client_->sp_params().MarkForInsertion(*fake_thd, std::move(entry));
+    auto guard = client_->get_write_guard();
+    guard.sp_params().MarkForInsertion(*fake_thd, std::move(entry));
 
     // Verify only sp_params has uncommitted entries — the invariant relied upon
     // in PersistCustomSpParams() which only opens custom_sp_params.
-    EXPECT_TRUE(client_->sp_params().has_uncommitted(fake_thd));
-    EXPECT_FALSE(client_->columns().has_uncommitted(fake_thd));
-    EXPECT_FALSE(client_->properties().has_uncommitted(fake_thd));
-    EXPECT_FALSE(client_->extensions().has_uncommitted(fake_thd));
+    EXPECT_TRUE(guard.sp_params().has_uncommitted(fake_thd));
+    EXPECT_FALSE(guard.columns().has_uncommitted(fake_thd));
+    EXPECT_FALSE(guard.properties().has_uncommitted(fake_thd));
+    EXPECT_FALSE(guard.extensions().has_uncommitted(fake_thd));
   }
 
   client_->rollback_all_tables(fake_thd);
@@ -2647,38 +2644,38 @@ TEST_F(VictionaryClientTest, UncommittedOperationCount) {
   EXPECT_FALSE(has_uncommitted_operations());
 
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
     ColumnEntry entry1(ColumnKey("testdb", "counttable", "col1"));
     ColumnEntry entry2(ColumnKey("testdb", "counttable", "col2"));
     ColumnEntry entry3(ColumnKey("testdb", "counttable", "col3"));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry1));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry2));
-    client_->columns().MarkForInsertion(*other_thd, std::move(entry3));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry2));
+    guard.columns().MarkForInsertion(*other_thd, std::move(entry3));
   }
-  EXPECT_EQ(client_->columns().uncommitted_entry_count(), 3u);
+  EXPECT_EQ(uncommitted_column_entry_count(), 3u);
   EXPECT_TRUE(has_uncommitted_operations());
 
   // Committing one session leaves the other session's operation pending.
   client_->commit_all_tables(fake_thd);
-  EXPECT_EQ(client_->columns().uncommitted_entry_count(), 1u);
+  EXPECT_EQ(uncommitted_column_entry_count(), 1u);
   EXPECT_TRUE(has_uncommitted_operations());
   {
-    auto guard = client_->get_read_lock();
-    EXPECT_EQ(client_->columns()
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.columns()
                   .get_prefix_committed(ColumnKeyPrefix("testdb", "counttable"))
                   .size(),
               2u);
   }
 
   client_->rollback_all_tables(other_thd);
-  EXPECT_EQ(client_->columns().uncommitted_entry_count(), 0u);
+  EXPECT_EQ(uncommitted_column_entry_count(), 0u);
   EXPECT_FALSE(has_uncommitted_operations());
 
   // A staged DELETE counts too, and clear_all_tables() resets the count.
   {
-    auto guard = client_->get_write_lock();
-    client_->columns().MarkForDeletion(
-        *fake_thd, ColumnKey("testdb", "counttable", "col1"));
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForDeletion(*fake_thd,
+                                    ColumnKey("testdb", "counttable", "col1"));
   }
   EXPECT_TRUE(has_uncommitted_operations());
   client_->clear_all_tables();
@@ -2692,31 +2689,31 @@ TEST_F(VictionaryClientTest, UncommittedOperationCountRollbackTo) {
 
   VictionaryClient::Savepoint savepoint{};
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
     ColumnEntry entry1(ColumnKey("testdb", "savepointtable", "col1"));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry1));
-    savepoint = client_->savepoint_all_tables(fake_thd);
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
+    savepoint = guard.savepoint_all_tables(fake_thd);
     ColumnEntry entry2(ColumnKey("testdb", "savepointtable", "col2"));
     ColumnEntry entry3(ColumnKey("testdb", "savepointtable", "col3"));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry2));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry3));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry2));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry3));
   }
-  EXPECT_EQ(client_->columns().uncommitted_entry_count(), 3u);
+  EXPECT_EQ(uncommitted_column_entry_count(), 3u);
 
   {
-    auto guard = client_->get_write_lock();
-    client_->rollback_all_tables_to(fake_thd, savepoint);
+    auto guard = client_->get_write_guard();
+    guard.rollback_all_tables_to(fake_thd, savepoint);
   }
-  EXPECT_EQ(client_->columns().uncommitted_entry_count(), 1u);
+  EXPECT_EQ(uncommitted_column_entry_count(), 1u);
   EXPECT_TRUE(has_uncommitted_operations());
 
   client_->commit_all_tables(fake_thd);
-  EXPECT_EQ(client_->columns().uncommitted_entry_count(), 0u);
+  EXPECT_EQ(uncommitted_column_entry_count(), 0u);
   EXPECT_FALSE(has_uncommitted_operations());
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     EXPECT_EQ(
-        client_->columns()
+        guard.columns()
             .get_prefix_committed(ColumnKeyPrefix("testdb", "savepointtable"))
             .size(),
         1u);
@@ -2732,7 +2729,7 @@ TEST_F(VictionaryClientTest, TransactionEndDoesNotLockWhenNothingPending) {
   std::future<void> done;
   std::future_status status;
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     done = std::async(std::launch::async, [&]() {
       client_->commit_all_tables(fake_thd);
       client_->rollback_all_tables(fake_thd);
@@ -2747,15 +2744,15 @@ TEST_F(VictionaryClientTest, TransactionEndDoesNotLockWhenNothingPending) {
 TEST_F(VictionaryClientTest, TransactionEndStillAppliesPendingOperations) {
   THD *fake_thd = reinterpret_cast<THD *>(0x9c10);
   {
-    auto guard = client_->get_write_lock();
+    auto guard = client_->get_write_guard();
     ColumnEntry entry(ColumnKey("testdb", "pendingtable", "col1"));
-    client_->columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
   }
   client_->commit_all_tables(fake_thd);
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     EXPECT_EQ(
-        client_->columns()
+        guard.columns()
             .get_prefix_committed(ColumnKeyPrefix("testdb", "pendingtable"))
             .size(),
         1u);
@@ -2779,9 +2776,9 @@ TEST_F(VictionaryClientTest, ResolveExistingTypeContextUnderReadLock) {
       villagesql::DecodeFunction(test_decode),
       villagesql::CompareFunction(test_compare));
   {
-    auto guard = client_->get_write_lock();
-    ASSERT_FALSE(client_->type_descriptors().MarkForInsertion(*fake_thd,
-                                                              std::move(desc)));
+    auto guard = client_->get_write_guard();
+    ASSERT_FALSE(
+        guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(desc)));
   }
   client_->commit_all_tables(fake_thd);
 
@@ -2801,7 +2798,7 @@ TEST_F(VictionaryClientTest, ResolveExistingTypeContextUnderReadLock) {
   std::future<void> done;
   std::future_status status;
   {
-    auto guard = client_->get_read_lock();
+    auto guard = client_->get_read_guard();
     done = std::async(std::launch::async, [&]() {
       error = villagesql::ResolveTypeToContext("readlock_ext", "READLOCK_TYPE",
                                                params, mem_root, found);

@@ -31,6 +31,7 @@ struct udf_func;
 namespace villagesql {
 
 class FuncDescriptor;
+class VictionaryReadView;
 
 // Look up a function by extension and function name.
 // Returns a pointer to the FuncDescriptor that is valid for the statement
@@ -52,11 +53,13 @@ const FuncDescriptor *find_func(std::string_view ext_name,
 // Returns: true if the function exists, false otherwise.
 bool func_exists(std::string_view ext_name, std::string_view func_name);
 
-// Same as func_exists(), but assumes the caller already holds the
-// VictionaryClient read (or write) lock and does NOT acquire it.
+// Same as func_exists(), but for a caller that already holds the
+// VictionaryClient read (or write) lock: it looks the function up through the
+// caller's guard and does NOT acquire the lock.
 //
 // Returns: true if the function exists, false otherwise.
-bool func_exists_locked(std::string_view ext_name, std::string_view func_name);
+bool func_exists_locked(const VictionaryReadView &view,
+                        std::string_view ext_name, std::string_view func_name);
 
 // Find VDF by function name only (unqualified lookup).
 // Returns the FuncDescriptor if exactly one extension provides the function.

@@ -189,8 +189,8 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
     return false;
   }
 
-  auto guard = vclient.get_write_lock();
-  const auto &columns = vclient.columns();
+  auto guard = vclient.get_write_guard();
+  const auto &columns = guard.columns();
   const ColumnEntry *column_entry = columns.get(thd, col_key.str());
   if (!column_entry) return false;
 
@@ -200,7 +200,7 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
                                         column_entry->extension_version);
   // Note: the TypeDescriptor must already be committed.
   const TypeDescriptor *type_descriptor =
-      vclient.type_descriptors().get_committed(type_descriptor_key);
+      guard.type_descriptors().get_committed(type_descriptor_key);
   if (should_assert_if_null(type_descriptor)) {
     LogVSQL(ERROR_LEVEL,
             "Failed to find type %s in extension %s, version %s when looking "
@@ -223,7 +223,7 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
   TypeContextKey type_context_key =
       MakeTypeContextKey(*type_descriptor, parameters);
 
-  const TypeContext *tc = vclient.type_contexts().acquire_or_create(
+  const TypeContext *tc = guard.type_contexts().acquire_or_create(
       type_context_key, share.mem_root, type_descriptor);
   if (should_assert_if_null(tc)) {
     if (thd->is_error()) return true;
@@ -279,9 +279,9 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
   auto &vclient = VictionaryClient::instance();
   if (!vclient.is_initialized()) return false;
 
-  auto guard = vclient.get_write_lock();
+  auto guard = vclient.get_write_guard();
   const IndexEntry *index_entry =
-      vclient.custom_indexes().get(thd, idx_key.str());
+      guard.custom_indexes().get(thd, idx_key.str());
   if (!index_entry) return false;
 
   // Resolve IndexTypeDescriptor.
@@ -289,7 +289,7 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
                                   index_entry->extension_name,
                                   index_entry->extension_version);
   const IndexTypeDescriptor *type_descriptor =
-      vclient.index_type_descriptors().get_committed(type_key);
+      guard.index_type_descriptors().get_committed(type_key);
   if (should_assert_if_null(type_descriptor)) {
     LogVSQL(ERROR_LEVEL,
             "Failed to find index type %s in extension %s, version %s when "
@@ -311,7 +311,7 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
   }
   IndexContextKey ctx_key(type_key, std::move(parameters));
 
-  const IndexContext *ic = vclient.index_contexts().acquire_or_create(
+  const IndexContext *ic = guard.index_contexts().acquire_or_create(
       ctx_key, share.mem_root, type_descriptor);
   if (should_assert_if_null(ic)) {
     if (thd->is_error()) return true;
@@ -323,7 +323,7 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
 
   // Inject per-column profile into each KEY_PART_INFO.
   std::vector<const IndexColumnEntry *> col_entries =
-      vclient.GetColumnsForIndex(thd, index_entry->index_id);
+      guard.GetColumnsForIndex(thd, index_entry->index_id);
   for (const IndexColumnEntry *col_entry : col_entries) {
     uint32_t pos = col_entry->key_position();
     if (pos >= keyinfo->user_defined_key_parts) {
@@ -340,7 +340,7 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
                                           col_entry->profile_extension_name,
                                           col_entry->profile_extension_version);
     const IndexProfileDescriptor *profile_desc =
-        vclient.index_profile_descriptors().get_committed(profile_key);
+        guard.index_profile_descriptors().get_committed(profile_key);
     if (should_assert_if_null(profile_desc)) {
       LogVSQL(ERROR_LEVEL,
               "Failed to find profile %s in extension %s, version %s for "
@@ -361,19 +361,17 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
 
 namespace {
 
-// Look up the TypeDescriptor for a (possibly extension-qualified) type name.
-// REQUIRES: caller holds the victionary read or write lock.
+// Look up the TypeDescriptor for a (possibly extension-qualified) type name,
+// through view, the guard of the caller's victionary read or write lock.
 // Returns true on internal failure. A type that simply isn't found returns
 // false with result set to nullptr.
-bool resolve_type_descriptor_locked(VictionaryClient &vclient,
+bool resolve_type_descriptor_locked(const VictionaryReadView &view,
                                     std::string_view extension_name,
                                     std::string_view type_name,
                                     const TypeDescriptor *&result) {
   result = nullptr;
 
-  vclient.assert_read_or_write_lock_held();
-
-  if (should_assert_if_false(vclient.is_initialized())) {
+  if (should_assert_if_false(VictionaryClient::instance().is_initialized())) {
     if (!current_thd->is_error()) {
       villagesql_error(
           "Failed to resolve type %.*s; VictionaryClient not initialized",
@@ -385,7 +383,7 @@ bool resolve_type_descriptor_locked(VictionaryClient &vclient,
   TypeDescriptorKeyPrefix prefix{std::string(type_name),
                                  std::string(extension_name)};
   std::vector<const TypeDescriptor *> results =
-      vclient.type_descriptors().get_prefix_committed(prefix);
+      view.type_descriptors().get_prefix_committed(prefix);
 
   // An unqualified name matches several types when more than one installed
   // extension registers a type with that name. That is a user error.
@@ -413,15 +411,13 @@ bool resolve_type_descriptor_locked(VictionaryClient &vclient,
 }
 
 // Acquire (create if necessary) the cached TypeContext for a descriptor and
-// its parameters. REQUIRES: caller holds the victionary write lock.
+// its parameters, through guard, the caller's victionary write lock.
 // Returns true on error (and sets the SQL error).
-bool acquire_or_create_type_context_locked(VictionaryClient &vclient,
+bool acquire_or_create_type_context_locked(const VictionaryWriteGuard &guard,
                                            const TypeDescriptor *descriptor,
                                            const TypeParameters &parameters,
                                            MEM_ROOT &mem_root,
                                            const TypeContext *&result) {
-  vclient.assert_write_lock_held();
-
   if (should_assert_if_null(descriptor)) {
     if (!current_thd->is_error()) {
       villagesql_error(
@@ -434,8 +430,8 @@ bool acquire_or_create_type_context_locked(VictionaryClient &vclient,
 
   TypeContextKey type_context_key = MakeTypeContextKey(*descriptor, parameters);
 
-  result = vclient.type_contexts().acquire_or_create(type_context_key, mem_root,
-                                                     descriptor);
+  result = guard.type_contexts().acquire_or_create(type_context_key, mem_root,
+                                                   descriptor);
   if (result == nullptr) {
     // nullptr means OOM (SQL error already set) or TypeContext initialization
     // failure (only logged to error log). Set the SQL error if not already set.
@@ -456,16 +452,15 @@ bool ResolveTypeDescriptor(std::string_view extension_name,
                            std::string_view type_name, MEM_ROOT &mem_root,
                            const TypeDescriptor *&result) {
   auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_read_lock();
-  if (resolve_type_descriptor_locked(vclient, extension_name, type_name,
-                                     result))
+  auto guard = vclient.get_read_guard();
+  if (resolve_type_descriptor_locked(guard, extension_name, type_name, result))
     return true;
   if (result == nullptr) return false;
 
   // The caller uses the descriptor after the lock is released, so take a
   // reference that UNINSTALL EXTENSION's in-use check sees.
   const TypeDescriptor *found = result;
-  result = vclient.type_descriptors().acquire(found->key(), mem_root);
+  result = guard.type_descriptors().acquire(found->key(), mem_root);
   if (result == nullptr) {
     if (!current_thd->is_error()) {
       villagesql_error("Failed to acquire type '%s'", MYF(0),
@@ -483,8 +478,8 @@ bool AcquireOrCreateTypeContext(const TypeDescriptor *descriptor,
   result = nullptr;
   assert(descriptor != nullptr);
   auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_write_lock();
-  return acquire_or_create_type_context_locked(vclient, descriptor, parameters,
+  auto guard = vclient.get_write_guard();
+  return acquire_or_create_type_context_locked(guard, descriptor, parameters,
                                                mem_root, result);
 }
 
@@ -502,8 +497,8 @@ bool ResolveTypeToContext(std::string_view extension_name,
   // and afterwards only looked up, so the common case needs no write lock
   // (same read-first pattern as InjectCustomSpParams).
   {
-    auto read_guard = vclient.get_read_lock();
-    if (resolve_type_descriptor_locked(vclient, extension_name, type_name,
+    auto read_guard = vclient.get_read_guard();
+    if (resolve_type_descriptor_locked(read_guard, extension_name, type_name,
                                        type_descriptor)) {
       return true;
     }
@@ -514,7 +509,7 @@ bool ResolveTypeToContext(std::string_view extension_name,
 
     TypeContextKey type_context_key =
         MakeTypeContextKey(*type_descriptor, parameters);
-    result = vclient.type_contexts().acquire(type_context_key, mem_root);
+    result = read_guard.type_contexts().acquire(type_context_key, mem_root);
     if (result != nullptr) return false;
   }
 
@@ -522,9 +517,9 @@ bool ResolveTypeToContext(std::string_view extension_name,
   // path could not register it. The descriptor pointer is only valid while a
   // lock is held, so resolve it again before creating the context.
   type_descriptor = nullptr;
-  auto guard = vclient.get_write_lock();
+  auto guard = vclient.get_write_guard();
 
-  if (resolve_type_descriptor_locked(vclient, extension_name, type_name,
+  if (resolve_type_descriptor_locked(guard, extension_name, type_name,
                                      type_descriptor)) {
     return true;
   }
@@ -533,7 +528,7 @@ bool ResolveTypeToContext(std::string_view extension_name,
   // caller, but they will see result is nullptr.
   if (type_descriptor == nullptr) return false;
 
-  return acquire_or_create_type_context_locked(vclient, type_descriptor,
+  return acquire_or_create_type_context_locked(guard, type_descriptor,
                                                parameters, mem_root, result);
 }
 
@@ -546,19 +541,17 @@ bool HasCustomTypeColumns(const List<Create_field> &create_list) {
   return false;
 }
 
-bool HandleCustomColumnsForTableRename(THD &thd, const char *old_db,
+bool HandleCustomColumnsForTableRename(const VictionaryWriteGuard &guard,
+                                       THD &thd, const char *old_db,
                                        const char *old_table,
                                        const char *new_db,
                                        const char *new_table) {
-  auto &vclient = VictionaryClient::instance();
-  if (!vclient.is_initialized()) {
+  if (!VictionaryClient::instance().is_initialized()) {
     return false;  // VictionaryClient not initialized, skip
   }
 
-  vclient.assert_write_lock_held();
-
   // Get all custom columns for the old table
-  auto custom_columns = vclient.GetCustomColumnsForTable(old_db, old_table);
+  auto custom_columns = guard.GetCustomColumnsForTable(old_db, old_table);
 
   if (custom_columns.empty()) {
     return false;  // No custom columns to rename
@@ -570,7 +563,7 @@ bool HandleCustomColumnsForTableRename(THD &thd, const char *old_db,
                           old_col->extension_name, old_col->extension_version,
                           old_col->type_name, old_col->type_parameters);
 
-    if (should_assert_if_true(vclient.columns().MarkForUpdate(
+    if (should_assert_if_true(guard.columns().MarkForUpdate(
             thd, std::move(new_entry), old_col->key()))) {
       LogVSQL(ERROR_LEVEL, "Failed to mark custom column for rename: %s.%s.%s",
               old_db, old_table, old_col->column_name().c_str());
@@ -1662,9 +1655,9 @@ bool MaybeSetOutParamCustomType(THD *thd, Item_param *param, Item *proc_var,
   // The procedure's own reference to the type ends with the procedure, so
   // take one that lasts until the end of the statement.
   auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
   const TypeContext *held =
-      vclient.type_contexts().acquire(tc->key(), *thd->mem_root);
+      guard.type_contexts().acquire(tc->key(), *thd->mem_root);
   if (held == nullptr) {
     if (!thd->is_error()) {
       villagesql_error("Type '%s' is not available", MYF(0),
@@ -1963,8 +1956,8 @@ static bool insert_tmp_metadata_for_thd(THD *thd, const ColumnKey &key,
                                         const TypeContextKey &source_key,
                                         Field *field = nullptr) {
   auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_read_lock();
-  auto tc_owner = vclient.type_contexts().acquire_client_managed(source_key);
+  auto guard = vclient.get_read_guard();
+  auto tc_owner = guard.type_contexts().acquire_client_managed(source_key);
   if (tc_owner == nullptr) {
     villagesql_error(
         "Custom type '%s.%s' is no longer available; the extension may have "
@@ -2924,8 +2917,8 @@ std::shared_ptr<const TypeContext> AcquireTypeContextClientManaged(
   }
 
   auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_read_lock();
-  return vclient.type_contexts().acquire_client_managed(source_tc->key());
+  auto guard = vclient.get_read_guard();
+  return guard.type_contexts().acquire_client_managed(source_tc->key());
 }
 
 std::shared_ptr<const IndexContext> AcquireIndexContextClientManaged(
@@ -2935,8 +2928,8 @@ std::shared_ptr<const IndexContext> AcquireIndexContextClientManaged(
   }
 
   auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_read_lock();
-  return vclient.index_contexts().acquire_client_managed(source_ic->key());
+  auto guard = vclient.get_read_guard();
+  return guard.index_contexts().acquire_client_managed(source_ic->key());
 }
 
 std::shared_ptr<const IndexProfileDescriptor>
@@ -2947,8 +2940,8 @@ AcquireIndexProfileDescriptorClientManaged(
   }
 
   auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_read_lock();
-  return vclient.index_profile_descriptors().acquire_client_managed(
+  auto guard = vclient.get_read_guard();
+  return guard.index_profile_descriptors().acquire_client_managed(
       source_ipd->key());
 }
 
@@ -3012,13 +3005,13 @@ bool InjectCustomSpParamsImpl(
   {
     // TODO(villagesql-performance): consider ways in which we would not need to
     // grab victionary locks on every call.
-    auto guard = vclient.get_read_lock();
+    auto guard = vclient.get_read_guard();
     // Every change to committed entries happens under the write lock, so the
     // generation read here matches the entries read below.
     generation = VictionaryGeneration();
 
-    auto sp_params = vclient.GetCustomSpParamsForSP(std::string(db_name),
-                                                    std::string(sp_name));
+    auto sp_params = guard.GetCustomSpParamsForSP(std::string(db_name),
+                                                  std::string(sp_name));
     if (sp_params.empty()) {
       *had_custom_params = false;
       return false;
@@ -3067,7 +3060,7 @@ bool InjectCustomSpParamsImpl(
       }
       TypeContextKey tck(tdk, std::move(parameters));
 
-      if (!vclient.type_contexts().get_committed(tck)) needs_create = true;
+      if (!guard.type_contexts().get_committed(tck)) needs_create = true;
 
       matches.push_back(
           {param_entry, field_idx, std::move(tdk), std::move(tck)});
@@ -3085,10 +3078,10 @@ bool InjectCustomSpParamsImpl(
   // Second pass: inject TypeContexts into fields and items (see locking
   // strategy above). get_tc resolves a TypeContext shared_ptr from the
   // victionary — the only difference between the hot and cold paths.
-  auto inject = [&](auto get_tc) -> bool {
+  auto inject = [&](const VictionaryReadView &view, auto get_tc) -> bool {
     for (auto &m : matches) {
       const TypeDescriptor *type_descriptor =
-          vclient.type_descriptors().get_committed(m.type_descriptor_key);
+          view.type_descriptors().get_committed(m.type_descriptor_key);
       if (should_assert_if_null(type_descriptor)) {
         LogVSQL(ERROR_LEVEL,
                 "Failed to find type %s in extension %s, version %s for SP "
@@ -3135,16 +3128,18 @@ bool InjectCustomSpParamsImpl(
   };
 
   if (needs_create) {
-    auto guard = vclient.get_write_lock();
-    return inject([&](const TypeContextKey &key, const TypeDescriptor *td) {
-      // Cold path: populate the cache for future calls.
-      return vclient.type_contexts().get_or_create_client_managed(key, td);
-    });
+    auto guard = vclient.get_write_guard();
+    return inject(
+        guard, [&](const TypeContextKey &key, const TypeDescriptor *td) {
+          // Cold path: populate the cache for future calls.
+          return guard.type_contexts().get_or_create_client_managed(key, td);
+        });
   } else {
-    auto guard = vclient.get_read_lock();
-    return inject([&](const TypeContextKey &key, const TypeDescriptor *) {
-      return vclient.type_contexts().acquire_client_managed(key);
-    });
+    auto guard = vclient.get_read_guard();
+    return inject(guard,
+                  [&](const TypeContextKey &key, const TypeDescriptor *) {
+                    return guard.type_contexts().acquire_client_managed(key);
+                  });
   }
 }
 }  // namespace

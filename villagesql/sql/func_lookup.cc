@@ -44,48 +44,43 @@ const FuncDescriptor *find_func(std::string_view ext_name,
 
   FuncKey key{std::string{func_name}, std::string{ext_name}};
 
-  auto lock = victionary.get_read_lock();
+  auto guard = victionary.get_read_guard();
 
-  return victionary.funcs().acquire(key, cleanup_scope);
+  return guard.funcs().acquire(key, cleanup_scope);
 }
 
-// When acquire_read_lock is true, acquires the victionary read lock for the
-// lookup; otherwise the caller must already hold the read (or write) lock and
-// we only assert that.
-static bool func_exists_impl(std::string_view ext_name,
-                             std::string_view func_name,
-                             bool acquire_read_lock) {
+bool func_exists_locked(const VictionaryReadView &view,
+                        std::string_view ext_name, std::string_view func_name) {
+  if (ext_name.empty() || func_name.empty()) {
+    return false;
+  }
+
+  // During server bootstrap, VictionaryClient may not be initialized yet.
+  // Return false in this case - functions aren't available until extensions
+  // load.
+  if (!VictionaryClient::instance().is_initialized()) {
+    return false;
+  }
+
+  FuncKey key{std::string{func_name}, std::string{ext_name}};
+  return view.funcs().get_committed(key) != nullptr;
+}
+
+bool func_exists(std::string_view ext_name, std::string_view func_name) {
   if (ext_name.empty() || func_name.empty()) {
     return false;
   }
 
   VictionaryClient &victionary = VictionaryClient::instance();
 
-  // During server bootstrap, VictionaryClient may not be initialized yet.
-  // Return false in this case - functions aren't available until extensions
-  // load.
+  // See func_exists_locked(). Checked here as well because the guard cannot
+  // be taken before the VictionaryClient is initialized.
   if (!victionary.is_initialized()) {
     return false;
   }
 
-  FuncKey key{std::string{func_name}, std::string{ext_name}};
-
-  if (acquire_read_lock) {
-    auto lock = victionary.get_read_lock();
-    return victionary.funcs().get_committed(key) != nullptr;
-  }
-
-  // Caller must already hold the read (or write) lock; do not acquire it here.
-  victionary.assert_read_or_write_lock_held();
-  return victionary.funcs().get_committed(key) != nullptr;
-}
-
-bool func_exists_locked(std::string_view ext_name, std::string_view func_name) {
-  return func_exists_impl(ext_name, func_name, /*acquire_read_lock=*/false);
-}
-
-bool func_exists(std::string_view ext_name, std::string_view func_name) {
-  return func_exists_impl(ext_name, func_name, /*acquire_read_lock=*/true);
+  auto guard = victionary.get_read_guard();
+  return func_exists_locked(guard, ext_name, func_name);
 }
 
 const FuncDescriptor *find_func_unqualified(
@@ -105,8 +100,8 @@ const FuncDescriptor *find_func_unqualified(
   }
 
   FuncKeyPrefix prefix{std::string{func_name}};
-  auto lock = victionary.get_read_lock();
-  auto results = victionary.funcs().get_prefix_committed(prefix);
+  auto guard = victionary.get_read_guard();
+  auto results = guard.funcs().get_prefix_committed(prefix);
 
   if (results.empty()) {
     return nullptr;
@@ -118,7 +113,7 @@ const FuncDescriptor *find_func_unqualified(
     return nullptr;
   }
 
-  return victionary.funcs().acquire(results[0]->key(), cleanup_scope);
+  return guard.funcs().acquire(results[0]->key(), cleanup_scope);
 }
 
 udf_func *make_udf_func_from_vdf(const FuncDescriptor *desc,
