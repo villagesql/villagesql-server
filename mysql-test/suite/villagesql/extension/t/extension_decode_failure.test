@@ -113,7 +113,7 @@ SELECT id, val FROM t1 ORDER BY id;
 --echo # Verify the failure was logged
 --source include/villagesql/decode_failure_log_print.inc
 
---echo # index created in background: no client error, only log/stderr
+--echo # CREATE INDEX sorts with the throwing compare
 # TODO(villagesql-production): This should fail with ER_VILLAGESQL_GENERIC_ERROR,
 # but the compare error is downgraded to a warning and the index is built.
 CREATE INDEX idx_compare_throw ON t1 (val, id);
