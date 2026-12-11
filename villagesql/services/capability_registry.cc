@@ -227,22 +227,46 @@ void register_builtin_capabilities() {
                        .on_depopulate = on_depopulate_statement_event});
 }
 
+namespace {
+
+// The dev headers' current protocol is always the dev protocol. A roll
+// releases it and opens the next even number in the same change, so every
+// released protocol is below it.
+static_assert(VEF_PROTOCOL_CURRENT % 2 == 0,
+              "VEF_PROTOCOL_CURRENT must be the dev protocol");
+
+bool uses_dev_protocol(const vef_registration_t *reg) {
+  return reg->protocol >= VEF_PROTOCOL_CURRENT;
+}
+
+bool requires_registry_capabilities(const vef_registration_t *reg) {
+  return reg->protocol >= VEF_PROTOCOL_3 &&
+         reg->required_capabilities != nullptr &&
+         reg->required_capability_count > 0;
+}
+
+}  // namespace
+
+bool needs_preview_opt_in(const vef_registration_t *reg) {
+  return reg != nullptr &&
+         (uses_dev_protocol(reg) || requires_registry_capabilities(reg));
+}
+
 // TODO(villagesql-preview): Verify that the capabilities declared in
 // vef_registration_t match those listed in the extension's manifest.
 bool populate_capabilities(const PopulateContext &ctx,
                            const vef_registration_t *reg,
                            std::string &error_message) {
-  if (reg == nullptr || reg->protocol < VEF_PROTOCOL_3 ||
-      reg->required_capabilities == nullptr ||
-      reg->required_capability_count == 0)
-    return false;
-
-  if (!vsql_allow_preview_extensions) {
-    error_message =
-        "extension requires preview capabilities but "
-        "vsql_allow_preview_extensions is OFF";
+  if (needs_preview_opt_in(reg) && !vsql_allow_preview_extensions) {
+    error_message = requires_registry_capabilities(reg)
+                        ? "extension requires preview capabilities but "
+                          "vsql_allow_preview_extensions is OFF"
+                        : "extension is built against the dev ABI but "
+                          "vsql_allow_preview_extensions is OFF";
     return true;
   }
+
+  if (reg == nullptr || !requires_registry_capabilities(reg)) return false;
 
   for (uint32_t i = 0; i < reg->required_capability_count; ++i) {
     const vef_required_capability_t &req = reg->required_capabilities[i];

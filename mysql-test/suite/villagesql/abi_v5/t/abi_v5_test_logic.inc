@@ -2,13 +2,27 @@
 #
 # Expects the caller to have already:
 #   - set $veb_dir via --let
+#   - set $released_protocol to 1 if the extension was built against the
+#     stable_sdk/v5 snapshot, so it installs with the preview flag OFF
 #   - built abi_v5_test.veb and copied it to $veb_dir
 #
 # Does NOT handle cleanup of build artifacts or the VEB file — the caller
 # is responsible for those after sourcing this file.
 
 --echo # Install the extension
+if ($released_protocol)
+{
+  --echo # A released protocol needs no vsql_allow_preview_extensions, so it
+  --echo # is OFF for the install
+  SET PERSIST vsql_allow_preview_extensions = OFF;
+}
 INSTALL EXTENSION abi_v5_test;
+if ($released_protocol)
+{
+  # RESET PERSIST keeps the runtime value, so restore the MTR default first.
+  SET PERSIST vsql_allow_preview_extensions = ON;
+  RESET PERSIST vsql_allow_preview_extensions;
+}
 
 --echo # Verify extension is installed
 SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS
