@@ -31,7 +31,8 @@ namespace villagesql {
 
 TypeDecoder::TypeDecoder(const TypeContext &tc, MEM_ROOT &mem_root)
     : mem_root_(&mem_root),
-      buffer_size_(static_cast<size_t>(tc.max_decode_buffer_length())) {
+      buffer_size_(static_cast<size_t>(tc.max_decode_buffer_length())),
+      binary_primary_(tc.descriptor()->binary_primary()) {
   assert(buffer_size_ > 0);
 
   const DecodeOp &op = tc.decode_op();
@@ -106,6 +107,7 @@ DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out) {
 
 DecodeResult TypeDecoder::decode_binary(const uchar *data, size_t len,
                                         String *out) {
+  assert(binary_primary_);
   assert(binary_call_.has_value());
   auto r = binary_call_->invoke(BinarySlice{data, len},
                                 pointer_cast<uchar *>(buffer_), buffer_size_);
