@@ -24,10 +24,12 @@
 #include <string>
 #include <utility>
 
+#include "my_alloc.h"
 #include "unittest/gunit/test_utils.h"
 #include "villagesql/schema/descriptor/type_context.h"
 #include "villagesql/schema/systable/helpers.h"
 #include "villagesql/sdk/include/villagesql/abi/types.h"
+#include "villagesql/types/type_decoder.h"
 
 namespace villagesql_unittest {
 
@@ -1712,6 +1714,104 @@ TEST_F(TypeContextTest, CreateInitializesTheIntrinsicDefault) {
   EXPECT_EQ(ctx->qualified_name(), "test_ext.PAIR");
   ASSERT_NE(ctx->intrinsic_default_buffer(), nullptr);
   EXPECT_EQ(ctx->intrinsic_default_size(), 2u);
+}
+
+// A to_binary VDF, (CUSTOM)->BINARY, that writes the stored bytes reversed, so
+// a test can tell its output from the input.
+static void reverse_to_binary_vdf(vef_context_t * /*ctx*/, vef_vdf_args_t *args,
+                                  vef_vdf_result_t *result) {
+  const unsigned char *in = args->values[0]->bin_value;
+  const size_t len = args->values[0]->bin_len;
+  if (len > result->max_binary_len) {
+    result->type = VEF_RESULT_ERROR;
+    snprintf(result->error_msg, VEF_MAX_ERROR_LEN, "too long");
+    return;
+  }
+  for (size_t i = 0; i < len; ++i) result->binary_buf[i] = in[len - 1 - i];
+  result->type = VEF_RESULT_VALUE;
+  result->actual_len = len;
+}
+
+// A to_binary VDF that claims one byte more than the buffer holds.
+static void over_reporting_to_binary_vdf(vef_context_t * /*ctx*/,
+                                         vef_vdf_args_t * /*args*/,
+                                         vef_vdf_result_t *result) {
+  result->type = VEF_RESULT_VALUE;
+  result->actual_len = result->max_binary_len + 1;
+}
+
+// Build a mock vef_func_desc_t for a to_binary VDF: (CUSTOM)->BINARY.
+static vef_func_desc_t make_to_binary_fd(const char *name, vef_vdf_func_t vdf) {
+  static vef_type_t param = {VEF_TYPE_CUSTOM, nullptr};
+  static vef_signature_t sig = {1, &param, {VEF_TYPE_BINARY, nullptr}};
+  return {VEF_PROTOCOL_5, name,    &sig,    vdf, nullptr, nullptr, 0,
+          false,          nullptr, nullptr, 0,   nullptr};
+}
+
+static villagesql::TypeDescriptor make_pair_desc(size_t max_decode_len) {
+  return villagesql::TypeDescriptor(
+      villagesql::TypeDescriptorKey("PAIR", "test_ext", "1.0.0"),
+      VEF_PROTOCOL_5, /*extension_protocol=*/VEF_PROTOCOL_5, 1,
+      /*persisted_len=*/4, /*max_unpersisted_len=*/max_decode_len,
+      /*max_persisted_len=*/0, villagesql::LengthKind::Fixed,
+      villagesql::EncodeFunction(dummy_encode),
+      villagesql::DecodeFunction(dummy_decode),
+      villagesql::CompareFunction(dummy_compare));
+}
+
+TEST_F(TypeContextTest, NoToBinaryMeansNoBinaryDecode) {
+  villagesql::TypeDescriptor desc = make_pair_desc(16);
+  villagesql::TypeContext ctx = make_context(
+      villagesql::TypeContextKey("PAIR", "test_ext", "1.0.0"), &desc);
+  EXPECT_FALSE(ctx.to_binary_op().has_value());
+
+  MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 512);
+  villagesql::TypeDecoder decoder(ctx, mem_root);
+  ASSERT_FALSE(decoder.Init());
+  EXPECT_FALSE(decoder.has_binary_decode());
+}
+
+TEST_F(TypeContextTest, ToBinaryDecodesToBinaryCharset) {
+  static auto fd = make_to_binary_fd("PAIR::to_binary", &reverse_to_binary_vdf);
+  villagesql::TypeDescriptor desc = make_pair_desc(16);
+  desc.set_to_binary_fn(villagesql::DecodeFunction(&fd));
+  villagesql::TypeContext ctx = make_context(
+      villagesql::TypeContextKey("PAIR", "test_ext", "1.0.0"), &desc);
+  ASSERT_TRUE(ctx.to_binary_op().has_value());
+  EXPECT_EQ(ctx.to_binary_op()->vdf(), &fd);
+
+  MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 512);
+  villagesql::TypeDecoder decoder(ctx, mem_root);
+  ASSERT_FALSE(decoder.Init());
+  ASSERT_TRUE(decoder.has_binary_decode());
+
+  const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
+  String out;
+  ASSERT_EQ(decoder.decode_binary(stored, sizeof(stored), &out),
+            villagesql::DecodeResult::kSuccess);
+  EXPECT_EQ(out.charset(), &my_charset_bin);
+  ASSERT_EQ(out.length(), 4u);
+  EXPECT_EQ(memcmp(out.ptr(), "\x04\x03\x02\x01", 4), 0);
+}
+
+TEST_F(TypeContextTest, ToBinaryOverrunIsExtensionError) {
+  static auto fd =
+      make_to_binary_fd("PAIR::to_binary", &over_reporting_to_binary_vdf);
+  villagesql::TypeDescriptor desc = make_pair_desc(8);
+  desc.set_to_binary_fn(villagesql::DecodeFunction(&fd));
+  villagesql::TypeContext ctx = make_context(
+      villagesql::TypeContextKey("PAIR", "test_ext", "1.0.0"), &desc);
+
+  MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 512);
+  villagesql::TypeDecoder decoder(ctx, mem_root);
+  ASSERT_FALSE(decoder.Init());
+
+  const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
+  String out;
+  EXPECT_EQ(decoder.decode_binary(stored, sizeof(stored), &out),
+            villagesql::DecodeResult::kExtensionError);
+  EXPECT_NE(strstr(decoder.last_error_msg(), "max_decode_buffer_length"),
+            nullptr);
 }
 
 }  // namespace villagesql_unittest

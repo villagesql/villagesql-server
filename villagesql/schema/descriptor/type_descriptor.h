@@ -255,6 +255,16 @@ class TypeDescriptor {
     from_binary_fn_ = std::move(fn);
   }
 
+  // Returns the decode to the type's binary form, or nullopt if the type has
+  // none.
+  const std::optional<DecodeFunction> &to_binary_fn() const {
+    return to_binary_fn_;
+  }
+
+  // Set the binary-form decode after construction (used during type
+  // registration).
+  void set_to_binary_fn(DecodeFunction fn) { to_binary_fn_ = std::move(fn); }
+
   // Returns the intrinsic default function, or nullopt if not set.
   const std::optional<IntrinsicDefaultFunction> &intrinsic_default_fn() const {
     return intrinsic_default_fn_;
@@ -321,6 +331,7 @@ class TypeDescriptor {
 
   // Optional encode from the binary form
   std::optional<EncodeFunction> from_binary_fn_;
+  std::optional<DecodeFunction> to_binary_fn_;
 
   std::optional<IntToParamsFunction> int_to_params_fn_;
   std::optional<ResolveParamsFunction> resolve_params_fn_;
