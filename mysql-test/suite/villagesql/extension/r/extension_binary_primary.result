@@ -12,13 +12,21 @@ WHERE EXTENSION_NAME = 'vsql_binary_type_test';
 NEGOTIATED_PROTOCOL	type_name	binary_primary	from_binary	to_binary
 6	"BVECTOR"	true	"BVECTOR::from_binary"	"BVECTOR::to_binary"
 UNINSTALL EXTENSION vsql_binary_type_test;
-# A type without a binary form cannot set binary_primary
+# A type cannot set binary_primary with only one of from_binary and
+# to_binary
+# from_binary without to_binary
 Creating extension bad_binary_primary using SDK...
 Created bad_binary_primary.veb
 INSTALL EXTENSION bad_binary_primary;
 ERROR HY000: Failed to install extension 'bad_binary_primary': type 'BAD_BINARY_PRIMARY' failed validation
+# to_binary without from_binary
+Creating extension bad_binary_primary_no_from_binary using SDK...
+Created bad_binary_primary_no_from_binary.veb
+INSTALL EXTENSION bad_binary_primary_no_from_binary;
+ERROR HY000: Failed to install extension 'bad_binary_primary_no_from_binary': type 'BAD_BINARY_PRIMARY' failed validation
 SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS
-WHERE extension_name = 'bad_binary_primary';
+WHERE extension_name LIKE 'bad_binary_primary%';
 EXTENSION_NAME
-# Verify the error log names the reason
-Found the binary_primary rejection in the error log
+# Verify the error log names the reason for each
+Found the binary_primary rejection for bad_binary_primary in the error log
+Found the binary_primary rejection for bad_binary_primary_no_from_binary in the error log

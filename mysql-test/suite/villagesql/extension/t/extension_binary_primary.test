@@ -17,29 +17,45 @@ FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
 WHERE EXTENSION_NAME = 'vsql_binary_type_test';
 UNINSTALL EXTENSION vsql_binary_type_test;
 
---echo # A type without a binary form cannot set binary_primary
+--echo # A type cannot set binary_primary with only one of from_binary and
+--echo # to_binary
 --let $veb_dir = `SELECT @@veb_dir`
+
+--echo # from_binary without to_binary
 --let $extension_name = bad_binary_primary
 --let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/bad_binary_primary.cc
 --let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
 --source include/villagesql/create_extension_sdk.inc
 --error ER_VILLAGESQL_GENERIC_ERROR
 INSTALL EXTENSION bad_binary_primary;
-SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS
-WHERE extension_name = 'bad_binary_primary';
 --remove_file $veb_dir/bad_binary_primary.veb
 
---echo # Verify the error log names the reason
+--echo # to_binary without from_binary
+--let $extension_name = bad_binary_primary_no_from_binary
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/bad_binary_primary_no_from_binary.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--source include/villagesql/create_extension_sdk.inc
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION bad_binary_primary_no_from_binary;
+--remove_file $veb_dir/bad_binary_primary_no_from_binary.veb
+
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name LIKE 'bad_binary_primary%';
+
+--echo # Verify the error log names the reason for each
 --perl
 use strict;
 my $error_log = $ENV{'MYSQLTEST_VARDIR'} . "/log/mysqld.1.err";
 open(FILE, "$error_log") or die("Unable to open error log: $error_log");
-my $found = 0;
+my %found;
 while (<FILE>) {
-  $found = 1
-    if /Type 'BAD_BINARY_PRIMARY' in extension 'bad_binary_primary': binary_primary requires from_binary_vdf_name and to_binary_vdf_name/;
+  $found{$1} = 1
+    if /Type 'BAD_BINARY_PRIMARY' in extension '(bad_binary_primary\w*)': binary_primary requires from_binary_vdf_name and to_binary_vdf_name/;
 }
 close(FILE);
-die "Expected the binary_primary rejection in the error log" unless $found;
-print "Found the binary_primary rejection in the error log\n";
+for my $ext ('bad_binary_primary', 'bad_binary_primary_no_from_binary') {
+  die "Expected the binary_primary rejection for $ext in the error log"
+    unless $found{$ext};
+  print "Found the binary_primary rejection for $ext in the error log\n";
+}
 EOF
