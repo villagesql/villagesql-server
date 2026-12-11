@@ -227,6 +227,8 @@ typedef enum : unsigned int {
                    //   INTO an array variable).
                    // + binary_primary on vef_type_desc_t: a type may make its
                    //   binary form the primary form.
+                   // + A STRING result that is not valid utf8mb4 fails the
+                   //   statement; earlier protocols pass its bytes through.
 } vef_protocol_t;
 
 // This is the protocol version of these headers: the version the server
