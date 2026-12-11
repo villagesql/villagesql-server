@@ -10,8 +10,6 @@
 # This matches stock MySQL. Verified against a plugin THD-local MEMALLOC
 # string (example_last_create_thdvar), which returns its own value here.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 INSTALL EXTENSION vsql_session_var_test;
 
 --echo # Seed the global before anyone connects
@@ -53,6 +51,3 @@ SELECT @@global.vsql_session_var_test.session_str_var AS global_unchanged;
 --disconnect c3
 
 UNINSTALL EXTENSION vsql_session_var_test;
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

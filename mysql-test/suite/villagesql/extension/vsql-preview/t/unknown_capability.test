@@ -5,7 +5,8 @@
 call mtr.add_suppression("required capability not registered");
 call mtr.add_suppression("vsql_allow_preview_extensions");
 
---echo # With preview capabilities blocked (default), install fails immediately
+--echo # With preview capabilities blocked, install fails immediately
+SET PERSIST vsql_allow_preview_extensions = OFF;
 --error ER_VILLAGESQL_GENERIC_ERROR
 INSTALL EXTENSION vsql_preview_unknown_cap_test;
 
@@ -13,5 +14,4 @@ INSTALL EXTENSION vsql_preview_unknown_cap_test;
 SET PERSIST vsql_allow_preview_extensions = ON;
 --error ER_VILLAGESQL_GENERIC_ERROR
 INSTALL EXTENSION vsql_preview_unknown_cap_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
 RESET PERSIST vsql_allow_preview_extensions;

@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 # Install the column-store test extension (provides STORED_INT)
 INSTALL EXTENSION vsql_storage_test;
 CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) ENGINE=InnoDB;
@@ -84,5 +83,3 @@ test.t1	check	status	OK
 DROP TABLE t1;
 # Cleanup
 UNINSTALL EXTENSION vsql_storage_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

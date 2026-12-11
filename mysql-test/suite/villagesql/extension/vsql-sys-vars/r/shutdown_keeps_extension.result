@@ -1,6 +1,5 @@
 call mtr.add_suppression("Could not unregister .* variable");
 call mtr.add_suppression("Keeping extension .* loaded: some of its capabilities");
-SET PERSIST vsql_allow_preview_extensions = ON;
 # Shutdown with variables that cannot be unregistered
 INSTALL EXTENSION vsql_config_vars_test;
 INSTALL EXTENSION vsql_session_var_test;
@@ -23,5 +22,3 @@ SELECT @@global.vsql_session_var_test.session_int_var;
 UNINSTALL EXTENSION vsql_config_vars_test;
 UNINSTALL EXTENSION vsql_session_var_test;
 UNINSTALL EXTENSION vsql_usage_counter;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

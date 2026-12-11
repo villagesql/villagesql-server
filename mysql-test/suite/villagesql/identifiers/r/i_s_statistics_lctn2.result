@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 CREATE DATABASE MixedDb;
 USE MixedDb;
@@ -42,5 +41,3 @@ mixedtab	1	MixedIdx2	1	b	A	#	#	#	#	DUMMY_INDEX_HNSW			YES	NULL
 # --- Cleanup ---
 DROP DATABASE MixedDb;
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

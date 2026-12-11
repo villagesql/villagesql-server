@@ -17,5 +17,4 @@ ping_increases
 SET PERSIST vsql_allow_preview_extensions = OFF;
 ERROR HY000: Cannot set vsql_allow_preview_extensions = OFF while preview extensions are installed. Uninstall all preview extensions first.
 UNINSTALL EXTENSION vsql_preview_ping_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
 RESET PERSIST vsql_allow_preview_extensions;

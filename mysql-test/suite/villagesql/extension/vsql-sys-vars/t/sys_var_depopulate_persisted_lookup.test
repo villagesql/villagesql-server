@@ -22,7 +22,6 @@
 --source include/have_debug_sync.inc
 --source include/count_sessions.inc
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_range_clamp_test;
 INSTALL EXTENSION vsql_config_vars_test;
 
@@ -104,6 +103,4 @@ UNINSTALL EXTENSION vsql_config_vars_test;
 # config_vars_on_init); remove it so the test leaves no files behind
 --remove_file $MYSQL_TMP_DIR/vsql_config_vars_test.marker
 SET DEBUG_SYNC = 'RESET';
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
 --source include/wait_until_count_sessions.inc

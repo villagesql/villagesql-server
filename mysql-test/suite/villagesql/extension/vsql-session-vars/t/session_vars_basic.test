@@ -4,8 +4,6 @@
 
 --source include/count_sessions.inc
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 # Regression: reading an extension session var from a connection opened BEFORE
 # the extension was installed grows that connection's THD dynamic-var array on
 # first read, which must hold LOCK_global_system_variables (the read path once
@@ -98,6 +96,3 @@ UNINSTALL EXTENSION vsql_session_var_test;
 --echo # Variable should no longer exist
 --error ER_UNKNOWN_SYSTEM_VARIABLE
 SELECT @@global.vsql_session_var_test.session_int_var;
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

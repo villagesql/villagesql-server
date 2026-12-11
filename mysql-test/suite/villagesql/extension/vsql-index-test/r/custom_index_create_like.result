@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 CREATE TABLE src (id INT PRIMARY KEY,
 a dummy_type_vector, b dummy_type_vector, c dummy_type_vector,
@@ -63,5 +62,3 @@ src	i_desc_none	0	c	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 src	i_none	0	d	vsql_index_test	0.0.1	dummy_profile_hnsw_none
 DROP TABLE dst, src;
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

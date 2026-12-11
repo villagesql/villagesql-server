@@ -1,7 +1,6 @@
 # Test ALTER TABLE ADD INDEX ... USING EXTENDED ... syntax paths
 # A failed ADD INDEX leaves the table and its existing indexes intact.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_vector);
@@ -62,5 +61,3 @@ SHOW CREATE TABLE t;
 DROP TABLE t;
 
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

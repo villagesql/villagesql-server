@@ -1,8 +1,6 @@
 # An extension with session variables survives a server restart while left
 # installed: the variables are torn down at shutdown and reinstated on startup.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 --echo # Install extension
 INSTALL EXTENSION vsql_session_var_test;
 
@@ -26,6 +24,3 @@ UNINSTALL EXTENSION vsql_session_var_test;
 
 --error ER_UNKNOWN_SYSTEM_VARIABLE
 SELECT @@global.vsql_session_var_test.session_str_var;
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -3,7 +3,6 @@
 # profile, also when the ALTER rebuilds or renames the table. No row is left under the old name, so the old name can be reused and
 # the extension can be uninstalled once the table is dropped.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector, b dummy_type_vector,
@@ -60,5 +59,3 @@ ALTER TABLE t2 DROP INDEX i_id, ALGORITHM=INPLACE;
 --echo # With the table dropped, the extension can be uninstalled.
 DROP TABLE t2;
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

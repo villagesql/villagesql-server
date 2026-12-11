@@ -2,7 +2,6 @@ call mtr.add_suppression("Could not unregister .* variable");
 call mtr.add_suppression("loaded until restart: some of its capabilities");
 call mtr.add_suppression("from an earlier install are still registered");
 call mtr.add_suppression("Failed to load VEF extension");
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_config_vars_test;
 INSTALL EXTENSION vsql_session_var_test;
 INSTALL EXTENSION vsql_usage_counter;
@@ -287,5 +286,3 @@ SELECT @@global.vsql_session_var_test.session_str_var;
 ERROR HY000: Unknown system variable 'vsql_session_var_test.session_str_var'
 SHOW GLOBAL STATUS LIKE 'vsql_usage_counter.%';
 Variable_name	Value
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -6,8 +6,6 @@
 #   ROLLBACK of DELETE  -> the delete mark is removed.
 #
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 --echo # Install the column-store test extension (provides STORED_INT)
 INSTALL EXTENSION vsql_storage_test;
 
@@ -63,6 +61,3 @@ DROP TABLE t1;
 
 --echo # Cleanup
 UNINSTALL EXTENSION vsql_storage_test;
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

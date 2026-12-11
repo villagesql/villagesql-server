@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_range_clamp_test;
 INSTALL EXTENSION vsql_config_vars_test;
 # Persist the variables of the other extension: these are the elements
@@ -30,5 +29,3 @@ SELECT @@global.vsql_config_vars_test.max_items;
 7
 UNINSTALL EXTENSION vsql_config_vars_test;
 SET DEBUG_SYNC = 'RESET';
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

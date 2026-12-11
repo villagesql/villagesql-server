@@ -7,7 +7,6 @@
 --source include/have_case_insensitive_file_system.inc
 --source include/have_lowercase2.inc
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 CREATE DATABASE MixedDb;
@@ -43,5 +42,3 @@ SHOW INDEX FROM MixedTab;
 DROP DATABASE MixedDb;
 
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -15,7 +15,6 @@
 # registered, unlike the runtime-install case, where max_setting registers
 # afterwards and handle_options writes its own default over it.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_range_clamp_test;
 
 --echo # Defaults
@@ -40,5 +39,3 @@ SELECT @@global.vsql_range_clamp_test.max_setting;
 
 RESET PERSIST vsql_range_clamp_test.min_setting;
 UNINSTALL EXTENSION vsql_range_clamp_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

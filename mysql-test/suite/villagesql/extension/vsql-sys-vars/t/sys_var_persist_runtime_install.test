@@ -32,7 +32,6 @@
 CALL mtr.add_suppression("Currently unknown variable 'vsql_range_clamp_test.min_setting' was read from the persisted config file.");
 CALL mtr.add_suppression("Currently unknown variable 'vsql_range_clamp_test.label' was read from the persisted config file.");
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_range_clamp_test;
 
 --echo # Persist both variables so the server writes them to mysqld-auto.cnf
@@ -72,5 +71,3 @@ SELECT vsql_range_clamp_test.last_label();
 RESET PERSIST vsql_range_clamp_test.min_setting;
 RESET PERSIST vsql_range_clamp_test.label;
 UNINSTALL EXTENSION vsql_range_clamp_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

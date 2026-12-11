@@ -19,7 +19,6 @@
 --source include/have_debug_sync.inc
 --source include/count_sessions.inc
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_range_clamp_test;
 
 # Both sessions are opened before the SET GLOBAL parks: a parked SET GLOBAL
@@ -72,6 +71,4 @@ disconnect con_uninstall;
 SELECT @@global.vsql_range_clamp_test.min_setting;
 
 SET DEBUG_SYNC = 'RESET';
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
 --source include/wait_until_count_sessions.inc

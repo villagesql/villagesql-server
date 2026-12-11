@@ -3,7 +3,6 @@
 # expression returns a built-in type or a custom type. The table is unchanged
 # afterwards. An ordinary functional index on the same table still works.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 CREATE TABLE t (
@@ -54,5 +53,3 @@ ORDER BY INDEX_NAME;
 
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

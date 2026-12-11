@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_config_vars_test;
 # Baseline: max_items holds its default
 SELECT @@global.vsql_config_vars_test.max_items;
@@ -63,5 +62,3 @@ SELECT vsql_config_vars_test.read_label() AS label;
 label
 abc
 UNINSTALL EXTENSION vsql_config_vars_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

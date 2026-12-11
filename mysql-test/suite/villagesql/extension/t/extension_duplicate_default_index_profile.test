@@ -10,8 +10,6 @@
 call mtr.add_suppression("Failed to load VEF extension");
 call mtr.add_suppression("already has a default index profile");
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 --let $extension_name = dup_default_index_profile
 --let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/dup_default_index_profile.cc
 --let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/index_build_common.h $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
@@ -24,6 +22,3 @@ INSTALL EXTENSION dup_default_index_profile;
 --echo # Verify extension was NOT installed.
 SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS
 WHERE extension_name = 'dup_default_index_profile';
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

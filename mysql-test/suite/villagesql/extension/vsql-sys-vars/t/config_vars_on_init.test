@@ -16,6 +16,8 @@ call mtr.add_suppression("vsql_allow_preview_extensions");
 --error 0,1
 --remove_file $marker
 
+SET PERSIST vsql_allow_preview_extensions = OFF;
+
 --echo # A load that fails after vef_register runs neither hook: preview
 --echo # capabilities are off, so the load fails between vef_register and the
 --echo # point where on_init would run
@@ -60,5 +62,4 @@ UNINSTALL EXTENSION vsql_config_vars_test;
 --cat_file $marker
 --remove_file $marker
 
-SET PERSIST vsql_allow_preview_extensions = OFF;
 RESET PERSIST vsql_allow_preview_extensions;

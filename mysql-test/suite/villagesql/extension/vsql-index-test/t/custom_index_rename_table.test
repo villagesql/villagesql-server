@@ -5,7 +5,6 @@
 # row is left under the old name, so the old name can be reused and the
 # extension can be uninstalled once the tables are dropped.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector,
@@ -81,5 +80,3 @@ SHOW CREATE TABLE r5;
 DROP TABLE r3, r5;
 DROP DATABASE db2;
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector, b dummy_type_vector,
 INDEX i_a (a dummy_profile_hnsw_desc DESC) USING EXTENDED(dummy_index_hnsw));
@@ -152,5 +151,3 @@ ALTER TABLE t2 DROP INDEX i_id, ALGORITHM=INPLACE;
 # With the table dropped, the extension can be uninstalled.
 DROP TABLE t2;
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

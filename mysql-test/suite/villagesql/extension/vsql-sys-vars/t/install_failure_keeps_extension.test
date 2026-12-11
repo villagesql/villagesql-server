@@ -11,8 +11,6 @@ call mtr.add_suppression("loaded until restart: some of its capabilities");
 call mtr.add_suppression("Failed to register system variable");
 call mtr.add_suppression("Failed to load VEF extension");
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 --echo # A failed INSTALL whose variables cannot be unregistered
 SET SESSION debug = '+d,villagesql_fail_register_second_sys_var';
 SET SESSION debug = '+d,villagesql_cannot_unregister_vars';
@@ -39,6 +37,4 @@ UNINSTALL EXTENSION vsql_config_vars_test;
 # vsql_config_vars_test's on_deinit hook writes this on every unload
 --remove_file $MYSQL_TMP_DIR/vsql_config_vars_test.marker
 
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
 --source include/wait_until_count_sessions.inc

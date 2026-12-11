@@ -2,8 +2,6 @@
 # Covers: default values, SET GLOBAL, SET PERSIST, restart persistence,
 # and cleanup on UNINSTALL EXTENSION.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
-
 --echo # Install extension
 INSTALL EXTENSION vsql_config_vars_test;
 
@@ -110,6 +108,3 @@ SELECT @@global.vsql_config_vars_test.max_items;
 SELECT @@global.vsql_config_vars_test.label;
 --error ER_UNKNOWN_SYSTEM_VARIABLE
 SELECT @@global.vsql_config_vars_test.mode;
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

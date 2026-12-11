@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_session_var_test;
 SET GLOBAL vsql_session_var_test.session_str_var = 'global value one';
 # Read the variable first, so the session has its own copy before the
@@ -20,5 +19,3 @@ copied_a_global_value
 SET DEBUG_SYNC = 'RESET';
 SET GLOBAL vsql_session_var_test.session_str_var = DEFAULT;
 UNINSTALL EXTENSION vsql_session_var_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

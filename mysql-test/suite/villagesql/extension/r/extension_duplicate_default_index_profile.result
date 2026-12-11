@@ -1,6 +1,5 @@
 call mtr.add_suppression("Failed to load VEF extension");
 call mtr.add_suppression("already has a default index profile");
-SET PERSIST vsql_allow_preview_extensions = ON;
 Creating extension dup_default_index_profile using SDK...
 Created dup_default_index_profile.veb
 # INSTALL fails: two default index profiles for the same type/index type.
@@ -10,5 +9,3 @@ ERROR HY000: Failed to install extension 'dup_default_index_profile': index prof
 SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS
 WHERE extension_name = 'dup_default_index_profile';
 EXTENSION_NAME	EXTENSION_VERSION
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
