@@ -225,6 +225,9 @@ typedef enum : unsigned int {
                    //   may name the aggregate VDF the server uses to collect
                    //   many rows into one value of the type (RETURNING ...
                    //   INTO an array variable).
+                   // + token on vef_type_params_t: a number that identifies
+                   //   the parameter values, so an extension can find what it
+                   //   parsed from them without reading the strings again.
 } vef_protocol_t;
 
 // This is the protocol version of these headers: the version the server
@@ -362,6 +365,30 @@ typedef struct {
 // non-custom types.
 typedef struct {
   unsigned int count;
+
+  // protocol >= VEF_PROTOCOL_6
+  // Identifies these parameters, so that an extension can keep what it parsed
+  // from them (in whatever form suits its language) and find it again by
+  // number instead of reading the strings on every call.
+  //
+  // 0 means there is no token: use keys and values. Otherwise, until the
+  // server shuts down, two vef_type_params_t have the same token exactly when
+  // they have the same keys and values. A token is never given a second
+  // meaning, also not across an uninstall and install of the extension. The
+  // server numbers the distinct parameter strings in the order it first sees
+  // them, across all types and extensions, so tokens are small numbers but an
+  // extension does not see all of them. The server may stop handing out
+  // tokens (and pass 0) once it has seen very many distinct strings.
+  //
+  // keys and values are always filled as well, token or not.
+  //
+  // This field occupies what was alignment padding before `keys`, so it does
+  // not change the size of this struct or the offset of any field, in this
+  // struct or in the structs that contain one. A server at a lower protocol
+  // leaves these bytes unset: read the token only when the server's protocol
+  // (vef_register_arg_t::protocol) is VEF_PROTOCOL_6 or later.
+  unsigned int token;
+
   const char *const *keys;
   const char *const *values;
 } vef_type_params_t;
@@ -416,8 +443,8 @@ typedef struct {
 
       // protocol >= VEF_PROTOCOL_3
       // Read-only: the extension must not overwrite these parameters.
-      // TODO(villagesql-beta): Optimize this to pass a token so that the
-      // extension can cache these values in a language-specific way.
+      // From VEF_PROTOCOL_6, type_params.token lets the extension cache what
+      // it parses from them.
       vef_type_params_t type_params;
     };
 

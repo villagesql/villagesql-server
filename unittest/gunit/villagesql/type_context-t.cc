@@ -819,6 +819,72 @@ TEST_F(TypeParametersTest, SelfAssignmentLeavesEntriesIntact) {
   EXPECT_STREQ(params.value_data()[1], "cosine");
 }
 
+// The ABI token (vef_type_params_t::token) stands for the canonical string:
+// the same string always gets the same number, another string another one.
+TEST_F(TypeParametersTest, AbiTokenIdentifiesTheCanonicalString) {
+  villagesql::TypeParameters a =
+      villagesql::TypeParameters::from_raw("dimension=91001");
+  villagesql::TypeParameters same =
+      villagesql::TypeParameters::from_raw(" DIMENSION = 91001 ");
+  villagesql::TypeParameters other =
+      villagesql::TypeParameters::from_raw("dimension=91002");
+  EXPECT_EQ(a.abi_token(), 0u);
+  EXPECT_EQ(a.abi_params().token, 0u);
+
+  a.assign_abi_token();
+  same.assign_abi_token();
+  other.assign_abi_token();
+  EXPECT_NE(a.abi_token(), 0u);
+  EXPECT_EQ(a.abi_token(), same.abi_token());
+  EXPECT_NE(a.abi_token(), other.abi_token());
+
+  const unsigned int token = a.abi_token();
+  a.assign_abi_token();
+  EXPECT_EQ(a.abi_token(), token);
+
+  const vef_type_params_t abi = a.abi_params();
+  EXPECT_EQ(abi.token, token);
+  EXPECT_EQ(abi.count, 1u);
+  EXPECT_EQ(abi.keys, a.key_data());
+  EXPECT_EQ(abi.values, a.value_data());
+}
+
+TEST_F(TypeParametersTest, AbiTokenFollowsCopyAndMove) {
+  villagesql::TypeParameters source =
+      villagesql::TypeParameters::from_raw("dimension=91003");
+  source.assign_abi_token();
+  const unsigned int token = source.abi_token();
+  ASSERT_NE(token, 0u);
+
+  villagesql::TypeParameters copy(source);
+  EXPECT_EQ(copy.abi_token(), token);
+  villagesql::TypeParameters assigned;
+  assigned = source;
+  EXPECT_EQ(assigned.abi_token(), token);
+  villagesql::TypeParameters moved(std::move(copy));
+  EXPECT_EQ(moved.abi_token(), token);
+  villagesql::TypeParameters move_assigned;
+  move_assigned = std::move(assigned);
+  EXPECT_EQ(move_assigned.abi_token(), token);
+
+  // Assigning other parameters replaces the token with theirs.
+  move_assigned = villagesql::TypeParameters::from_raw("dimension=91004");
+  EXPECT_EQ(move_assigned.abi_token(), 0u);
+}
+
+TEST_F(TypeParametersTest, NoAbiTokenForEmptyOrInvalidParameters) {
+  villagesql::TypeParameters empty;
+  empty.assign_abi_token();
+  EXPECT_EQ(empty.abi_token(), 0u);
+  EXPECT_EQ(empty.abi_params().count, 0u);
+
+  villagesql::TypeParameters invalid =
+      villagesql::TypeParameters::from_raw("metric=a,Metric=b");
+  ASSERT_TRUE(invalid.has_error());
+  invalid.assign_abi_token();
+  EXPECT_EQ(invalid.abi_token(), 0u);
+}
+
 class TypeContextTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -988,6 +1054,62 @@ TEST_F(TypeContextTest, DifferentParametersAreNotCompatible) {
   EXPECT_FALSE(v4.is_compatible_with(v3));
   EXPECT_FALSE(v3.is_assignable_with(v4));
   EXPECT_FALSE(v4.is_assignable_with(v3));
+}
+
+// A TypeContext gets the ABI token of its parameters when it is built, so
+// every VDF call made for the type can pass it. Two contexts with the same
+// parameters pass the same token, also when they are different types.
+TEST_F(TypeContextTest, ParametersCarryAnAbiToken) {
+  static auto rp_ok_fd =
+      make_resolve_params_fd("rp_ok_token", &resolve_params_ok_vdf);
+
+  villagesql::TypeDescriptor desc(
+      villagesql::TypeDescriptorKey("VVECTOR", "test_ext", "1.0.0"),
+      VEF_PROTOCOL_3, /*extension_protocol=*/VEF_PROTOCOL_3, 1, -1, 256,
+      /*max_persisted_length=*/128, villagesql::LengthKind::Fixed,
+      villagesql::EncodeFunction(dummy_encode),
+      villagesql::DecodeFunction(dummy_decode),
+      villagesql::CompareFunction(dummy_compare), std::nullopt, std::nullopt,
+      villagesql::ResolveParamsFunction(&rp_ok_fd));
+  villagesql::TypeDescriptor other_desc(
+      villagesql::TypeDescriptorKey("WVECTOR", "test_ext", "1.0.0"),
+      VEF_PROTOCOL_3, /*extension_protocol=*/VEF_PROTOCOL_3, 1, -1, 256,
+      /*max_persisted_length=*/128, villagesql::LengthKind::Fixed,
+      villagesql::EncodeFunction(dummy_encode),
+      villagesql::DecodeFunction(dummy_decode),
+      villagesql::CompareFunction(dummy_compare), std::nullopt, std::nullopt,
+      villagesql::ResolveParamsFunction(&rp_ok_fd));
+  villagesql::TypeContextKey key_5(
+      villagesql::TypeDescriptorKey("VVECTOR", "test_ext", "1.0.0"),
+      villagesql::TypeParameters::from_raw("dimension=5"));
+  villagesql::TypeContextKey key_6(
+      villagesql::TypeDescriptorKey("VVECTOR", "test_ext", "1.0.0"),
+      villagesql::TypeParameters::from_raw("dimension=6"));
+  villagesql::TypeContextKey other_key_5(
+      villagesql::TypeDescriptorKey("WVECTOR", "test_ext", "1.0.0"),
+      villagesql::TypeParameters::from_raw("dimension=5"));
+  villagesql::TypeContextKey key_none(
+      villagesql::TypeDescriptorKey("VVECTOR", "test_ext", "1.0.0"),
+      villagesql::TypeParameters());
+  EXPECT_EQ(key_5.parameters().abi_token(), 0u);
+
+  villagesql::TypeContext v5 = make_context(key_5, &desc);
+  villagesql::TypeContext v5_again = make_context(key_5, &desc);
+  villagesql::TypeContext v6 = make_context(key_6, &desc);
+  villagesql::TypeContext w5 = make_context(other_key_5, &other_desc);
+  villagesql::TypeContext unknown = make_context(key_none, &desc);
+
+  const unsigned int token = v5.parameters().abi_token();
+  EXPECT_NE(token, 0u);
+  EXPECT_EQ(v5.parameters().abi_params().token, token);
+  EXPECT_EQ(v5_again.parameters().abi_token(), token);
+  EXPECT_EQ(w5.parameters().abi_token(), token);
+  EXPECT_NE(v6.parameters().abi_token(), 0u);
+  EXPECT_NE(v6.parameters().abi_token(), token);
+  EXPECT_EQ(unknown.parameters().abi_token(), 0u);
+  // The token is not part of the key.
+  EXPECT_TRUE(v5.is_compatible_with(v5_again));
+  EXPECT_TRUE(v5.key() == key_5);
 }
 
 TEST_F(TypeContextTest, UnknownParametersAreAssignableWithKnown) {

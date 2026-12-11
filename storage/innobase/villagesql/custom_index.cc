@@ -111,10 +111,9 @@ static void fill_custom_invalue(const vef_storage_col_data_t &col_data,
   v.bin_value = col_data.data;
   v.bin_len = col_data.length;
   if (tc != nullptr) {
-    const TypeParameters &params = tc->parameters();
-    v.type_params = {params.count(), params.key_data(), params.value_data()};
+    v.type_params = tc->parameters().abi_params();
   } else {
-    v.type_params = {0, nullptr, nullptr};
+    v.type_params = vef_type_params_t{};
   }
 }
 

@@ -2465,9 +2465,7 @@ static bool CallBindTypesHook(
       // own params/return type disambiguation logic. The arrays live on the
       // TypeContext and stay valid for this call.
       if (!tc->is_unknown()) {
-        const auto &params = tc->parameters();
-        arg_params[i] = {params.count(), params.key_data(),
-                         params.value_data()};
+        arg_params[i] = tc->parameters().abi_params();
       }
     } else {
       arg_types[i].id = InferArgTypeId(args[i]);
