@@ -5,7 +5,7 @@
 # from the row (row_upd_store_v_row, innobase_get_computed_value), which
 # reads the custom column through Custom_column::fetch. Found by pstress
 # (vsql_cidx workload): the delete asserted custom_column.cc
-# src_len == dfield_t::extended_ref_size().
+# src_len == dfield_t::extended_ref_size() (#1787).
 #
 # Expected: the rows are deleted.
 
