@@ -35,6 +35,8 @@ brew install openssl
 ./villagesql stop
 ```
 
+If the install script at villagesql.com unpacked this package, it set up a server outside this directory: `credentials.txt` in the parent directory holds its socket, root password, and start command. `./villagesql init` creates a second, separate server.
+
 To set a root password, pass `--password` to `init`. When run interactively you will be prompted to enter and confirm the password:
 
 ```bash
@@ -87,14 +89,28 @@ CREATE TABLE test_table (
 UNINSTALL EXTENSION my_extension;
 ```
 
-### Example Extensions Included
+### Extensions Included
 
-This package includes two example extensions seeded into new instances automatically:
+`lib/veb/` holds the extensions that ship with this release, plus the examples `vsql_simple` and `vsql_complex`:
+
+```bash
+ls lib/veb
+```
+
+Enable one in the running server with `INSTALL EXTENSION <name>`, where `<name>` is the file name without `.veb`:
 
 ```sql
 INSTALL EXTENSION vsql_simple;
 INSTALL EXTENSION vsql_complex;
 ```
+
+An extension that uses preview features fails to install with `extension requires preview capabilities but vsql_allow_preview_extensions is OFF`. Turn the setting on, then install it again:
+
+```sql
+SET PERSIST vsql_allow_preview_extensions = ON;
+```
+
+For what each extension does, see the catalog: https://villagesql.com/docs/en/extensions/catalog
 
 **Tip:** `.veb` files placed in `lib/veb/` are automatically copied into new instances when you run `./villagesql init`.
 
@@ -102,7 +118,7 @@ INSTALL EXTENSION vsql_complex;
 
 - `bin/` - Server and client binaries
 - `lib/` - Shared libraries and plugins
-  - `lib/veb/` - VillageSQL extension bundles (includes example .veb files)
+  - `lib/veb/` - VillageSQL extension bundles that ship with this release
 - `share/` - SQL files, character sets, error messages
 - `data/` - Database files (created by `./villagesql init`)
 - `mysql-test/` - Test framework for extension testing

@@ -46,6 +46,25 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# The install script at villagesql.com unpacks this package into
+# ~/.villagesql/prebuilt and runs its server from the parent directory, outside
+# any instance. Name that server when the default instance is missing, so a
+# user does not run init and get a second, empty server. Returns 1 when there
+# is no such server, so the caller can print its own hint instead.
+explain_install_script_server() {
+    local base
+    base="$(dirname "$BASEDIR")"
+    [[ -z "$DIR_FLAG" ]] && grep -qs '^Root Password:' "$base/credentials.txt" || return 1
+    echo ""
+    echo "The install script set up a server for this package outside the instance directory:"
+    echo "  Socket:   $base/mysql.sock"
+    echo "  Password: 'Root Password' in $base/credentials.txt"
+    echo "Connect to it with:"
+    echo "  $BASEDIR/bin/mysql -u root -p --socket=$base/mysql.sock"
+    echo "If it is not running, use the 'Start Server' command in $base/credentials.txt."
+    echo "'./villagesql init' creates a second, separate server."
+}
+
 cmd_init() {
     set -e
 
@@ -149,7 +168,7 @@ cmd_start() {
 
     if [[ ! -d "$DIR" ]]; then
         echo "Error: Instance directory not found at $DIR"
-        echo "Run './villagesql${DIR_ARG} init' first."
+        explain_install_script_server || echo "Run './villagesql${DIR_ARG} init' first."
         exit 1
     fi
 
@@ -233,6 +252,7 @@ cmd_start() {
 cmd_connect() {
     if [[ ! -d "$DIR" ]]; then
         echo "Error: Instance directory not found at $DIR"
+        explain_install_script_server
         exit 1
     fi
 
@@ -255,6 +275,7 @@ cmd_connect() {
 cmd_status() {
     if [[ ! -d "$DIR" ]]; then
         echo "VillageSQL server: no instance directory at $DIR"
+        explain_install_script_server
         exit 1
     fi
 
@@ -345,7 +366,7 @@ cmd_veb() {
         ls)
             if [[ ! -d "$vebdir" ]]; then
                 echo "No veb directory found at $vebdir"
-                echo "Run './villagesql${DIR_ARG} init' first."
+                explain_install_script_server || echo "Run './villagesql${DIR_ARG} init' first."
                 exit 1
             fi
             local found=0
