@@ -221,7 +221,9 @@ class PT_custom_type : public PT_type {
     // normalizes ordering/case; a no-op when the params were left unchanged.
     const bool was_rewritten = canonical_params != params.str();
     TypeParameters resolved_params =
-        was_rewritten ? TypeParameters::from_raw(canonical_params) : params;
+        was_rewritten ? TypeParameters::from_raw(
+                            canonical_params, descriptor->extension_protocol())
+                      : params;
     if (was_rewritten &&
         (validate_params(pos, thd, descriptor, resolved_params) ||
          check_no_params_removed(pos, thd, descriptor, params,
@@ -340,7 +342,8 @@ class PT_custom_type : public PT_type {
 
     // Normalize to canonical form (lowercase, sorted) just like the
     // TYPE('k=v,...') path does via from_raw.
-    TypeParameters canonical = TypeParameters::from_raw(params_str);
+    TypeParameters canonical =
+        TypeParameters::from_raw(params_str, descriptor->extension_protocol());
     if (validate_params(pos, thd, descriptor, canonical)) return nullptr;
     if (canonical.empty()) {
       thd->syntax_error_at(pos, "Invalid parameter string for type '%s'",
@@ -399,7 +402,8 @@ class PT_custom_type : public PT_type {
       return nullptr;
     }
 
-    TypeParameters canonical = TypeParameters::from_raw(input);
+    TypeParameters canonical =
+        TypeParameters::from_raw(input, descriptor->extension_protocol());
     if (validate_params(pos, thd, descriptor, canonical)) return nullptr;
     if (canonical.empty()) {
       thd->syntax_error_at(pos, "Invalid parameter string for type '%s'",

@@ -636,6 +636,20 @@ TEST_F(TypeParametersTest, RejectsSupplementaryNamesAndValues) {
                   .has_error());
 }
 
+// A type from an extension built before VEF_PROTOCOL_6 accepts any UTF-8.
+TEST_F(TypeParametersTest, Protocol5AcceptsSupplementaryNamesAndValues) {
+  const std::string text = "\xf0\x9f\x98\x80";
+  auto params =
+      villagesql::TypeParameters::from_raw(text + "=" + text, VEF_PROTOCOL_5);
+  ASSERT_FALSE(params.has_error());
+  EXPECT_EQ(
+      villagesql::TypeParameters::from_json(params.to_json(), VEF_PROTOCOL_5),
+      params);
+  // Invalid UTF-8 is rejected at any protocol.
+  EXPECT_TRUE(villagesql::TypeParameters::from_raw("x=\xff", VEF_PROTOCOL_5)
+                  .has_error());
+}
+
 // Copying or moving invalid parameters must preserve their error.
 TEST_F(TypeParametersTest, ValidationErrorSurvivesCopyAndMove) {
   // NUL, an empty value, and duplicate names fail different validation checks.
