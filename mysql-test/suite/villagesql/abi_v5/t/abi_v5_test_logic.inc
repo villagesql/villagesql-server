@@ -19,6 +19,7 @@ if ($released_protocol)
 INSTALL EXTENSION abi_v5_test;
 if ($released_protocol)
 {
+  # RESET PERSIST keeps the runtime value, so restore the MTR default first.
   SET PERSIST vsql_allow_preview_extensions = ON;
   RESET PERSIST vsql_allow_preview_extensions;
 }

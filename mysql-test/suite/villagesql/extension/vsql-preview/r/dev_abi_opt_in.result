@@ -17,7 +17,7 @@ is_dev
 1
 # SET ... = OFF is rejected while a dev ABI extension is installed
 SET PERSIST vsql_allow_preview_extensions = OFF;
-ERROR HY000: Cannot set vsql_allow_preview_extensions = OFF while preview extensions are installed. Uninstall all preview extensions first.
+ERROR HY000: Cannot set vsql_allow_preview_extensions = OFF while extension 'vsql_noop_test' is installed. It is built against the dev ABI or uses preview capabilities. Uninstall it first.
 # Starting with the variable OFF fails, as for any installed extension
 # that cannot load
 RESET PERSIST vsql_allow_preview_extensions;
