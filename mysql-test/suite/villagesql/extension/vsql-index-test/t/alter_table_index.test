@@ -25,7 +25,7 @@ ALTER TABLE t ADD INDEX idx (a) USING EXTENDED(dummy_index_hnsw) WITH (M = 16, l
 SHOW CREATE TABLE t;
 
 DROP TABLE t;
-CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_vector);
+CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_inline);
 
 # ADD INDEX WITH standalone -- exercises PT_index_with_options path in ALTER TABLE context
 ALTER TABLE t ADD INDEX idx (a) WITH (M = 16);

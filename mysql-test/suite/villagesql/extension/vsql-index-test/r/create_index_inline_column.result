@@ -1,0 +1,55 @@
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_index_test;
+CREATE TABLE t_empty (id INT PRIMARY KEY, a dummy_type_inline);
+CREATE TABLE t_full (id INT PRIMARY KEY, a dummy_type_inline);
+INSERT INTO t_full VALUES (1, '[1,2,3,4]'), (2, '[5,6,7,8]');
+# --- CREATE INDEX on an empty table ---
+CREATE INDEX idx ON t_empty (a) USING EXTENDED(dummy_index_hnsw);
+ERROR HY000: InnoDB: Custom index requires column storage for the key column.
+# --- CREATE INDEX on a populated table ---
+CREATE INDEX idx ON t_full (a) USING EXTENDED(dummy_index_hnsw);
+ERROR HY000: InnoDB: Custom index requires column storage for the key column.
+# --- ALTER TABLE ADD INDEX ---
+ALTER TABLE t_full ADD INDEX idx (a) USING EXTENDED(dummy_index_hnsw);
+ERROR HY000: InnoDB: Custom index requires column storage for the key column.
+# --- CREATE TABLE with the index ---
+CREATE TABLE t_create (id INT PRIMARY KEY, a dummy_type_inline,
+INDEX idx (a) USING EXTENDED(dummy_index_hnsw));
+ERROR HY000: Got error 168 - 'Unknown (generic) error from engine' from storage engine
+# --- The tables have no index and the rows are intact ---
+SHOW CREATE TABLE t_empty;
+Table	Create Table
+t_empty	CREATE TABLE `t_empty` (
+  `id` int NOT NULL,
+  `a` vsql_index_test.dummy_type_inline DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SHOW CREATE TABLE t_full;
+Table	Create Table
+t_full	CREATE TABLE `t_full` (
+  `id` int NOT NULL,
+  `a` vsql_index_test.dummy_type_inline DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT COUNT(*) FROM t_full;
+COUNT(*)
+2
+SHOW TABLES;
+Tables_in_test
+t_empty
+t_full
+# --- A column with column storage takes the same index ---
+CREATE TABLE t_stored (id INT PRIMARY KEY, a dummy_type_vector);
+CREATE INDEX idx ON t_stored (a) USING EXTENDED(dummy_index_hnsw);
+SHOW CREATE TABLE t_stored;
+Table	Create Table
+t_stored	CREATE TABLE `t_stored` (
+  `id` int NOT NULL,
+  `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+DROP TABLE t_empty, t_full, t_stored;
+UNINSTALL EXTENSION vsql_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
