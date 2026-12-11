@@ -225,6 +225,8 @@ typedef enum : unsigned int {
                    //   may name the aggregate VDF the server uses to collect
                    //   many rows into one value of the type (RETURNING ...
                    //   INTO an array variable).
+                   // + binary_primary on vef_type_desc_t: a type may make its
+                   //   binary form the primary form.
 } vef_protocol_t;
 
 // This is the protocol version of these headers: the version the server
@@ -1105,6 +1107,20 @@ typedef struct {
   // Read only when protocol >= VEF_PROTOCOL_6. Appended after
   // to_binary_vdf_name so earlier offsets are unchanged.
   const char *collect_aggregate_vdf_name;
+
+  // OPTIONAL: Makes the type's binary form its primary form, as for MySQL's
+  // VECTOR. A value of the type is returned to clients in its binary form,
+  // labelled binary, and must fit in max_decode_buffer_length bytes; to_string
+  // still gives the text form. A string in the binary charset (a parameter
+  // bound as bytes, a _binary string, a VARBINARY column) is read as the binary
+  // form. A string in any other charset is an error: text goes in only through
+  // TYPE::from_string(). A type that sets it must also name
+  // from_binary_vdf_name and to_binary_vdf_name. false keeps the text form
+  // primary.
+  //
+  // Read only when protocol >= VEF_PROTOCOL_6. Appended after
+  // collect_aggregate_vdf_name so earlier offsets are unchanged.
+  bool binary_primary;
 } vef_type_desc_t;
 
 // Forward declaration so vef_required_capability_t can reference it.
