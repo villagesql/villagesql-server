@@ -53,6 +53,7 @@ bool LookupTypeForInference(std::string_view extension_name,
 // MaybeParams<P> in the unknown state. The SDK wrapper writes the inferred
 // canonical "k=v,k=v" params string back through the
 // vef_inferred_type_params_t channel on vef_vdf_result_t.
+// protocol is the extension's, which decides the text rule for those params.
 //
 // Returns false on success; out_inferred holds the inferred TypeParameters
 // and out_encoded_bytes holds the encoded binary value (length-trimmed).
@@ -68,7 +69,8 @@ bool LookupTypeForInference(std::string_view extension_name,
 // TODO(villagesql-general): rename this file to something like
 // constant_inference.h.
 bool InferFromConstant(THD *thd, int64_t max_persisted_length,
-                       const vef_func_desc_t *encode_vdf, vef_type_id arg_type,
+                       const vef_func_desc_t *encode_vdf,
+                       vef_protocol_t protocol, vef_type_id arg_type,
                        std::string_view constant, TypeParameters *out_inferred,
                        std::string *out_encoded_bytes);
 

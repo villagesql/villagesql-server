@@ -274,6 +274,8 @@ bool Metadata_modifier::add_indexes(THD *thd [[maybe_unused]], const char *db,
     if (!key->key_create_info.custom_index_type.str) continue;
 
     const KEY_CREATE_INFO &kci = key->key_create_info;
+    // Custom index types are a preview capability, so their parameters follow
+    // the current protocol.
     if (kci.custom_index_params) {
       for (const IndexWithParam &param : *kci.custom_index_params) {
         const char *error = TypeParameters::text_error(
