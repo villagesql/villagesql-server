@@ -1,4 +1,5 @@
 /* Copyright (c) 2002, 2026, Oracle and/or its affiliates.
+   Copyright (c) 2026 VillageSQL Contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -196,6 +197,11 @@ enum_sp_return_code sp_cache_routine(THD *thd, Sroutine_hash_entry *rt,
 enum_sp_return_code sp_cache_routine(THD *thd, enum_sp_type type,
                                      const sp_name *name, bool lookup_only,
                                      sp_head **sp);
+
+// Check the dictionary without loading/parsing the function body. Holds a
+// shared metadata lock until transaction end, including when the name is
+// absent. Returns true on error, with the diagnostic set.
+bool sp_function_exists(THD *thd, const sp_name *name, bool *exists);
 
 bool sp_exist_routines(THD *thd, Table_ref *procs, bool is_proc);
 

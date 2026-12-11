@@ -1,0 +1,133 @@
+# Unqualified stored functions win; explicit extension qualification wins too.
+--let $veb_dir = $MYSQLTEST_VARDIR/veb
+--exec mkdir -p $veb_dir
+call mtr.add_suppression("Orphaned expansion directory found but not removed");
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--let $restart_parameters = restart: --veb-dir=$veb_dir
+--source include/restart_mysqld.inc
+
+--let $extension_name = test_vdf_ext
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/simple_vdf.cc
+--source include/villagesql/create_extension_sdk.inc
+INSTALL EXTENSION test_vdf_ext;
+
+SELECT simple_int_func() AS vdf;
+# Keep the preparing transaction open so its cleanup cannot mask a leaked lock.
+START TRANSACTION;
+PREPARE bound_vdf FROM 'SELECT simple_int_func() AS value';
+connect (creator,localhost,root,,test);
+SET SESSION lock_wait_timeout = 2;
+CREATE FUNCTION simple_int_func() RETURNS INT DETERMINISTIC RETURN 100;
+connection default;
+EXECUTE bound_vdf;
+SELECT simple_int_func() AS value;
+DEALLOCATE PREPARE bound_vdf;
+COMMIT;
+SELECT simple_int_func() AS stored_result, test_vdf_ext.simple_int_func() AS vdf;
+SELECT SIMPLE_INT_FUNC() AS stored_case_insensitive;
+
+# Existence, not whether a particular call succeeds, chooses the function.
+--error ER_SP_WRONG_NO_OF_ARGS
+SELECT simple_int_func(1);
+CREATE USER precedence_user@localhost;
+connect (restricted,localhost,precedence_user,,test);
+--error ER_PROCACCESS_DENIED_ERROR
+SELECT simple_int_func();
+SELECT test_vdf_ext.simple_int_func() AS vdf;
+connection default;
+disconnect restricted;
+DROP USER precedence_user@localhost;
+
+# A schema named like the extension does not take its qualified VDF calls.
+CREATE DATABASE test_vdf_ext;
+CREATE FUNCTION test_vdf_ext.simple_int_func() RETURNS INT DETERMINISTIC RETURN 200;
+SELECT test_vdf_ext.simple_int_func() AS vdf;
+USE test_vdf_ext;
+SELECT simple_int_func() AS stored_result, test_vdf_ext.simple_int_func() AS vdf;
+USE test;
+
+# A stored function wins even when the VDF name is ambiguous.
+--let $extension_name = test_vdf_alt
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/simple_vdf_alt.cc
+--source include/villagesql/create_extension_sdk.inc
+INSTALL EXTENSION test_vdf_alt;
+SELECT simple_int_func() AS stored_result;
+SELECT test_vdf_ext.simple_int_func() AS first_vdf,
+       test_vdf_alt.simple_int_func() AS second_vdf;
+
+# A view records the stored-function binding. A prepared call also retains it.
+CREATE VIEW precedence_view AS SELECT simple_int_func() AS value;
+SELECT * FROM precedence_view;
+PREPARE ps FROM 'SELECT simple_int_func() AS value';
+EXECUTE ps;
+DROP VIEW precedence_view;
+DROP FUNCTION simple_int_func;
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT simple_int_func();
+# The session that failed itemization stays idle while another creates the name.
+connection creator;
+CREATE FUNCTION simple_int_func() RETURNS INT DETERMINISTIC RETURN 101;
+DROP FUNCTION simple_int_func;
+connection default;
+UNINSTALL EXTENSION test_vdf_alt;
+# Dropping the stored function forces reprepare; the sole VDF is now selected.
+EXECUTE ps;
+DEALLOCATE PREPARE ps;
+
+# Routine compilation resolves names in its own schema rather than USE's schema.
+CREATE FUNCTION test_vdf_ext.simple_string_func() RETURNS VARCHAR(32)
+  DETERMINISTIC RETURN 'stored string';
+CREATE PROCEDURE test_vdf_ext.call_local() SELECT simple_string_func() AS value;
+CALL test_vdf_ext.call_local();
+SELECT simple_string_func() AS vdf;
+DROP DATABASE test_vdf_ext;
+
+# With no default schema, global VDFs remain callable.
+connect (no_db,localhost,root,,*NO-ONE*);
+SELECT DATABASE(), simple_int_func() AS vdf;
+connection default;
+disconnect no_db;
+
+# Lock an absent stored-function name through the VDF call's transaction so
+# concurrent CREATE cannot change its resolution decision midway through it.
+START TRANSACTION;
+SELECT simple_int_func() AS vdf;
+connection creator;
+--send CREATE FUNCTION simple_int_func() RETURNS INT DETERMINISTIC RETURN 300
+connection default;
+--let $wait_condition = SELECT COUNT(*) = 1 FROM information_schema.processlist WHERE state = 'Waiting for stored function metadata lock' AND info LIKE 'CREATE FUNCTION simple_int_func()%'
+--source include/wait_condition.inc
+COMMIT;
+connection creator;
+--reap
+connection default;
+SELECT simple_int_func() AS stored_result;
+DROP FUNCTION simple_int_func;
+disconnect creator;
+SELECT simple_int_func() AS vdf;
+
+# Parsing a procedure body must not wait on a stored-function name when no
+# extension provides it. Queue a DROP behind a caller's transaction.
+CREATE FUNCTION ordinary_func() RETURNS INT DETERMINISTIC RETURN 7;
+START TRANSACTION;
+SELECT ordinary_func() AS ordinary_result;
+connect (dropper,localhost,root,,test);
+--send DROP FUNCTION ordinary_func
+connection default;
+--let $wait_condition = SELECT COUNT(*) = 1 FROM information_schema.processlist WHERE state = 'Waiting for stored function metadata lock' AND info = 'DROP FUNCTION ordinary_func'
+--source include/wait_condition.inc
+connect (compiler,localhost,root,,test);
+SET SESSION lock_wait_timeout = 2;
+CREATE PROCEDURE call_ordinary() SELECT ordinary_func();
+disconnect compiler;
+connection default;
+COMMIT;
+connection dropper;
+--reap
+disconnect dropper;
+connection default;
+DROP PROCEDURE call_ordinary;
+
+UNINSTALL EXTENSION test_vdf_ext;
