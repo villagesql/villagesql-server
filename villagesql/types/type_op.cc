@@ -16,9 +16,50 @@
 
 #include "villagesql/types/type_op.h"
 
+#include <mutex>
+
+#include "sql/current_thd.h"
+#include "sql/log.h"
+#include "sql/sql_class.h"
+
 #include "villagesql/include/error.h"
 #include "villagesql/schema/descriptor/type_context.h"
 #include "villagesql/types/special_vdf_call.h"
+
+namespace {
+
+// Background threads have no client, and a bad stored value can fail on every
+// comparison. Log the first failure per minute, plus a count of the rest.
+// Error_log_throttle is not thread-safe, and purge runs several threads.
+std::mutex vdf_error_throttle_mutex;
+Error_log_throttle compare_error_throttle(
+    Log_throttle::LOG_THROTTLE_WINDOW_SIZE, ERROR_LEVEL,
+    ER_VILLAGESQL_GENERIC_MESSAGE, "villagesql",
+    "VillageSQL: %lu compare VDF error(s) suppressed");
+Error_log_throttle hash_error_throttle(
+    Log_throttle::LOG_THROTTLE_WINDOW_SIZE, ERROR_LEVEL,
+    ER_VILLAGESQL_GENERIC_MESSAGE, "villagesql",
+    "VillageSQL: %lu hash VDF error(s) suppressed");
+
+// Reports a compare or hash VDF failure. A statement gets the error once, and
+// its later failures are skipped since the statement already failed. With no
+// client (no THD, or a background THD whose diagnostics area nobody reads or
+// clears), it goes to the error log, throttled.
+void report_vdf_error(Error_log_throttle &throttle, const char *op,
+                      const char *name, const char *msg) {
+  THD *thd = current_thd;
+  if (thd != nullptr && thd->system_thread != SYSTEM_THREAD_BACKGROUND) {
+    if (!thd->is_error()) {
+      villagesql_error("%s VDF '%s' returned error: %s", MYF(0), op, name, msg);
+    }
+    return;
+  }
+  std::lock_guard<std::mutex> lock(vdf_error_throttle_mutex);
+  if (throttle.log()) return;
+  LogVSQL(ERROR_LEVEL, "%s VDF '%s' returned error: %s", op, name, msg);
+}
+
+}  // namespace
 
 namespace villagesql {
 
@@ -43,8 +84,8 @@ int CompareOp::invoke(const unsigned char *data1, size_t len1,
   call.init(NoInitData{}, tp, tp);
   auto result = call.invoke(BinarySlice{data1, len1}, BinarySlice{data2, len2});
   if (!result) {
-    LogVSQL(ERROR_LEVEL, "compare VDF '%s' returned error: %s", call.name(),
-            call.error_msg());
+    report_vdf_error(compare_error_throttle, "compare", call.name(),
+                     call.error_msg());
     return 0;
   }
   return static_cast<int>(*result);
@@ -64,8 +105,8 @@ size_t HashOp::invoke(const unsigned char *data, size_t len) const {
                                params_.value_data()));
   auto result = call.invoke(BinarySlice{data, len});
   if (!result) {
-    LogVSQL(ERROR_LEVEL, "hash VDF '%s' returned error: %s", call.name(),
-            call.error_msg());
+    report_vdf_error(hash_error_throttle, "hash", call.name(),
+                     call.error_msg());
     return 0;
   }
   return static_cast<size_t>(*result);
