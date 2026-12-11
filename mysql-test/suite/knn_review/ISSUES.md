@@ -892,6 +892,12 @@ still not implemented on /40.
   Seen on tomas/stress-knn-20261125 rebased on main 589e7e43088 with the
   knn_review stack, debug build: 2 of 92 trials, both in one server life
   (run/cidx-20261128 in pstress; datadirs saved).
+- Also with vsql_textsearch's bm25 index (HAS_COLUMN_REF and HAS_ROW_REF):
+  pstress (vsql_textsearch workload) on tomas/knn-review-on-deb23-main, debug
+  build, 2026-12-11, 1 s after a restart: `tried to purge non-delete-marked
+  record in index ib of table vsql.tx1`, tuple (column store reference
+  0x4dc, primary key 6404), record (0x4dc, primary key 101), then
+  row0purge.cc:552. Once in about 70 trials.
 - Expected: purge that runs again for a delete leaves the entry of another
   row alone, as InnoDB purge does for its own secondary indexes.
 - Not fixed by #1696 (KNN-35): with it applied, 1 of 2 runs of
