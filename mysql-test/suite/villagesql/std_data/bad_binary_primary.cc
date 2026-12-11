@@ -13,9 +13,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program; if not, see <https://www.gnu.org/licenses/>.
 
-// Bad-registration test: a type sets binary_primary (VEF_PROTOCOL_6) but has
-// no binary form. The type register (build_type_descriptor_v5) must reject it,
-// so INSTALL EXTENSION fails.
+// Bad-registration test: a type sets binary_primary (VEF_PROTOCOL_6) with
+// from_binary but without to_binary. The type register
+// (build_type_descriptor_v5) must reject it, so INSTALL EXTENSION fails.
 
 #include "type_build_common.h"
 
@@ -27,6 +27,7 @@ constexpr auto BAD_BINARY_PRIMARY = make_type<kTypeName>()
                                         .persisted_length(tbc::kStubSize)
                                         .max_decode_buffer_length(16)
                                         .from_string<&tbc::stub_encode>()
+                                        .from_binary<&tbc::stub_from_binary>()
                                         .to_string<&tbc::stub_decode>()
                                         .compare<&tbc::stub_compare>()
                                         .binary_primary()
