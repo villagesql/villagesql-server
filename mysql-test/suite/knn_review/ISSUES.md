@@ -1301,6 +1301,10 @@ still not implemented on /40.
 - Release builds do not check the assertion; there the skipped slot is
   probably returned as a row with the previous contents of the buffer (not
   verified).
+- Not only table scans: pstress (vsql_reuse workload, 2026-12-11) hit it
+  once in 108 trials in a ref read through a secondary index at READ
+  UNCOMMITTED, `SELECT n, v FROM ru.r2 FORCE INDEX (k_g) WHERE g = 3`
+  (index_next_same).
 - Expected: the scan returns every row but 6.
 
 ## KNN-43: DELETE asserts on a table with a functional index over a column store custom column
