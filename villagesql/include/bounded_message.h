@@ -40,20 +40,20 @@ inline constexpr size_t kMaxErrorMessageLen = MYSQL_ERRMSG_SIZE - 1;
 // When every name fits, the result is the plain join. Otherwise it lists as
 // many leading names as fit and ends the list with ", and N more" (or
 // " and N more" after a single name). Names are never cut partway. When not
-// even one name fits, the list is "N not listed".
+// even one name fits, the list is "(N not shown)".
 //
 // The result can exceed max_len in one case: when the room left after head
-// and tail is too small even for "N not listed". The list is kept anyway, so
-// the message still says that names were left out. A caller that formats the
+// and tail is too small even for "(N not shown)". It is kept anyway, so the
+// message still says that names were left out. A caller that formats the
 // result into a buffer of max_len + 1 bytes then loses the end of the message,
 // the tail first, as it would have without this helper. Callers should keep
 // head and tail short enough to leave room for the list.
 //
 // With no names, the result is head + tail.
 //
-// Example:
-//   bounded_list_message("Valid methods: ", {"compare", "to_string"}, ".")
-//   returns "Valid methods: compare, to_string."
+// Example, with head "Ambiguous VDF 'f' - provided by multiple extensions: ":
+//   bounded_list_message(head, {"ext_a", "ext_b"}, ".")
+//   returns head + "ext_a, ext_b."
 std::string bounded_list_message(std::string_view head,
                                  const std::vector<std::string> &names,
                                  std::string_view tail,

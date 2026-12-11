@@ -166,7 +166,8 @@ bool try_itemize_unqualified_vdf(Parse_context *pc, const LEX_STRING &func,
 
   if (vdf_desc == nullptr) {
     if (!ambiguous_extensions.empty()) {
-      const std::string head = std::string("Ambiguous VDF '") + func.str +
+      const std::string head = "Ambiguous VDF '" +
+                               std::string(to_string_view(func)) +
                                "' - provided by multiple extensions: ";
       villagesql_error("%s", MYF(0),
                        villagesql::bounded_list_message(

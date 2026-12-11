@@ -57,14 +57,16 @@ TEST(BoundedListMessageTest, SeveralShownUseSerialComma) {
 }
 
 TEST(BoundedListMessageTest, NoNameFits) {
-  EXPECT_EQ("head: 3 not listed.",
-            bounded_list_message("head: ", kNames, ".", 10));
+  // A max of 21 leaves 14 bytes for the list: room for "(3 not shown)" (13),
+  // but not for "aaaa and 2 more" (15).
+  EXPECT_EQ("head: (3 not shown).",
+            bounded_list_message("head: ", kNames, ".", 21));
 }
 
 TEST(BoundedListMessageTest, HeadAndTailLongerThanMax) {
   // The list still says how many names there are. The caller's buffer cuts the
   // end of the message, as it would have without this helper.
-  EXPECT_EQ("head: 3 not listed.",
+  EXPECT_EQ("head: (3 not shown).",
             bounded_list_message("head: ", kNames, ".", 3));
 }
 

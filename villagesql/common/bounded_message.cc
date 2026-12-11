@@ -36,7 +36,7 @@ struct ListPlan {
   size_t shown_count = 0;
   // Length of the shown names joined with the separator.
   size_t joined_len = 0;
-  // ", and N more", "N not listed", or empty when every name is shown.
+  // ", and N more", "(N not shown)", or empty when every name is shown.
   std::string ending;
 };
 
@@ -63,7 +63,7 @@ ListPlan plan_list(const std::vector<std::string> &names, size_t budget) {
   }
 
   if (plan.shown_count == 0)
-    plan.ending = std::to_string(total) + " not listed";
+    plan.ending = "(" + std::to_string(total) + " not shown)";
   return plan;
 }
 
