@@ -1,29 +1,46 @@
 # AGENTS.md
 
-This file provides guidance to ai agents when working with code in this repository.
+This file provides guidance to ai agents when working with code in this
+repository.
 
 ## Repository Overview
 
-This is VillageSQL Server, a fork of MySQL 8.4.6 LTS that adds VillageSQL Extension Framework (VEF), which includes support for custom types. The codebase generally follows Oracle/MySQL development practices, though with additional VillageSQL modifications.
+This is VillageSQL Server, a fork of MySQL 8.4.6 LTS that adds VillageSQL
+Extension Framework (VEF), which includes support for custom types. The codebase
+generally follows Oracle/MySQL development practices, though with additional
+VillageSQL modifications.
 
 **Terminology:**
-- **VEF** (VillageSQL Extension Framework): The overall framework for building and loading extensions
-- **VEB** (VillageSQL Extension Bundle): The file format for VillageSQL extension packages (`.veb` files)
+- **VEF** (VillageSQL Extension Framework): The overall framework for building
+  and loading extensions
+- **VEB** (VillageSQL Extension Bundle): The file format for VillageSQL
+  extension packages (`.veb` files)
 
 **Development Guides:**
-- [Adding SQL Commands](Docs/ADDING_SQL_COMMANDS.md) - Complete checklist for adding new SQL commands to the parser
-- [Adding System Tables](villagesql/schema/ADDING_SYSTEM_TABLES.md) - Guide for adding new VillageSQL system tables to victionary
-- [Error Handling](Docs/ERROR_HANDLING.md) - strategies for handling errors in VillageSQL and the boundary with MySQL
-- [Writing MTR Tests](Docs/WRITING_MTR_TESTS.md) - Conventions for VillageSQL mysql-test suites, e.g. the shared `include/villagesql/` helpers, how to mark a test that cannot pass yet, and stopping/restarting the server
-- [CI Build Cache](.github/CI_BUILD_CACHE.md) - How CI build caching works, known issues, and diagnostics
-- [VEF SDK Overview](villagesql/sdk/README.md) - The extension SDK, protocol versions, and how to stabilize a protocol
-- [VEF API vs ABI](villagesql/sdk/API_ABI.md) - The API/ABI distinction and the rules for evolving each compatibly
-- [Merging Upstream](Docs/merging/HOW_TO_MERGE.md) - How to merge an Oracle MySQL release into VillageSQL, the files that conflict every time, and the checks nothing will remind you to run
-- [Contributing Guide](./contributing-guide/) - How we expect contributors to behave within the project, including disclosure of AI usage
+- [Adding SQL Commands](Docs/ADDING_SQL_COMMANDS.md) - Complete checklist for
+  adding new SQL commands to the parser
+- [Adding System Tables](villagesql/schema/ADDING_SYSTEM_TABLES.md) - Guide for
+  adding new VillageSQL system tables to victionary
+- [Error Handling](Docs/ERROR_HANDLING.md) - strategies for handling errors in
+  VillageSQL and the boundary with MySQL
+- [Writing MTR Tests](Docs/WRITING_MTR_TESTS.md) - Conventions for VillageSQL
+  mysql-test suites, e.g. the shared `include/villagesql/` helpers, how to mark
+  a test that cannot pass yet, and stopping/restarting the server
+- [CI Build Cache](.github/CI_BUILD_CACHE.md) - How CI build caching works,
+  known issues, and diagnostics
+- [VEF SDK Overview](villagesql/sdk/README.md) - The extension SDK, protocol
+  versions, and how to stabilize a protocol
+- [VEF API vs ABI](villagesql/sdk/API_ABI.md) - The API/ABI distinction and the
+  rules for evolving each compatibly
+- [Merging Upstream](Docs/merging/HOW_TO_MERGE.md) - How to merge an Oracle
+  MySQL release into VillageSQL, the files that conflict every time, and the
+  checks nothing will remind you to run
+- [Contributing Guide](./contributing-guide/) - How we expect contributors to
+  behave within the project, including disclosure of AI usage
 
-**When changing the VEF framework** (anything under `villagesql/sdk/`, especially
-the ABI in `villagesql/sdk/include/villagesql/abi/types.h`), update the SDK
-documentation in the same change:
+**When changing the VEF framework** (anything under `villagesql/sdk/`,
+especially the ABI in `villagesql/sdk/include/villagesql/abi/types.h`), update
+the SDK documentation in the same change:
 - Keep the protocol-version table in `villagesql/sdk/README.md` in sync with the
   `vef_protocol_t` enum in `abi/types.h` (the enum is the source of truth).
 - Update `villagesql/sdk/API_ABI.md` when the API/ABI contract or its evolution
@@ -34,9 +51,14 @@ documentation in the same change:
 
 ### Environment Setup
 
-Create an `AGENTS.local.md` file (ignored by git) with your local environment variables for AI agents to reference. You can also create `~/AGENTS.local.md` for settings that apply across all your projects.
+Create an `AGENTS.local.md` file (ignored by git) with your local environment
+variables for AI agents to reference. You can also create `~/AGENTS.local.md`
+for settings that apply across all your projects.
 
-**IMPORTANT**: Before running any build or test commands, always read `AGENTS.local.md` in the repository root to get the correct environment variable values for this machine. Both files are mentioned at the bottom to ensure they are read.
+**IMPORTANT**: Before running any build or test commands, always read
+`AGENTS.local.md` in the repository root to get the correct environment variable
+values for this machine. Both files are mentioned at the bottom to ensure they
+are read.
 
 Example AGENTS.local.md:
 ```
@@ -50,7 +72,8 @@ Assume environment variable definitions as per AGENTS.local.md
 
 **Determining CPU cores for parallel builds:**
 - `getconf _NPROCESSORS_ONLN` (works on both macOS and Linux)
-- Typical machines have 8-16 cores, use with `-j` flag (e.g., `-j14` for 14 cores), but check what number to use. All examples here use -j14.
+- Typical machines have 8-16 cores, use with `-j` flag (e.g., `-j14` for 14
+  cores), but check what number to use. All examples here use -j14.
 
 ```bash
 # Standard release build
@@ -112,7 +135,8 @@ When debugging failed tests or investigating server-side logging:
 - Test-specific logs: `$BUILD_HOME/mysql-test/var/log/test_name/`
 
 **Finding VillageSQL Debug Messages:**
-VillageSQL uses `LogVSQL()` for debug logging, which appears in the MySQL error log but not in test output by default. To view these messages:
+VillageSQL uses `LogVSQL()` for debug logging, which appears in the MySQL error
+log but not in test output by default. To view these messages:
 
 ```bash
 # View error log during/after test run
@@ -123,7 +147,8 @@ grep -i "villagesql" $BUILD_HOME/mysql-test/var/log/mysqld.1.err
 ```
 
 **Including Error Log Messages in Test Output:**
-If you need error log messages to appear in test output for debugging, add a perl section to read from the error log:
+If you need error log messages to appear in test output for debugging, add a
+perl section to read from the error log:
 
 ```perl
 --perl
@@ -142,13 +167,17 @@ close(FILE);
 EOF
 ```
 
-If you need to add your own temporary debugging, use sql_print_information to make it easier to know it is
-temporary and needs to be removed.
+If you need to add your own temporary debugging, use sql_print_information to
+make it easier to know it is temporary and needs to be removed.
 
 #### Test Result Portability
 
-**CRITICAL**: Test results can end up including paths that are tied to specific directories on the user's laptop, which will fail to match on others'. The following lines are examples of how
-to redact these filenames. They must be inserted right before a command (e.g. exec) that will emit the log lines with the user's specific paths (replacing them with a placeholder like MYSQLTEST_VARDIR)
+**CRITICAL**: Test results can end up including paths that are tied to specific
+directories on the user's laptop, which will fail to match on others'. The
+following lines are examples of how to redact these filenames. They must be
+inserted right before a command (e.g. exec) that will emit the log lines with
+the user's specific paths (replacing them with a placeholder like
+MYSQLTEST_VARDIR)
 ```sql
 --replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
 --replace_result $MYSQL_TEST_DIR MYSQL_TEST_DIR
@@ -156,7 +185,9 @@ to redact these filenames. They must be inserted right before a command (e.g. ex
 
 ### Code Quality
 
-Use `./scripts/villint.sh` to lint changed files in your PR/branch. It runs clang-format on C/C++ files, adds/updates copyright headers, removes trailing whitespace, and ensures files end with newlines.
+Use `./scripts/villint.sh` to lint changed files in your PR/branch. It runs
+clang-format on C/C++ files, adds/updates copyright headers, removes trailing
+whitespace, and ensures files end with newlines.
 
 ```bash
 # Lint changed files (default usage)
@@ -165,7 +196,9 @@ Use `./scripts/villint.sh` to lint changed files in your PR/branch. It runs clan
 
 For additional options, see `./scripts/villint.sh --help`.
 
-The linter needs one exact clang-format version, and it refuses any other. Homebrew and Linux package managers ship whatever version they currently carry, so do not install clang-format from them. Install the exact version with `pipx`:
+The linter needs one exact clang-format version, and it refuses any other.
+Homebrew and Linux package managers ship whatever version they currently carry,
+so do not install clang-format from them. Install the exact version with `pipx`:
 
 ```bash
 # macOS
@@ -181,7 +214,8 @@ pipx ensurepath   # adds ~/.local/bin to PATH in your shell startup file; open a
 
 ## Architecture Overview
 
-TODO(villagesql-general): Add VillageSQL-specific architecture documentation covering:
+TODO(villagesql-general): Add VillageSQL-specific architecture documentation
+covering:
 - Extension framework architecture
 - Custom type system design
 - Victionary caching layer
@@ -207,8 +241,10 @@ When adding VillageSQL features:
 - This is a production database codebase - changes should maintain stability
 - All new code must include tests in the mysql-test framework
   - Add unittests or unittest coverage when appropriate for the change
-- For any SQL code, including .test files, remove any stray end-of-line whitespace
-- **VillageSQL system tables**: Use `villagesql.*` database for system tables, NOT `mysql.*`
+- For any SQL code, including .test files, remove any stray end-of-line
+  whitespace
+- **VillageSQL system tables**: Use `villagesql.*` database for system tables,
+  NOT `mysql.*`
   - Columns storing custom types will be stored in 'villagesql.custom_columns'
   - In code we'll merge data from both both 'villagesql' and 'mysql' tables.
   - Don't change 'mysql.*' tables (to maintain backwards compatibility)
@@ -227,32 +263,42 @@ C++17-compatible because extension authors compile them with
 
 In C++20 code, prefer the clearer standard idioms:
 - `c.contains(k)` over `c.find(k) != c.end()` or `c.count(k)`
-- `s.starts_with(p)` / `s.ends_with(p)` over `rfind(p, 0) == 0` or `compare(0, ...)`
+- `s.starts_with(p)` / `s.ends_with(p)` over `rfind(p, 0) == 0` or
+  `compare(0, ...)`
 - `std::erase_if(v, pred)` over the erase-remove idiom
 - `std::ranges::` algorithms over `begin()`/`end()` pairs
 
 ### Comments and Documentation
 - Use `//` style comments for inline code comments and explanations
 - For header guards, use `// HEADER_GUARD_NAME_H` at the `#endif`
-- All todos in the code that we add should look like `// TODO(villagesql): <thing to do>`
+- All todos in the code that we add should look like
+  `// TODO(villagesql): <thing to do>`
   - Use subareas for categorization:
-    - `TODO(villagesql-back-to-mysql):` - Required for downgrade safety / vanilla MySQL
+    - `TODO(villagesql-back-to-mysql):` - Required for downgrade safety /
+      vanilla MySQL
     - `TODO(villagesql-beta):` - Must handle before Beta Release (0.1.0)
-    - `TODO(villagesql-blob):` - Needed to support blobs as underlying storage for custom types
-    - `TODO(villagesql-charset):` - Potential CHARSET_INFO issues/inconsistencies
+    - `TODO(villagesql-blob):` - Needed to support blobs as underlying storage
+      for custom types
+    - `TODO(villagesql-charset):` - Potential CHARSET_INFO
+      issues/inconsistencies
     - `TODO(villagesql-crash):` - Known crash
-    - `TODO(villagesql-general):` - Must handle before General Availability (1.0.0)
+    - `TODO(villagesql-general):` - Must handle before General Availability
+      (1.0.0)
     - `TODO(villagesql-indexing):` - Related to custom indexing work
     - `TODO(villagesql-performance):` - Performance optimization possibility
     - `TODO(villagesql-preview):` - Related to preview capability system
     - `TODO(villagesql-production):` - Must handle for "production readiness"
     - `TODO(villagesql-rebase):` - Check during MySQL version rebases
-    - `TODO(villagesql-rust):` - Related to the Rust SDK / Rust extension support
+    - `TODO(villagesql-rust):` - Related to the Rust SDK / Rust extension
+      support
     - `TODO(villagesql-windows):` - Known problems with supporting Windows
 - Avoid `/* */` style comments except for copyright headers
-- Do NOT use section separator comments (e.g., `// ===== Serialization =====`) - they're hard to maintain and add little value
-- Do NOT add explanatory comments on #include lines (e.g., `#include "my_sys.h" // my_ok, my_printf_error`) - they're hard to maintain
-- Do NOT reference line numbers in comments (e.g., `// see line 123`) - they become stale as code changes
+- Do NOT use section separator comments (e.g., `// ===== Serialization =====`) -
+  they're hard to maintain and add little value
+- Do NOT add explanatory comments on #include lines (e.g.,
+  `#include "my_sys.h" // my_ok, my_printf_error`) - they're hard to maintain
+- Do NOT reference line numbers in comments (e.g., `// see line 123`) - they
+  become stale as code changes
 - Class and method documentation can use doxygen format but with `//` style
 - End files with a newline
 - When changing upstream MySQL code (outside `villagesql/`), start the comment
@@ -270,27 +316,38 @@ In C++20 code, prefer the clearer standard idioms:
 
 ### Filesystem Operations
 
-When working with files and directories, prefer MySQL's platform-independent wrappers over POSIX functions:
+When working with files and directories, prefer MySQL's platform-independent
+wrappers over POSIX functions:
 
 **Use MySQL wrappers:**
-MySQL wraps many syscalls; e.g. `my_stat()` instead of `stat()`. Check for wrappers when writing file operations.
+MySQL wraps many syscalls; e.g. `my_stat()` instead of `stat()`. Check for
+wrappers when writing file operations.
 
 **Path construction:**
-- Use `fn_format(result, filename, directory, extension, flags)` from `my_sys.h` for joining paths.
-Do not use literal "/", because that will fail on Windows.
+- Use `fn_format(result, filename, directory, extension, flags)` from `my_sys.h`
+  for joining paths. Do not use literal "/", because that will fail on Windows.
 
 ### Shell Script Naming
 
-Name shell (`/bin/bash`) scripts using `snake_case` — all lowercase letters with underscores as the word separator (e.g. `build_ci.sh`, `setup_dev_db.sh`).
+Name shell (`/bin/bash`) scripts using `snake_case` — all lowercase letters with
+underscores as the word separator (e.g. `build_ci.sh`, `setup_dev_db.sh`).
 
-- Do NOT use hyphens/dashes as word separators. The hyphen is also the minus operator in many contexts, which adds friction in common development practices (e.g. cut-and-paste) due to variant names and inconsistent word boundaries.
-- Do NOT use capitalization schemes (e.g. `TitleName`, `camelCase`). All-lowercase is common practice for script names.
+- Do NOT use hyphens/dashes as word separators. The hyphen is also the minus
+  operator in many contexts, which adds friction in common development practices
+  (e.g. cut-and-paste) due to variant names and inconsistent word boundaries.
+- Do NOT use capitalization schemes (e.g. `TitleName`, `camelCase`).
+  All-lowercase is common practice for script names.
 - Include a `.sh` suffix when appropriate.
 
-This aligns with MySQL script practice: in the `scripts/` tree, only the Perl (`.pl`) files use hyphens. Existing VillageSQL scripts that use hyphens are grandfathered; apply this convention to new scripts.
+This aligns with MySQL script practice: in the `scripts/` tree, only the Perl
+(`.pl`) files use hyphens. Existing VillageSQL scripts that use hyphens are
+grandfathered; apply this convention to new scripts.
 
 ### Include Order for RapidJSON Headers
-When using RapidJSON headers, `my_rapidjson_size_t.h` must be included **before** other rapidjson headers for compilation to work correctly. Use separate include blocks (separated by blank lines) to have clang-format preserve this order.
+When using RapidJSON headers, `my_rapidjson_size_t.h` must be included
+**before** other rapidjson headers for compilation to work correctly. Use
+separate include blocks (separated by blank lines) to have clang-format preserve
+this order.
 
 ```cpp
 #include "my_rapidjson_size_t.h"  // IWYU pragma: keep
@@ -313,9 +370,12 @@ MySQL provides two sets of functions for reading/writing double values:
 - Direct memory copy using system's native byte order
 - Faster but not portable between different architectures
 
-**CRITICAL**: Never mix these functions! Either use float8store/float8get throughout or doublestore/doubleget throughout. Mixing can cause data corruption on big-endian systems.
+**CRITICAL**: Never mix these functions! Either use float8store/float8get
+throughout or doublestore/doubleget throughout. Mixing can cause data corruption
+on big-endian systems.
 
-For VillageSQL custom types that need persistence, always use the platform-independent `float8store/float8get` functions.
+For VillageSQL custom types that need persistence, always use the
+platform-independent `float8store/float8get` functions.
 
 Read the file: ~/AGENTS.local.md
 Read the file: AGENTS.local.md

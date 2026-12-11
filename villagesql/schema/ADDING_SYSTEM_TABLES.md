@@ -1,6 +1,7 @@
 # Adding New VillageSQL System Tables
 
-This guide provides a checklist for adding new system tables to the VillageSQL victionary infrastructure.
+This guide provides a checklist for adding new system tables to the VillageSQL
+victionary infrastructure.
 
 ## Complete Checklist
 
@@ -18,8 +19,9 @@ ROW_FORMAT=DYNAMIC STATS_PERSISTENT=0
 COMMENT='Description of your table';
 ```
 
-**Important**: Use VARCHAR(64) for string fields in keys to be consistent with other VillageSQL tables.
-This is because there's a limit on key size that affects system tables.
+**Important**: Use VARCHAR(64) for string fields in keys to be consistent with
+other VillageSQL tables. This is because there's a limit on key size that
+affects system tables.
 
 **Important**: Include `STATS_PERSISTENT=0`, as the `mysql.*` system tables do.
 System tables are small, so a single write puts them over InnoDB's 10%-modified
@@ -30,7 +32,8 @@ one-year lock wait — losing that race hangs the server on boot.
 
 ### Create Entry and Key Structs (villagesql/schema/systable/your_table.h)
 
-Create the Key/KeyPrefix struct and Entry struct following the pattern from properties.h or extensions.h:
+Create the Key/KeyPrefix struct and Entry struct following the pattern from
+properties.h or extensions.h:
 
 Store identifier components as entered; build the normalized key with the
 `canonical_*` functions from `villagesql/schema/identifier_names.h`, which is
@@ -124,7 +127,9 @@ struct TableTraits<YourTableEntry> {
 };
 ```
 
-If your entry type supports prefix queries, add a `key_prefix_type` alias to your Entry class and create a corresponding KeyPrefix type (see CustomKeyPrefix in custom_columns.h for an example).
+If your entry type supports prefix queries, add a `key_prefix_type` alias to
+your Entry class and create a corresponding KeyPrefix type (see CustomKeyPrefix
+in custom_columns.h for an example).
 
 **In .cc file**, implement following the pattern in custom_columns.cc.
 
@@ -132,7 +137,8 @@ If your entry type supports prefix queries, add a `key_prefix_type` alias to you
 
 Add member variable, accessor methods, and initializer:
 
-Search for: `SystemTableMap<ExtensionEntry> m_extensions;` to find where to add your table
+Search for: `SystemTableMap<ExtensionEntry> m_extensions;` to find where to add
+your table
 
 ```cpp
 class VictionaryClient {
@@ -196,16 +202,24 @@ constexpr const char *YOUR_TABLE_NAME = "your_table";
 ## Common Pitfalls
 
 - **Forgetting clear() call** - Causes stale data to persist in cache
-- **Wrong collation** - Use `&my_charset_utf8mb4_bin` in C++ code (matches runtime behavior), even though SQL schema uses `utf8mb4_0900_ai_ci`
-- **Missing normalization** - Keys should normalize for case-insensitive comparison
+- **Wrong collation** - Use `&my_charset_utf8mb4_bin` in C++ code (matches
+  runtime behavior), even though SQL schema uses `utf8mb4_0900_ai_ci`
+- **Missing normalization** - Keys should normalize for case-insensitive
+  comparison
 - **Wrong initializer order** - Must match member declaration order
-- **Missing update_key()** - Must call in read_from_table() after deserializing fields
-- **Using public key fields** - Keep key components private with accessors to prevent stale keys
-- **Hardcoded table names** - Use `SchemaManager::VILLAGESQL_SCHEMA_NAME` and `SchemaManager::YOUR_TABLE_NAME` instead of string literals in Table_ref and error messages. To check for system tables, use villagesql::is_system_schema() or villagesql::is_villagesql_schema().
+- **Missing update_key()** - Must call in read_from_table() after deserializing
+  fields
+- **Using public key fields** - Keep key components private with accessors to
+  prevent stale keys
+- **Hardcoded table names** - Use `SchemaManager::VILLAGESQL_SCHEMA_NAME` and
+  `SchemaManager::YOUR_TABLE_NAME` instead of string literals in Table_ref and
+  error messages. To check for system tables, use villagesql::is_system_schema()
+  or villagesql::is_villagesql_schema().
 
 ## Usage in Code
 
-When opening your table or referencing it in error messages, always use SchemaManager constants:
+When opening your table or referencing it in error messages, always use
+SchemaManager constants:
 
 ```cpp
 // Opening table - use constants not string literals
@@ -225,16 +239,23 @@ After adding a table:
 1. **Compile**: Ensure everything builds
 2. **Schema validation**: Server startup should validate table structure
 3. **Test CRUD**: Write tests for create, read, update operations
-4. **Run full test suite**: Many tests query system metadata and will need result updates
-5. **Re-record affected tests**: Tests that query villagesql schema or system metadata will need re-recording
+4. **Run full test suite**: Many tests query system metadata and will need
+   result updates
+5. **Re-record affected tests**: Tests that query villagesql schema or system
+   metadata will need re-recording
 
 **Test result files that will likely require updates:**
 - `r/mysqld--help-notwin.result` - Performance schema count updated
 - `r/partition_innodb_tablespace.result`
-- `suite/innodb/r/create_tablespace*.result` (9 files: base + 4k/8k/16k/32k/64k/debug/replication variants)
-- `suite/innodb/r/default_row_format*.result` (3 files: base/compatibility/tablespace)
-- `suite/innodb/r/*_tablespace.result` (4 files: discard/innodb/portability/portability_linux)
-- `suite/innodb/r/*_directory*.result` (5 files: case_insensitive_fs/hidden_directory_dotfile/known_directory/known_dir_unique_undo/unknown_directory)
+- `suite/innodb/r/create_tablespace*.result` (9 files: base +
+  4k/8k/16k/32k/64k/debug/replication variants)
+- `suite/innodb/r/default_row_format*.result` (3 files:
+  base/compatibility/tablespace)
+- `suite/innodb/r/*_tablespace.result` (4 files:
+  discard/innodb/portability/portability_linux)
+- `suite/innodb/r/*_directory*.result` (5 files:
+  case_insensitive_fs, hidden_directory_dotfile, known_directory,
+  known_dir_unique_undo, unknown_directory)
 - `suite/innodb/r/partition_autoinc.result`
 - `suite/innodb/r/innodb-index-online-fk.result`
 - `suite/innodb/r/tablespace_per_table.result`
@@ -246,7 +267,10 @@ After adding a table:
 - `suite/rpl/r/default_row_format_01.result`
 
 **VillageSQL-specific test files:**
-- `suite/villagesql/r/init_file_schema_version.test` - Shows all system tables on startup
+- `suite/villagesql/r/init_file_schema_version.test` - Shows all system tables
+  on startup
 - Any tests that do `SHOW TABLES FROM villagesql` or similar
 
-Note: `information_schema_keywords.result` was also updated because the EXTENSION keyword was added for the new SQL command - see `Docs/ADDING_SQL_COMMANDS.md` for keyword-related updates.
+Note: `information_schema_keywords.result` was also updated because the
+EXTENSION keyword was added for the new SQL command - see
+`Docs/ADDING_SQL_COMMANDS.md` for keyword-related updates.

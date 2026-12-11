@@ -10,12 +10,17 @@
 [![Discord](https://img.shields.io/discord/1445037832707113043?logo=discord&label=discord)](https://discord.com/invite/KSr6whd3Fr)
 [![GitHub Release](https://img.shields.io/github/v/release/villagesql/villagesql-server?include_prereleases)](https://github.com/villagesql/villagesql-server/releases)
 
-VillageSQL is the innovation platform for MySQL and a new path for MySQL in the agentic AI era. VillageSQL Server is an open-source tracking fork of **MySQL** that introduces the **VillageSQL Extension Framework (VEF)**.
+VillageSQL is the innovation platform for MySQL and a new path for MySQL in the
+agentic AI era. VillageSQL Server is an open-source tracking fork of **MySQL**
+that introduces the **VillageSQL Extension Framework (VEF)**.
 
-VEF enables custom data types and functions while maintaining MySQL 8.4 compatibility.
+VEF enables custom data types and functions while maintaining MySQL 8.4
+compatibility.
 
 > [!WARNING]
-> **Alpha Status:** VillageSQL is currently in alpha. It is intended for development and testing purposes only and is **not yet recommended for production use**.
+> **Alpha Status:** VillageSQL is currently in alpha. It is intended for
+> development and testing purposes only and is **not yet recommended for
+> production use**.
 
 ## Table of Contents
 
@@ -26,17 +31,21 @@ VEF enables custom data types and functions while maintaining MySQL 8.4 compatib
 - [Known Limitations](#known-limitations)
 - [Roadmap](#roadmap)
 - [Troubleshooting](#troubleshooting)
-- [Reporting Bugs and Requesting Features](#reporting-bugs-and-requesting-features)
+- [Reporting Bugs and Requesting
+  Features](#reporting-bugs-and-requesting-features)
 - [Contributing](#contributing)
 - [Community & Support](#community--support)
 - [License](#license)
 
 ## Key Features
 
-- **VillageSQL Extension Framework (VEF):** Framework for building and loading extensions (`.veb` bundles).
-- **Custom Data Types:** Define and use domain-specific data types directly in your SQL schema.
+- **VillageSQL Extension Framework (VEF):** Framework for building and loading
+  extensions (`.veb` bundles).
+- **Custom Data Types:** Define and use domain-specific data types directly in
+  your SQL schema.
 - **Custom Functions:** Implement high-performance logic within the database.
-- **Drop-in Replacement:** Compatible with existing MySQL 8.4 applications and tools.
+- **Drop-in Replacement:** Compatible with existing MySQL 8.4 applications and
+  tools.
 
 📚 **Full Documentation**: Visit [villagesql.com/docs](https://villagesql.com/docs) for comprehensive guides on building extensions, architecture details, and more.
 
@@ -180,7 +189,8 @@ pipx ensurepath   # adds ~/.local/bin to PATH in your shell startup file; open a
 
 ### Running Tests
 
-Verify your build with the test suite. Run the tests as an ordinary user: as root, the test runner skips some tests, and one of them fails.
+Verify your build with the test suite. Run the tests as an ordinary user: as
+root, the test runner skips some tests, and one of them fails.
 
 ```bash
 # From your build directory
@@ -203,7 +213,8 @@ make -j $(getconf _NPROCESSORS_ONLN) villagesql-unit-tests && ctest -L villagesq
 
 When building from source, VillageSQL Server includes two built-in extensions:
 - **`vsql_complex`**: Complex number data type and arithmetic
-- **`vsql_simple`**: A minimal "Hello World" demonstration of custom types and functions
+- **`vsql_simple`**: A minimal "Hello World" demonstration of custom types and
+  functions
 
 > [!NOTE]
 > Additional extensions are available in separate repositories:
@@ -213,7 +224,8 @@ When building from source, VillageSQL Server includes two built-in extensions:
 > - [**`vsql_network_address`**](https://github.com/villagesql/vsql-network-address): IPv4, IPv6, and MAC address types
 > - [**`vsql_http`**](https://github.com/villagesql/vsql-http): HTTP client functions (`http_get`, `http_post`, and more)
 >
-> These can be built from their repositories and installed by copying the `.veb` files to your VEF directory.
+> These can be built from their repositories and installed by copying the `.veb`
+> files to your VEF directory.
 
 Once the server is running, you can manage extensions using new SQL commands:
 
@@ -254,22 +266,32 @@ UNINSTALL EXTENSION vsql_complex;
 
 ## Developing Extensions
 
-VillageSQL provides a C++ SDK and a Rust SDK for building high-performance extensions.
+VillageSQL provides a C++ SDK and a Rust SDK for building high-performance
+extensions.
 
 - **Example Code:**
-  - `villagesql/examples/vsql-complex`: Reference implementation with arithmetic, custom hash handlers, and platform-independent serialization.
-  - `villagesql/examples/vsql-simple`: A minimal "Hello World" implementation of a custom type and functions.
+  - `villagesql/examples/vsql-complex`: Reference implementation with
+    arithmetic, custom hash handlers, and platform-independent serialization.
+  - `villagesql/examples/vsql-simple`: A minimal "Hello World" implementation of
+    a custom type and functions.
 - **Templates:**
   - [`villagesql/vsql-extension-template`](https://github.com/villagesql/vsql-extension-template) (C++)
   - [`villagesql/vsql-extension-template-rust`](https://github.com/villagesql/vsql-extension-template-rust) (Rust)
-- **Header API:** Detailed extension API definitions can be found in `villagesql/sdk/include/villagesql/vsql.h`.
+- **Header API:** Detailed extension API definitions can be found in
+  `villagesql/sdk/include/villagesql/vsql.h`.
 - **Rust SDK:** [`villagesql/vsql-rust-sdk`](https://github.com/villagesql/vsql-rust-sdk) provides the `villagesql` crate and the `cargo-vsql` build tool, with runnable examples under `examples/`.
 
 ## Known Limitations
 
-- **No Custom Index Types:** Custom-typed columns work with standard B-tree indexes via the type's compare function. Extension-defined custom index types are not available yet (coming soon).
-- **Limited Built-in Aggregate Support:** COUNT(DISTINCT), MIN, and MAX work with custom types. Extensions can define custom aggregate functions via VDF Aggregates. Built-in aggregates like SUM and AVG are not yet supported for custom types.
-- **Alpha Stability:** Expect breaking changes and potential bugs as we progress towards Beta.
+- **No Custom Index Types:** Custom-typed columns work with standard B-tree
+  indexes via the type's compare function. Extension-defined custom index types
+  are not available yet (coming soon).
+- **Limited Built-in Aggregate Support:** COUNT(DISTINCT), MIN, and MAX work
+  with custom types. Extensions can define custom aggregate functions via VDF
+  Aggregates. Built-in aggregates like SUM and AVG are not yet supported for
+  custom types.
+- **Alpha Stability:** Expect breaking changes and potential bugs as we progress
+  towards Beta.
 - **No Windows Support:** We don't support compiling to .dll to Windows yet. ([#16](https://github.com/villagesql/villagesql-server/issues/16))
 
 ## Roadmap
@@ -314,7 +336,8 @@ sudo apt-get install bison
 - Check error log in your data directory (e.g., `$HOME/mysql-data/data/*.err`)
 
 **Port already in use:**
-If you see "Bind on TCP/IP port: Address already in use", either stop the existing MySQL instance or specify a different port:
+If you see "Bind on TCP/IP port: Address already in use", either stop the
+existing MySQL instance or specify a different port:
 ```bash
 bin/mysqld --gdb --datadir="$HOME/mysql-data/data" --basedir="$HOME/build/villagesql" --port=3307
 ```
@@ -330,7 +353,8 @@ If you encounter a bug or have a feature request, please open an [issue](https:/
 
 ## Contributing
 
-We welcome contributions. Please see [CONTRIBUTING.md](./CONTRIBUTING.md) for guidelines on how to get involved.
+We welcome contributions. Please see [CONTRIBUTING.md](./CONTRIBUTING.md) for
+guidelines on how to get involved.
 
 ## Community & Support
 

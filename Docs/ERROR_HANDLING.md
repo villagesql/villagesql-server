@@ -1,36 +1,71 @@
 # VillageSQL Error Handling Guidelines
 
-This document outlines the strategy for error handling and reporting within the VillageSQL codebase and its integration with the MySQL server. The goal is to maintain a clear separation between internal error logging and user-facing error reporting, while ensuring robustness and consistency with MySQL's architecture.
+This document outlines the strategy for error handling and reporting within the
+VillageSQL codebase and its integration with the MySQL server. The goal is to
+maintain a clear separation between internal error logging and user-facing error
+reporting, while ensuring robustness and consistency with MySQL's architecture.
 
 ## 1. Internal VillageSQL Code
 
-**Scope:** Code residing within the `villagesql/` directory, implementing core logic (e.g., Schema, Types, System Tables), *excluding* top-level SQL command implementations.
+**Scope:** Code residing within the `villagesql/` directory, implementing core
+logic (e.g., Schema, Types, System Tables), *excluding* top-level SQL command
+implementations.
 
-*   **Use `LogVSQL(ERROR_LEVEL, ...)`:** For internal failures (e.g., system table write errors, logical inconsistencies, unexpected states), log the error details to the server error log.
-*   **Return Failure:** Functions should return `true` (or a specific error code) to indicate failure to the caller.
-*   **Do NOT use `my_error` / `villagesql_error`:** Avoid setting user-facing errors in the Diagnostics Area (DA) directly from deep internal logic. This keeps the internal code focused on mechanics and logging.
-    *   **Exception:** Critical resource failures like Out Of Memory (OOM) *may* set `my_error(ER_OUTOFMEMORY)` immediately if recovery is impossible or standard practice dictates it.
+*   **Use `LogVSQL(ERROR_LEVEL, ...)`:** For internal failures (e.g., system
+    table write errors, logical inconsistencies, unexpected states), log the
+    error details to the server error log.
+*   **Return Failure:** Functions should return `true` (or a specific error
+    code) to indicate failure to the caller.
+*   **Do NOT use `my_error` / `villagesql_error`:** Avoid setting user-facing
+    errors in the Diagnostics Area (DA) directly from deep internal logic. This
+    keeps the internal code focused on mechanics and logging.
+    *   **Exception:** Critical resource failures like Out Of Memory (OOM) *may*
+        set `my_error(ER_OUTOFMEMORY)` immediately if recovery is impossible or
+        standard practice dictates it.
 *   **Pointer Validation:**
-    *   Use C++ references (`T&`) instead of pointers (`T*`) for function arguments where the caller guarantees non-nullability.
-    *   Remove redundant `nullptr` checks inside functions when references are used.
-    *   **Skip null checks when upstream guarantees non-null:** If calling code (especially MySQL core) dereferences a pointer before passing it to your function, that pointer is guaranteed non-null. Example: if `open_tables()` uses `thd->lex` before calling your function with `thd`, you don't need to check if `thd` is null.
-    *   Use `should_assert_if_null(ptr)` only at public API boundaries or where `nullptr` is a valid but unexpected runtime condition that must be guarded against in release builds.
-    *   **Defensive checks are redundant:** Don't add null checks "just to be safe" if the caller's code would have already crashed with a null pointer before reaching your code.
+    *   Use C++ references (`T&`) instead of pointers (`T*`) for function
+        arguments where the caller guarantees non-nullability.
+    *   Remove redundant `nullptr` checks inside functions when references are
+        used.
+    *   **Skip null checks when upstream guarantees non-null:** If calling code
+        (especially MySQL core) dereferences a pointer before passing it to your
+        function, that pointer is guaranteed non-null. Example: if
+        `open_tables()` uses `thd->lex` before calling your function with `thd`,
+        you don't need to check if `thd` is null.
+    *   Use `should_assert_if_null(ptr)` only at public API boundaries or where
+        `nullptr` is a valid but unexpected runtime condition that must be
+        guarded against in release builds.
+    *   **Defensive checks are redundant:** Don't add null checks "just to be
+        safe" if the caller's code would have already crashed with a null
+        pointer before reaching your code.
 
 ## 2. Boundary Code (SQL Commands)
 
-**Scope:** Code within `villagesql/` that implements MySQL interfaces directly, such as `Sql_cmd` subclasses (e.g., `villagesql/veb/sql_extension.cc`).
+**Scope:** Code within `villagesql/` that implements MySQL interfaces directly,
+such as `Sql_cmd` subclasses (e.g., `villagesql/veb/sql_extension.cc`).
 
-*   **Set User Errors:** Since these functions are the direct entry point for user SQL statements, they *must* set user-facing errors using `villagesql_error(...)` (which wraps `my_printf_error`) or standard `my_error(...)`.
-*   **Return Failure:** Return `true` to the MySQL command dispatcher to indicate the statement failed.
+*   **Set User Errors:** Since these functions are the direct entry point for
+    user SQL statements, they *must* set user-facing errors using
+    `villagesql_error(...)` (which wraps `my_printf_error`) or standard
+    `my_error(...)`.
+*   **Return Failure:** Return `true` to the MySQL command dispatcher to
+    indicate the statement failed.
 
 ## 3. Integration Points (MySQL Core)
 
-**Scope:** Code outside `villagesql/` (e.g., `sql/sql_table.cc`, `sql/sql_base.cc`) that calls into VillageSQL functionality.
+**Scope:** Code outside `villagesql/` (e.g., `sql/sql_table.cc`,
+`sql/sql_base.cc`) that calls into VillageSQL functionality.
 
-*   **Bridge the Gap:** When calling VillageSQL functions that only log errors (per Rule 1), callers in MySQL core are responsible for ensuring an error is set in the Diagnostics Area (DA) if the VillageSQL function returns failure.
-    *   **Why this is needed:** Internal VillageSQL functions log to the error log but don't set user-facing errors. If MySQL code expects an error in the DA after a failure, we must set one.
-    *   **Scenario A (Caller expects callee to set error):** If the surrounding MySQL code expects the called function to set an error (e.g., `rea_create_base_table`), and the VillageSQL function only logged it (per Rule 1), the caller **must** set a generic error.
+*   **Bridge the Gap:** When calling VillageSQL functions that only log errors
+    (per Rule 1), callers in MySQL core are responsible for ensuring an error is
+    set in the Diagnostics Area (DA) if the VillageSQL function returns failure.
+    *   **Why this is needed:** Internal VillageSQL functions log to the error
+        log but don't set user-facing errors. If MySQL code expects an error in
+        the DA after a failure, we must set one.
+    *   **Scenario A (Caller expects callee to set error):** If the surrounding
+        MySQL code expects the called function to set an error (e.g.,
+        `rea_create_base_table`), and the VillageSQL function only logged it
+        (per Rule 1), the caller **must** set a generic error.
         *   **Pattern:**
             ```cpp
             if (villagesql::SomeFunction(args)) {
@@ -38,12 +73,21 @@ This document outlines the strategy for error handling and reporting within the 
               return true;
             }
             ```
-        *   This sets a "Check error log for more info" error if no other error (like OOM) was already set by the VillageSQL function.
-        *   **Real example:** See `rea_create_base_table()` in `sql/sql_table.cc` calling `MaybeUpdateColumnMetadata`
-    *   **Scenario B (Caller handles error generically):** If the surrounding MySQL code has its own generic error reporting path for failures (e.g., `open_tables`), rely on that.
-        *   **Pattern:** `LogVSQL(ERROR_LEVEL, "Context for failure");` (optional, for extra context)
-        *   Do **not** call `villagesql_check_error_log()` if it would result in double error reporting or confuse the existing error handling flow.
-    *   **Scenario C (Cleanup/Rollback):** If the failure triggers a cleanup path (e.g., transaction rollback) that implicitly handles the failure state or is expected to set its own error, do not add explicit error setting code.
+        *   This sets a "Check error log for more info" error if no other error
+            (like OOM) was already set by the VillageSQL function.
+        *   **Real example:** See `rea_create_base_table()` in
+            `sql/sql_table.cc` calling `MaybeUpdateColumnMetadata`
+    *   **Scenario B (Caller handles error generically):** If the surrounding
+        MySQL code has its own generic error reporting path for failures (e.g.,
+        `open_tables`), rely on that.
+        *   **Pattern:** `LogVSQL(ERROR_LEVEL, "Context for failure");`
+            (optional, for extra context)
+        *   Do **not** call `villagesql_check_error_log()` if it would result in
+            double error reporting or confuse the existing error handling flow.
+    *   **Scenario C (Cleanup/Rollback):** If the failure triggers a cleanup
+        path (e.g., transaction rollback) that implicitly handles the failure
+        state or is expected to set its own error, do not add explicit error
+        setting code.
 
 ## Summary Table
 
@@ -56,11 +100,16 @@ This document outlines the strategy for error handling and reporting within the 
 ## Key Macros
 
 *   **`LogVSQL(level, ...)`:** Logs to the MySQL error log.
-*   **`villagesql_error(msg, ...)`:** Sets a user-facing error in the Diagnostics Area.
-*   **`villagesql_check_error_log()`:** Helper that sets a generic "Check error log" user error.
-*   **`should_assert_if_null(ptr)`:** Asserts in debug, returns true in release if null.
-*   **`should_assert_if_true(cond)`:** Asserts in debug, returns true in release if condition is true.
-*   **`should_assert_if_false(cond)`:** Asserts in debug, returns true in release if condition is false.
+*   **`villagesql_error(msg, ...)`:** Sets a user-facing error in the
+    Diagnostics Area.
+*   **`villagesql_check_error_log()`:** Helper that sets a generic "Check error
+    log" user error.
+*   **`should_assert_if_null(ptr)`:** Asserts in debug, returns true in release
+    if null.
+*   **`should_assert_if_true(cond)`:** Asserts in debug, returns true in release
+    if condition is true.
+*   **`should_assert_if_false(cond)`:** Asserts in debug, returns true in
+    release if condition is false.
 
 ## Concrete Examples
 

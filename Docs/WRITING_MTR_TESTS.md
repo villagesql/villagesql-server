@@ -124,8 +124,9 @@ echoes the restart parameters, so those do.
 
 Let the includes own the expect file. `include/shutdown_mysqld.inc`,
 `include/kill_mysqld.inc`, and `include/expect_crash.inc` set
-`$_expect_file_name`, and `include/start_mysqld.inc` requires it. That is preferable to writing
-`$MYSQLTEST_VARDIR/tmp/mysqld.1.expect` by hand, which hardcodes a server id:
+`$_expect_file_name`, and `include/start_mysqld.inc` requires it. That is
+preferable to writing `$MYSQLTEST_VARDIR/tmp/mysqld.1.expect` by hand, which
+hardcodes a server id:
 
 ```
 --source include/shutdown_mysqld.inc

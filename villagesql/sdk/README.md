@@ -46,16 +46,16 @@ server.
 | `VEF_PROTOCOL_5` | Stable         | Stable as of v0.0.8. Adds `variable_length` on `vef_type_desc_t`, for a type whose persisted size is decided per value; adds `bind_and_check_types` on `vef_func_desc_t`, an optional hook that resolves a call's type parameters at analysis time; adds `vef_postrun_result_t`, so postrun can report an error; adds `max_result_length` on `vef_func_desc_t` so a STRING or BINARY result column can be sized to the full value instead of the argument width; adds `on_init` / `on_deinit` on `vef_registration_t`, which move the extension's load and unload hooks to the server so they run with the extension's capabilities populated; adds `VEF_TYPE_BINARY`, raw bytes that are never converted, and a STRING argument then arrives as utf8mb4; adds `const_args` on `vef_prerun_args_t`, so a prerun sees the value of each constant argument, such as a NULL literal, as the VDF will receive it; adds `from_binary_vdf_name` and `to_binary_vdf_name` on `vef_type_desc_t`, an optional encode from and decode to a type's binary form. |
 | `VEF_PROTOCOL_6` | In development | Adds `collect_aggregate_vdf_name` on `vef_type_desc_t` (builder: `collect_aggregate("name")`), naming the aggregate the server uses to collect rows into a value of the type for `RETURNING ... INTO` an array variable. |
 
-The enum in `villagesql/sdk/include/villagesql/abi/types.h` is the source of truth
-for protocol status; keep this table in sync with it.
+The enum in `villagesql/sdk/include/villagesql/abi/types.h` is the source of
+truth for protocol status; keep this table in sync with it.
 
 ### Version numbering model
 
 Protocol version parity encodes stability:
 
-- **Odd versions are stable** (`VEF_PROTOCOL_1`, `_3`, ...). Each odd version has
-  a frozen snapshot under `villagesql/stable_sdk/v{ODD}/` and is accepted by the
-  server forever.
+- **Odd versions are stable** (`VEF_PROTOCOL_1`, `_3`, ...). Each odd version
+  has a frozen snapshot under `villagesql/stable_sdk/v{ODD}/` and is accepted by
+  the server forever.
 - **Even versions are unstable/in-development** (`VEF_PROTOCOL_2`, `_4`, ...).
   Only one even version — the server's current one — exists at a time. It has no
   snapshot, and its ABI/API may still change.
@@ -71,8 +71,9 @@ in `villagesql/veb/veb_file.cc`, set from `VEF_PROTOCOL_CURRENT` in
 in `veb_file.cc`):
 
 - An **odd** (stable) extension version is always accepted.
-- An **even** (unstable) extension version is accepted only if it exactly matches
-  the server's current version; any older even version is rejected as obsolete.
+- An **even** (unstable) extension version is accepted only if it exactly
+  matches the server's current version; any older even version is rejected as
+  obsolete.
 
 There is currently **no minimum-supported-version floor** — every odd version
 back to `VEF_PROTOCOL_1` is accepted.
@@ -82,9 +83,9 @@ next to the parity check in `veb_file.cc`.
 ### Changing the ABI/API
 
 Any changes to the ABI/API must be done in the Unstable/Development version of
-the headers (`villagesql/sdk/include`), never in a frozen `stable_sdk/` snapshot.
-New fields go at the **end** of the relevant descriptor struct, guarded by a
-comment marking the minimum protocol required (e.g.,
+the headers (`villagesql/sdk/include`), never in a frozen `stable_sdk/`
+snapshot. New fields go at the **end** of the relevant descriptor struct,
+guarded by a comment marking the minimum protocol required (e.g.,
 `// protocol >= VEF_PROTOCOL_6`). See [API_ABI.md](API_ABI.md) for the full
 rules.
 
@@ -95,19 +96,19 @@ next stable version `M+1` (odd), and a new unstable version `M+2` (even) is
 opened for future work. A roll therefore adds *two* enum values, not one.
 
 Worked example: PR #581 promoted the unstable `VEF_PROTOCOL_2` to stable
-`VEF_PROTOCOL_3` and opened `VEF_PROTOCOL_4` as the new unstable version. Use its
-diff as the reference for the full set of edit sites.
+`VEF_PROTOCOL_3` and opened `VEF_PROTOCOL_4` as the new unstable version. Use
+its diff as the reference for the full set of edit sites.
 
 **1. Freeze the snapshot.** Stop changing `villagesql/sdk/` and copy its current
    contents to `villagesql/stable_sdk/v{M+1}/` (the new odd/stable snapshot).
-   Even versions are never snapshotted, which is why there is no `stable_sdk/v2`.
-   Give the snapshot a frozen `sdk_version.h` pinned to the version at which the
-   protocol was stabilized (the same way `stable_sdk/v1` hard-codes its version
-   in the `VEF_GENERATE_ENTRY_POINTS` macro). This is the value an extension
-   sees when it builds directly against the frozen snapshot — which is exactly
-   what the `abi_v{N}` compliance tests do, so they exercise the ABI as a pinned
-   extension would. Do **not** copy the dev `sdk_version.h.in` template into the
-   snapshot.
+   Even versions are never snapshotted, which is why there is no
+   `stable_sdk/v2`. Give the snapshot a frozen `sdk_version.h` pinned to the
+   version at which the protocol was stabilized (the same way `stable_sdk/v1`
+   hard-codes its version in the `VEF_GENERATE_ENTRY_POINTS` macro). This is the
+   value an extension sees when it builds directly against the frozen snapshot —
+   which is exactly what the `abi_v{N}` compliance tests do, so they exercise
+   the ABI as a pinned extension would. Do **not** copy the dev
+   `sdk_version.h.in` template into the snapshot.
 
    The shipped SDK does not use that frozen value: when the SDK package is
    built, packaging overwrites `sdk_version.h` in both `include/` and
@@ -118,8 +119,8 @@ diff as the reference for the full set of edit sites.
 
 **2. Add both enum values** to `vef_protocol_t` in
    `villagesql/sdk/include/villagesql/abi/types.h`: `VEF_PROTOCOL_{M+1}` (now
-   stable) and `VEF_PROTOCOL_{M+2}` (new unstable). Mark the old even value `M` as
-   unsupported, and the previous stable value `M-1` as deprecated.
+   stable) and `VEF_PROTOCOL_{M+2}` (new unstable). Mark the old even value `M`
+   as unsupported, and the previous stable value `M-1` as deprecated.
 
 **3. Bump the current version to `M+2`** by changing `VEF_PROTOCOL_CURRENT` in
    `abi/types.h`. It is the only place the current version is written: the
@@ -153,22 +154,23 @@ diff as the reference for the full set of edit sites.
    against that ABI's snapshot, so they need no change.
 
 **5. Update the tests.** This is the long tail:
-   - Clone the previous stable ABI suite into a new `mysql-test/suite/villagesql/abi_v{M+1}/`
-     (binary- and source-compat tests + the SDK-finding include).
+   - Clone the previous stable ABI suite into a new
+     `mysql-test/suite/villagesql/abi_v{M+1}/` (binary- and source-compat
+     tests + the SDK-finding include).
    - Rename `unittest/gunit/villagesql/abi_dev_layout.inc` to
      `abi_v{M+1}_layout.inc`, add an `abi_v{M+1}_check-t.cc` that checks it
      and the earlier stable lists against the new snapshot (copy
      `abi_v{M-1}_check-t.cc`), include it from `abi_dev_check-t.cc` with the
      other stable lists, and start a new
      `abi_dev_layout.inc` holding only the current struct sizes.
-   - Update expectations in the `extension` / `extension_registration` suites and
-     `std_data/min_protocol_extension.cc`, plus the affected gunit tests
+   - Update expectations in the `extension` / `extension_registration` suites
+     and `std_data/min_protocol_extension.cc`, plus the affected gunit tests
      (`type_context-t.cc`, `type_descriptor-t.cc`, `validate-t.cc`).
 
-**6. Update external repos** — bundled extensions and the extension template — to
-   build against the new stable API, and remove `use_dev_unstable` from any repo
-   that no longer needs an unstable-only feature (i.e. everything it used is now
-   in the newly-stabilized `stable_sdk/v{M+1}`).
+**6. Update external repos** — bundled extensions and the extension template —
+   to build against the new stable API, and remove `use_dev_unstable` from any
+   repo that no longer needs an unstable-only feature (i.e. everything it used
+   is now in the newly-stabilized `stable_sdk/v{M+1}`).
 
 **7. Update docs** — the protocol status table above and any references in
    [API_ABI.md](API_ABI.md).
