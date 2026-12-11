@@ -487,16 +487,11 @@ dberr_t Custom_column::drop(const dict_table_t *table, trx_id_t trx_id) {
 
 static dberr_t insert_in_column_store(const dict_col_t *col, mtr_t *mtr,
                                       trx_id_t trx_id, const dfield_t *field,
-                                      const dfield_t *pk_field,
                                       Custom_column::Ref &ref) {
   ulint col_data_len = 0;
   Custom_column::Data col_data{};
   col_data.data = field->get_extended_data(col_data_len);
   col_data.length = static_cast<uint32_t>(col_data_len);
-
-  Custom_column::Data pk_data{
-      static_cast<const unsigned char *>(pk_field->data),
-      static_cast<uint32_t>(pk_field->len)};
 
   if (!col_data.data || col_data.length == 0) {
     ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
@@ -517,7 +512,7 @@ static dberr_t insert_in_column_store(const dict_col_t *col, mtr_t *mtr,
   ut_ad(intf);
   bool failed =
       !intf || intf->insert(custom_column->storage_ctx(), mtr, trx_id, col_data,
-                            pk_data, &ref, error_msg, sizeof(error_msg));
+                            &ref, error_msg, sizeof(error_msg));
 
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (failed) {
@@ -552,16 +547,9 @@ static dberr_t insert_impl(const dict_index_t *index, uint32_t index_field_num,
   dict_col_t *col = ind_field->col;
   ut_a(col->stored_by_extn());
 
-  // Extract the primary key from field 0 of the current record.
-  ulint pk_len = 0;
-  ulint pk_off = rec_get_nth_field_offs(index, offsets, 0, &pk_len);
-  dfield_t pk_field;
-  dfield_set_data(&pk_field, rec + pk_off, pk_len);
-
   // Insert into column storage and get reference value
   Custom_column::Ref ref_val = Custom_column::EMPTY_REF;
-  auto error =
-      insert_in_column_store(col, &mtr, trx_id, data_field, &pk_field, ref_val);
+  auto error = insert_in_column_store(col, &mtr, trx_id, data_field, ref_val);
   if (error != DB_SUCCESS) {
     mtr_commit(&mtr);
     return error;
@@ -642,8 +630,6 @@ dberr_t Custom_column::insert_direct(dict_table_t *table, trx_id_t trx_id,
   dict_index_t *index = table->first_index();
   ut_a(index->is_clustered());
 
-  const dfield_t *pk_field = dtuple_get_nth_field(tuple, 0);
-
   for (uint32_t i = 0; i < tuple->n_fields; i++) {
     dfield_t *field = dtuple_get_nth_field(tuple, i);
     if (!field->is_extended() || dfield_is_null(field)) {
@@ -661,8 +647,7 @@ dberr_t Custom_column::insert_direct(dict_table_t *table, trx_id_t trx_id,
     mtr.set_flush_observer(observer);
 
     Custom_column::Ref ref_val = Custom_column::EMPTY_REF;
-    auto err =
-        insert_in_column_store(col, &mtr, trx_id, field, pk_field, ref_val);
+    auto err = insert_in_column_store(col, &mtr, trx_id, field, ref_val);
     mtr_commit(&mtr);
 
     if (err != DB_SUCCESS) {
@@ -1172,7 +1157,6 @@ dberr_t Custom_column::fetch(const dict_table_t *table, const dict_col_t *col,
   }
   Custom_column::TrxRef delete_trx_ref = 0;
   Custom_column::TrxRef trx_ref = 0;
-  Custom_column::Data rowid_prefix{};
   Custom_column::Data col_data{};
 
   const auto &intf = custom_column->storage_interface();
@@ -1183,9 +1167,9 @@ dberr_t Custom_column::fetch(const dict_table_t *table, const dict_col_t *col,
 
   char error_msg[Custom_column::ERROR_MSG_SIZE] = {};
   bool failed =
-      !intf || intf->select(custom_column->storage_ctx_, &mtr, ref_val,
-                            &col_data, &rowid_prefix, &trx_ref, &delete_trx_ref,
-                            error_msg, sizeof(error_msg));
+      !intf ||
+      intf->select(custom_column->storage_ctx_, &mtr, ref_val, &col_data,
+                   &trx_ref, &delete_trx_ref, error_msg, sizeof(error_msg));
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (!failed && col_data.length != dest_len) {
     ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
