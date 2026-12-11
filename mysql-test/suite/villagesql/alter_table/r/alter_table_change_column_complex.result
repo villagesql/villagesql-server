@@ -79,15 +79,18 @@ old_value VARCHAR(50)
 #	#	Query	#	#	use `test`; ALTER TABLE t1 ADD COLUMN new_complex_value COMPLEX
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.t1)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 2 vsql_complex.COMPLEX
 #	#	Update_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	use `test`; ALTER TABLE t1 DROP COLUMN old_value
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.t1)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 1 vsql_complex.COMPLEX
 #	#	Update_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.t1)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 1 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	use `test`; ALTER TABLE t1 MODIFY new_complex_value COMPLEX NOT NULL

@@ -1,0 +1,162 @@
+include/rpl/init_source_replica.inc
+Warnings:
+Note	####	Sending passwords in plain text without SSL/TLS is extremely insecure.
+Note	####	Storing MySQL user name or password information in the connection metadata repository is not secure and is therefore not recommended. Please consider using the USER and PASSWORD connection options for START REPLICA; see the 'START REPLICA Syntax' in the MySQL Manual for more information.
+[connection master]
+[connection server_1]
+[connection server_1]
+[connection server_2]
+[connection server_2]
+[connection slave]
+call mtr.add_suppression("Replica SQL for channel '': .*Column 1 of table 'test.t[0-9]' cannot be converted");
+call mtr.add_suppression("Replica SQL for channel '': Worker [0-9]+ failed executing transaction");
+call mtr.add_suppression("The replica coordinator and worker threads are stopped");
+SET @saved_conversions = @@GLOBAL.replica_type_conversions;
+SET SESSION sql_log_bin = 0;
+#
+# 1. The same type on both sides replicates
+#
+[connection master]
+CREATE TABLE t1 (id INT PRIMARY KEY, v TVECTOR(3));
+INSERT INTO t1 VALUES (1, '[1,2,3]'), (2, '[4,5,6]');
+UPDATE t1 SET v = '[7,8,9]' WHERE id = 1;
+include/rpl/sync_to_replica.inc
+include/diff_tables.inc [master:t1, slave:t1]
+#
+# 2. Other parameters on the replica, under ALL_LOSSY: TVECTOR(3) into
+#    TVECTOR(2) would truncate each value, so the replica stops
+#
+[connection master]
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3));
+include/rpl/sync_to_replica.inc
+DROP TABLE t2;
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(2));
+SET GLOBAL replica_type_conversions = 'ALL_LOSSY';
+[connection master]
+INSERT INTO t2 VALUES (1, '[1,2,3]');
+[connection slave]
+include/rpl/wait_for_applier_error.inc [errno=13146]
+SELECT SUBSTRING(LAST_ERROR_MESSAGE, LOCATE('Column', LAST_ERROR_MESSAGE)) AS error
+FROM performance_schema.replication_applier_status_by_worker
+WHERE LAST_ERROR_NUMBER <> 0;
+error
+Column 1 of table 'test.t2' cannot be converted from type 'vsql_tvector.TVECTOR(dimension=3' to type 'vsql_tvector.TVECTOR(dimension=2'
+# With the replica's column fixed, the transaction applies
+DROP TABLE t2;
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3));
+SET GLOBAL replica_type_conversions = @saved_conversions;
+include/rpl/start_applier.inc
+[connection master]
+include/rpl/sync_to_replica.inc
+include/diff_tables.inc [master:t2, slave:t2]
+#
+# 3. Another custom type with the same stored size, with the default
+#    replica_type_conversions: COMPLEX into TVECTOR(4), both 16 bytes,
+#    would take the bytes as they are
+#
+[connection master]
+CREATE TABLE t3 (id INT PRIMARY KEY, v COMPLEX);
+include/rpl/sync_to_replica.inc
+DROP TABLE t3;
+CREATE TABLE t3 (id INT PRIMARY KEY, v TVECTOR(4));
+[connection master]
+INSERT INTO t3 VALUES (1, '(1,2)');
+[connection slave]
+include/rpl/wait_for_applier_error.inc [errno=13146]
+SELECT SUBSTRING(LAST_ERROR_MESSAGE, LOCATE('Column', LAST_ERROR_MESSAGE)) AS error
+FROM performance_schema.replication_applier_status_by_worker
+WHERE LAST_ERROR_NUMBER <> 0;
+error
+Column 1 of table 'test.t3' cannot be converted from type 'vsql_complex.COMPLEX' to type 'vsql_tvector.TVECTOR(dimension=4'
+DROP TABLE t3;
+CREATE TABLE t3 (id INT PRIMARY KEY, v COMPLEX);
+include/rpl/start_applier.inc
+[connection master]
+include/rpl/sync_to_replica.inc
+include/diff_tables.inc [master:t3, slave:t3]
+#
+# 4. The same type with other parameters and the same stored size: four
+#    floats into two doubles, both 16 bytes, with the default
+#    replica_type_conversions
+#
+[connection master]
+CREATE TABLE t5 (id INT PRIMARY KEY, v TVECTOR(4));
+include/rpl/sync_to_replica.inc
+DROP TABLE t5;
+CREATE TABLE t5 (id INT PRIMARY KEY, v TVECTOR('dimension=2,type=double'));
+[connection master]
+INSERT INTO t5 VALUES (1, '[1,2,3,4]');
+[connection slave]
+include/rpl/wait_for_applier_error.inc [errno=13146]
+SELECT SUBSTRING(LAST_ERROR_MESSAGE, LOCATE('Column', LAST_ERROR_MESSAGE)) AS error
+FROM performance_schema.replication_applier_status_by_worker
+WHERE LAST_ERROR_NUMBER <> 0;
+error
+Column 1 of table 'test.t5' cannot be converted from type 'vsql_tvector.TVECTOR(dimension=4' to type 'vsql_tvector.TVECTOR(dimension=2'
+DROP TABLE t5;
+CREATE TABLE t5 (id INT PRIMARY KEY, v TVECTOR(4));
+include/rpl/start_applier.inc
+[connection master]
+include/rpl/sync_to_replica.inc
+#
+# 5. A longer column under ALL_NON_LOSSY: TVECTOR(2) into TVECTOR(3) would
+#    store 8 bytes in a 12-byte value
+#
+[connection master]
+CREATE TABLE t6 (id INT PRIMARY KEY, v TVECTOR(2));
+include/rpl/sync_to_replica.inc
+DROP TABLE t6;
+CREATE TABLE t6 (id INT PRIMARY KEY, v TVECTOR(3));
+SET GLOBAL replica_type_conversions = 'ALL_NON_LOSSY';
+[connection master]
+INSERT INTO t6 VALUES (1, '[1,2]');
+[connection slave]
+include/rpl/wait_for_applier_error.inc [errno=13146]
+SELECT SUBSTRING(LAST_ERROR_MESSAGE, LOCATE('Column', LAST_ERROR_MESSAGE)) AS error
+FROM performance_schema.replication_applier_status_by_worker
+WHERE LAST_ERROR_NUMBER <> 0;
+error
+Column 1 of table 'test.t6' cannot be converted from type 'vsql_tvector.TVECTOR(dimension=2' to type 'vsql_tvector.TVECTOR(dimension=3'
+DROP TABLE t6;
+CREATE TABLE t6 (id INT PRIMARY KEY, v TVECTOR(2));
+SET GLOBAL replica_type_conversions = @saved_conversions;
+include/rpl/start_applier.inc
+[connection master]
+include/rpl/sync_to_replica.inc
+#
+# 6. A custom type column into a plain VARBINARY column
+#
+[connection master]
+CREATE TABLE t4 (id INT PRIMARY KEY, v TVECTOR(3));
+include/rpl/sync_to_replica.inc
+DROP TABLE t4;
+CREATE TABLE t4 (id INT PRIMARY KEY, v VARBINARY(12));
+[connection master]
+INSERT INTO t4 VALUES (1, '[1,2,3]');
+[connection slave]
+include/rpl/wait_for_applier_error.inc [errno=13146]
+SELECT SUBSTRING(LAST_ERROR_MESSAGE, LOCATE('Column', LAST_ERROR_MESSAGE)) AS error
+FROM performance_schema.replication_applier_status_by_worker
+WHERE LAST_ERROR_NUMBER <> 0;
+error
+Column 1 of table 'test.t4' cannot be converted from type 'vsql_tvector.TVECTOR(dimension=3' to type 'varbinary(12)'
+DROP TABLE t4;
+CREATE TABLE t4 (id INT PRIMARY KEY, v TVECTOR(3));
+include/rpl/start_applier.inc
+[connection master]
+include/rpl/sync_to_replica.inc
+#
+# mysqlbinlog shows the event after each table map
+#
+[connection master]
+VillageSQL custom column types for table_id: N: column 1 vsql_tvector.TVECTOR(dimension=3,type=float)
+VillageSQL custom column types for table_id: N: column 1 vsql_complex.COMPLEX
+VillageSQL custom column types for table_id: N: column 1 vsql_tvector.TVECTOR(dimension=4,type=float)
+VillageSQL custom column types for table_id: N: column 1 vsql_tvector.TVECTOR(dimension=2,type=float)
+DROP TABLE t1, t2, t3, t4, t5, t6;
+include/rpl/sync_to_replica.inc
+[connection server_2]
+[connection server_2]
+[connection server_1]
+[connection server_1]
+include/rpl/deinit.inc

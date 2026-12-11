@@ -109,6 +109,7 @@ END
 )
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test_sp_params_tbl_db.t1)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 1 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	DROP DATABASE test_sp_params_tbl_db
