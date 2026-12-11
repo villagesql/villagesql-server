@@ -66,7 +66,6 @@ not specific to them. Scope says where an issue is:
 | KNN-40 | A locking read of a record delete-marked by a committing transaction asserts in row_vers_find_matching (debug only) | Upstream InnoDB | 🔴 open | (villagesql/extension/vsql-knn-index-test innodb_commit_missing_history, on tomas/knn40-repro) |
 | KNN-41 | Recovery cannot roll back an insert killed before its column store write (row0undo.cc:437) | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_recovery_rollback_empty_ref, on tomas/knn-review-on-deb23-main) |
 | KNN-42 | A READ UNCOMMITTED scan into the record buffer asserts on a row whose column store value is not written yet | Column store | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_read_uncommitted_record_buffer, on tomas/knn-review-on-deb23-main) |
-| KNN-43 | DELETE asserts on a table with a functional index over a column store custom column | Column store | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_functional_index_delete, on tomas/knn-review-on-deb23-main) |
 
 ## Not implemented yet
 
@@ -1306,26 +1305,3 @@ still not implemented on /40.
   UNCOMMITTED, `SELECT n, v FROM ru.r2 FORCE INDEX (k_g) WHERE g = 3`
   (index_next_same).
 - Expected: the scan returns every row but 6.
-
-## KNN-43: DELETE asserts on a table with a functional index over a column store custom column
-
-- Seen on: tomas/knn-review-on-deb23-main, debug build. Found by pstress
-  (vsql_cidx workload, the index build grammar): `DELETE FROM ci.k4 WHERE
-  id = @id` after `ALTER TABLE ci.k4 ADD KEY k_d
-  ((kvec_l2_distance(v, KVECTOR::from_string('[0,0,0,0]'))))`. Assertion
-  custom_column.cc `src_len == dfield_t::extended_ref_size()` in
-  Custom_column::fetch.
-- Also on main (tomas/stress-20261209, custom_column.cc:1216): not from the
-  /23 changes, and not from building the index over existing rows (a
-  functional index in CREATE TABLE fails the same way).
-- Stack: ha_innobase::delete_row, row_upd_del_mark_clust_rec,
-  row_upd_store_row, row_upd_store_v_row, innobase_get_computed_value,
-  row_sel_field_store_in_mysql_format, Custom_column::store_mysql_true_varchar,
-  Custom_column::fetch. Delete-marking computes the indexed virtual column
-  from the row, and the custom column field it hands to fetch is not the
-  8-byte column reference. Not looked into further.
-- Repro: vsql-knn-index-test/knn_functional_index_delete, on
-  tomas/knn-review-on-deb23-main. A KVECTOR column, a functional index on
-  kvec_l2_distance(v, ...), three rows, DELETE of one. Asserts every run.
-  No result file.
-- Expected: the row is deleted.
