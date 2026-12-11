@@ -540,6 +540,12 @@ void vdf_handler::accumulate(bool *null_value) {
                       m_error_msg[0] != '\0' ? m_error_msg : "unknown error");
       *null_value = true;
       return;
+    case VEF_RESULT_NOT_SET:
+      my_printf_error(ER_UDF_ERROR,
+                      "VDF did not set vef_return_value_type in function '%s'",
+                      MYF(0), m_udf->name.str);
+      *null_value = true;
+      return;
     default:
       *null_value = false;
       return;
@@ -735,6 +741,12 @@ bool vdf_handler::invoke_numeric(T *out_value, bool *null_value) {
                       m_error_msg[0] != '\0' ? m_error_msg : "unknown error");
       *null_value = true;
       return false;
+    case VEF_RESULT_NOT_SET:
+      my_printf_error(ER_UDF_ERROR,
+                      "VDF did not set vef_return_value_type in function '%s'",
+                      MYF(0), m_udf->name.str);
+      *null_value = true;
+      return false;
   }
   *null_value = true;
   return false;
@@ -875,6 +887,11 @@ String *vdf_handler::val_str(String *str, String *save_str,
       my_printf_error(ER_UDF_ERROR, "VDF error in function '%s': %s", MYF(0),
                       func_name,
                       m_error_msg[0] != '\0' ? m_error_msg : "unknown error");
+      return nullptr;
+    case VEF_RESULT_NOT_SET:
+      my_printf_error(ER_UDF_ERROR,
+                      "VDF did not set vef_return_value_type in function '%s'",
+                      MYF(0), func_name);
       return nullptr;
   }
   return nullptr;

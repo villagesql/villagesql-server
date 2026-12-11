@@ -452,6 +452,9 @@ typedef enum : int {
   // Use for corrupt stored data, programming errors, or other conditions that
   // make it unsafe to continue.
   VEF_RESULT_ERROR = 3,
+
+  // The extension did not explicitly set a result
+  VEF_RESULT_NOT_SET = 4,
 } vef_return_value_type_t;
 
 // Result from a VDF call

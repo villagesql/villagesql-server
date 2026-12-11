@@ -25,7 +25,11 @@
 // the purpose is to highlight variable scoping between.
 
 // clang-format off
-#define VDF_EXCEPTIONS_TRY try {
+#define VDF_EXCEPTIONS_TRY(result__)                        \
+  if (VEF_PROTOCOL_6 <= ctx->protocol) {                    \
+    (result__)->type = VEF_RESULT_NOT_SET;                  \
+  }                                                         \
+  try {
 
 #define VDF_EXCEPTIONS_CATCH(result__)                      \
   }                                                         \
@@ -45,6 +49,14 @@
         snprintf((result__)->error_msg, VEF_MAX_ERROR_LEN,  \
                  "VDF threw an exception");                 \
       }                                                     \
+    }                                                       \
+  }                                                         \
+  if (VEF_PROTOCOL_6 <= ctx->protocol                       \
+      && VEF_RESULT_NOT_SET == (result__)->type) {          \
+    (result__)->type = VEF_RESULT_ERROR;                    \
+    if (nullptr != (result__)->error_msg) {                 \
+      snprintf((result__)->error_msg, VEF_MAX_ERROR_LEN,    \
+               "VDF did not set vef_return_value_type");    \
     }                                                       \
   }
 // clang-format on

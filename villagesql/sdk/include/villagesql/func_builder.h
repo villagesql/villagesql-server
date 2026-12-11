@@ -148,7 +148,10 @@ template <auto Func, size_t NumParams>
 struct V1PerArgWrapper {
   static void invoke(vef_context_t *ctx, vef_vdf_args_t *args,
                      vef_vdf_result_t *result) {
-    invoke_impl(ctx, args, result, std::make_index_sequence<NumParams>{});
+    VDF_EXCEPTIONS_TRY(result) {
+      invoke_impl(ctx, args, result, std::make_index_sequence<NumParams>{});
+    }
+    VDF_EXCEPTIONS_CATCH(result);
   }
 
  private:
@@ -180,37 +183,37 @@ struct FromStringWrapper {
     size_t length;
     bool failed = true;
 
-    VDF_EXCEPTIONS_TRY {
+    VDF_EXCEPTIONS_TRY(result) {
       failed = Func(result->bin_buf, result->max_bin_len, arg.str_value,
                     arg.str_len, &length);
+
+      // Exception was thrown; result reflects that to the caller.
+      if (VEF_RESULT_ERROR == result->type) return;
+
+      if (failed) {
+        result->type = VEF_RESULT_WARNING;
+        constexpr size_t kMaxInputDisplay = 64;
+        size_t display_len = arg.str_len;
+        const char *ellipsis = "";
+        if (display_len > kMaxInputDisplay) {
+          display_len = kMaxInputDisplay;
+          ellipsis = "...";
+        }
+        snprintf(result->error_msg, VEF_MAX_ERROR_LEN,
+                 "failed to parse string '%.*s%s'",
+                 static_cast<int>(display_len), arg.str_value, ellipsis);
+        return;
+      }
+
+      if (length == SIZE_MAX) {
+        result->type = VEF_RESULT_NULL;
+        return;
+      }
+
+      result->type = VEF_RESULT_VALUE;
+      result->actual_len = length;
     }
     VDF_EXCEPTIONS_CATCH(result);
-
-    // Exception was thrown; result reflects that to the caller.
-    if (VEF_RESULT_ERROR == result->type) return;
-
-    if (failed) {
-      result->type = VEF_RESULT_WARNING;
-      constexpr size_t kMaxInputDisplay = 64;
-      size_t display_len = arg.str_len;
-      const char *ellipsis = "";
-      if (display_len > kMaxInputDisplay) {
-        display_len = kMaxInputDisplay;
-        ellipsis = "...";
-      }
-      snprintf(result->error_msg, VEF_MAX_ERROR_LEN,
-               "failed to parse string '%.*s%s'", static_cast<int>(display_len),
-               arg.str_value, ellipsis);
-      return;
-    }
-
-    if (length == SIZE_MAX) {
-      result->type = VEF_RESULT_NULL;
-      return;
-    }
-
-    result->type = VEF_RESULT_VALUE;
-    result->actual_len = length;
   }
 };
 
@@ -225,17 +228,20 @@ struct ToStringWrapper {
       return;
     }
 
-    size_t to_length;
-    bool failed = Func(arg.bin_value, arg.bin_len, result->str_buf,
-                       result->max_str_len, &to_length);
+    VDF_EXCEPTIONS_TRY(result) {
+      size_t to_length;
+      bool failed = Func(arg.bin_value, arg.bin_len, result->str_buf,
+                         result->max_str_len, &to_length);
 
-    if (failed) {
-      result->type = VEF_RESULT_ERROR;
-      return;
+      if (failed) {
+        result->type = VEF_RESULT_ERROR;
+        return;
+      }
+
+      result->type = VEF_RESULT_VALUE;
+      result->actual_len = to_length;
     }
-
-    result->type = VEF_RESULT_VALUE;
-    result->actual_len = to_length;
+    VDF_EXCEPTIONS_CATCH(result);
   }
 };
 
