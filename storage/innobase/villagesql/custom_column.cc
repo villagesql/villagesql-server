@@ -88,7 +88,7 @@ bool Custom_column::alter_add_drop_with_extended_storage(
 bool Custom_column::supports_online(Alter_inplace_info *ha_alter_info,
                                     const TABLE *table,
                                     const dict_table_t *dict_table) {
-  // TODO(villagesql): Enable online DDL for column storage.
+  // TODO(villagesql-indexing): Enable online DDL for column storage.
   if (!dict_table->has_extended_storage &&
       !alter_add_drop_with_extended_storage(ha_alter_info, table)) {
     return true;
