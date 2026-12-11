@@ -75,6 +75,12 @@ in `veb_file.cc`):
   matches the server's current version; any older even version is rejected as
   obsolete.
 
+An extension at the current even version also needs
+`vsql_allow_preview_extensions` turned on, because the dev ABI has no stability
+between releases. See [preview/README.md](include/villagesql/preview/README.md).
+MTR turns it on by default, since most test extensions are built with the dev
+SDK.
+
 There is currently **no minimum-supported-version floor** — every odd version
 back to `VEF_PROTOCOL_1` is accepted.
 TODO(villagesql-beta): Define a minimum supported stable version and enforce it

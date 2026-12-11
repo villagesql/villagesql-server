@@ -32,7 +32,10 @@ get real usage and feedback while we still have room to change its shape.
 ## Enabling preview capabilities on the server
 
 Extensions that use any preview capability will not load unless the server
-has preview extensions enabled. The relevant system variable is:
+has preview extensions enabled. The same applies to any extension built
+against the dev SDK, because the dev ABI has no stability between releases.
+Extensions built against a released protocol (a `stable_sdk/` snapshot) load
+without it. The relevant system variable is:
 
 ```
 vsql_allow_preview_extensions
@@ -45,8 +48,11 @@ survives restart (the server rejects plain `SET GLOBAL = ON`):
 SET PERSIST vsql_allow_preview_extensions = ON;
 ```
 
-Once any preview extension is installed, the server will refuse to set this
-variable back to `OFF` until those extensions are uninstalled.
+Once any preview or dev extension is installed, the server will refuse to set
+this variable back to `OFF` until those extensions are uninstalled. As with
+any installed extension that cannot load, starting the server with the
+variable `OFF` while such an extension is installed fails, and the error log
+names the extension.
 
 ## How to use a preview capability
 

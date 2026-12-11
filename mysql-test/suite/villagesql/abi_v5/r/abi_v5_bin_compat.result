@@ -4,7 +4,12 @@ Found VillageSQL SDK paths
 # Verify VEB was created
 # Copy VEB to server's VEB directory
 # Install the extension
+# A released protocol needs no vsql_allow_preview_extensions, so it
+# is OFF for the install
+SET PERSIST vsql_allow_preview_extensions = OFF;
 INSTALL EXTENSION abi_v5_test;
+SET PERSIST vsql_allow_preview_extensions = ON;
+RESET PERSIST vsql_allow_preview_extensions;
 # Verify extension is installed
 SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS
 WHERE extension_name = 'abi_v5_test';

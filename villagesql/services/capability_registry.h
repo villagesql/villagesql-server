@@ -24,8 +24,8 @@
 
 class THD;
 
-// When false (default), loading an extension that declares any preview
-// capabilities fails with an error. Set to true to allow preview capabilities.
+// When false (default), loading an extension that needs it fails with an error
+// (see needs_preview_opt_in()). Set to true to allow such extensions.
 extern bool vsql_allow_preview_extensions;
 
 namespace villagesql::services {
@@ -87,16 +87,22 @@ void unregister_capability(const std::string &name);
 // Register all server built-in capabilities. Called once at server startup.
 void register_builtin_capabilities();
 
+// Whether loading this extension needs vsql_allow_preview_extensions. It does
+// when the extension is built against the dev ABI, which has no stability
+// between releases, or when it requires preview capabilities.
+bool needs_preview_opt_in(const vef_registration_t *reg);
+
 // Populate capabilities declared in a vef_registration_t for one extension.
 //
-// Called after vef_register() returns. For each entry in
-// reg->required_capabilities, looks up the (name, vtable_hash,
-// capability_config_hash) triple in the registry; on a match writes the
+// Called after vef_register() returns. First refuses the extension if it needs
+// vsql_allow_preview_extensions and the variable is OFF. Then, for each entry
+// in reg->required_capabilities, looks up the (name, vtable_hash,
+// capability_config_hash) triple in the registry. On a match, writes the
 // vtable pointer into the extension's vtable_dest slot and invokes the
 // capability's on_populate hook (if any).
 //
-// On failure, sets error_message to a description of what went wrong
-// (missing capability or ABI mismatch) and returns true.  Returns false
+// On failure, sets error_message to a description of what went wrong (opt-in
+// missing, missing capability or ABI mismatch) and returns true. Returns false
 // if all capabilities were satisfied.
 bool populate_capabilities(const PopulateContext &ctx,
                            const vef_registration_t *reg,

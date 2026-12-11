@@ -1608,9 +1608,9 @@ The following options may be given as the first argument:
  currently-installed version; pending_action rows remain
  intact.
  --vsql-allow-preview-extensions 
- Allow loading extensions that use preview capabilities.
- Preview capabilities are unstable and may change or be
- removed without notice.
+ Allow loading extensions built against the dev ABI or
+ that use preview capabilities. Both are unstable and may
+ change or be removed without notice.
  --wait-timeout=#    The number of seconds the server waits for activity on a
  connection before closing it
  --windowing-use-high-precision 

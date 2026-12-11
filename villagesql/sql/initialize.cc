@@ -155,16 +155,18 @@ static Sys_var_uint Sys_villagesql_vef_server_protocol(
     READ_ONLY NON_PERSIST GLOBAL_VAR(veb::vef_server_protocol_version),
     NO_CMD_LINE, VALID_RANGE(0, 255), DEFAULT(0), BLOCK_SIZE(1));
 
-static bool any_preview_extensions_installed() {
+// Returns the name of an installed extension that needs
+// vsql_allow_preview_extensions, or an empty string if there is none.
+static std::string installed_extension_needing_opt_in() {
   VictionaryClient &vclient = VictionaryClient::instance();
-  if (!vclient.is_initialized()) return false;
+  if (!vclient.is_initialized()) return {};
   auto guard = vclient.get_read_lock();
   for (const ExtensionDescriptor *desc :
        vclient.extension_descriptors().get_all_committed()) {
     const vef_registration_t *reg = desc->registration().registration;
-    if (reg != nullptr && reg->required_capability_count > 0) return true;
+    if (services::needs_preview_opt_in(reg)) return desc->extension_name();
   }
-  return false;
+  return {};
 }
 
 static bool check_allow_preview_extensions(sys_var *, THD *, set_var *var) {
@@ -186,12 +188,15 @@ static bool check_allow_preview_extensions(sys_var *, THD *, set_var *var) {
     // this requires making the check-and-set atomic with INSTALL EXTENSION,
     // e.g. by performing the assignment inside ON_UPDATE while holding the
     // VictionaryClient write lock (which INSTALL EXTENSION also holds).
-    // SET ... = OFF is rejected while any preview extensions are installed.
-    if (any_preview_extensions_installed()) {
+    // SET ... = OFF is rejected while an extension that needs the flag is
+    // installed.
+    const std::string name = installed_extension_needing_opt_in();
+    if (!name.empty()) {
       villagesql_error(
-          "Cannot set vsql_allow_preview_extensions = OFF while preview "
-          "extensions are installed. Uninstall all preview extensions first.",
-          MYF(0));
+          "Cannot set vsql_allow_preview_extensions = OFF while extension "
+          "'%s' is installed. It is built against the dev ABI or uses preview "
+          "capabilities. Uninstall it first.",
+          MYF(0), name.c_str());
       return true;
     }
   }
@@ -200,8 +205,9 @@ static bool check_allow_preview_extensions(sys_var *, THD *, set_var *var) {
 
 static Sys_var_bool Sys_vsql_allow_preview_extensions(
     "vsql_allow_preview_extensions",
-    "Allow loading extensions that use preview capabilities. Preview "
-    "capabilities are unstable and may change or be removed without notice.",
+    "Allow loading extensions built against the dev ABI or that use preview "
+    "capabilities. Both are unstable and may change or be removed without "
+    "notice.",
     GLOBAL_VAR(vsql_allow_preview_extensions), CMD_LINE(OPT_ARG),
     DEFAULT(false), NO_MUTEX_GUARD, NOT_IN_BINLOG,
     ON_CHECK(check_allow_preview_extensions), ON_UPDATE(nullptr), nullptr,
