@@ -1,0 +1,42 @@
+INSTALL EXTENSION vsql_test_only;
+# === Large parameter: binary form exceeds the 1024-byte default ===
+CREATE TABLE t_large (
+id INT PRIMARY KEY,
+val LARGE_BINARY_TYPE(2048) NOT NULL
+);
+INSERT INTO t_large VALUES (1, ''), (2, '');
+# SQL-callable to_binary VDF: the path the fix repairs.
+SELECT id, LENGTH(LARGE_BINARY_TYPE::to_binary(val)) AS blen
+FROM t_large ORDER BY id;
+id	blen
+1	2048
+2	2048
+# The bytes are the stored value: 2048 bytes of 0xAB in each row.
+SELECT id, LARGE_BINARY_TYPE::to_binary(val) = REPEAT(x'AB', 2048) AS matches
+FROM t_large ORDER BY id;
+id	matches
+1	1
+2	1
+# The same in a prepared statement, executed twice.
+PREPARE s FROM
+'SELECT LENGTH(LARGE_BINARY_TYPE::to_binary(val)) AS blen FROM t_large WHERE id = ?';
+SET @id = 1;
+EXECUTE s USING @id;
+blen
+2048
+EXECUTE s USING @id;
+blen
+2048
+DEALLOCATE PREPARE s;
+DROP TABLE t_large;
+# === Small parameter: ensure no regression on the short path ===
+CREATE TABLE t_small (
+id INT PRIMARY KEY,
+val LARGE_BINARY_TYPE(16) NOT NULL
+);
+INSERT INTO t_small VALUES (1, '');
+SELECT id, HEX(LARGE_BINARY_TYPE::to_binary(val)) AS bval FROM t_small;
+id	bval
+1	ABABABABABABABABABABABABABABABAB
+DROP TABLE t_small;
+UNINSTALL EXTENSION vsql_test_only;
