@@ -3,7 +3,8 @@
 # A type whose intrinsic default encodes to the wrong number of bytes is
 # rejected . Fixture: vsql_test_only exposes BAD_DEFAULT_LEN_TYPE,
 # whose intrinsic_default_str "SHORT" encodes to 2 bytes instead of
-# the declared persisted_length (4).
+# the declared persisted_length (4), and LONG_DEFAULT_TYPE, whose
+# 600-byte intrinsic_default_str fails to encode.
 #
 
 INSTALL EXTENSION vsql_test_only;
@@ -16,5 +17,10 @@ CREATE TABLE t (id INT PRIMARY KEY, v BAD_DEFAULT_LEN_TYPE);
 --echo # No table was created.
 SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES
 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't';
+
+--echo # An intrinsic default too long for the error message is shown only in
+--echo # part, so the expected length after it is not cut off.
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TABLE t (id INT PRIMARY KEY, v LONG_DEFAULT_TYPE);
 
 UNINSTALL EXTENSION vsql_test_only;

@@ -23,6 +23,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 struct MEM_ROOT;
 struct udf_func;
@@ -59,11 +60,12 @@ bool func_exists_locked(std::string_view ext_name, std::string_view func_name);
 
 // Find VDF by function name only (unqualified lookup).
 // Returns the FuncDescriptor if exactly one extension provides the function.
-// Sets *ambiguous_extensions to a comma-separated list if multiple found.
+// Sets *ambiguous_extensions to the names of the providing extensions if
+// multiple found.
 // Returns nullptr if not found or ambiguous.
-const FuncDescriptor *find_func_unqualified(std::string_view func_name,
-                                            MEM_ROOT &cleanup_scope,
-                                            std::string *ambiguous_extensions);
+const FuncDescriptor *find_func_unqualified(
+    std::string_view func_name, MEM_ROOT &cleanup_scope,
+    std::vector<std::string> *ambiguous_extensions);
 
 // Create a udf_func wrapper from a FuncDescriptor.
 // This creates a udf_func structure compatible with the existing UDF handling

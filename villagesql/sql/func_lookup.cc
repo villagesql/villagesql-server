@@ -88,9 +88,9 @@ bool func_exists(std::string_view ext_name, std::string_view func_name) {
   return func_exists_impl(ext_name, func_name, /*acquire_read_lock=*/true);
 }
 
-const FuncDescriptor *find_func_unqualified(std::string_view func_name,
-                                            MEM_ROOT &cleanup_scope,
-                                            std::string *ambiguous_extensions) {
+const FuncDescriptor *find_func_unqualified(
+    std::string_view func_name, MEM_ROOT &cleanup_scope,
+    std::vector<std::string> *ambiguous_extensions) {
   ambiguous_extensions->clear();
   if (func_name.empty()) {
     return nullptr;
@@ -112,10 +112,8 @@ const FuncDescriptor *find_func_unqualified(std::string_view func_name,
     return nullptr;
   }
   if (results.size() > 1) {
-    // Build list of extension names for error message
-    for (size_t i = 0; i < results.size(); i++) {
-      if (i > 0) ambiguous_extensions->append(", ");
-      ambiguous_extensions->append(results[i]->extension_name());
+    for (const auto *result : results) {
+      ambiguous_extensions->emplace_back(result->extension_name());
     }
     return nullptr;
   }
