@@ -372,12 +372,11 @@ std::optional<TypeDescriptor> build_type_descriptor_v5(
       no_custom, VEF_TYPE_CUSTOM, td->name, /*required=*/false, &error);
   if (error) return std::nullopt;
 
-  // Validate to_binary (optional; VDF only, no function pointer). The server
-  // does not call it itself; it is registered as a callable SQL function.
-  resolve_type_vdf(td->to_binary_vdf_name, nullptr, "to_binary_func",
-                   "to_binary_vdf_name", reg, td, type_name, extension_name, 1,
-                   custom_id, custom_name, VEF_TYPE_BINARY, nullptr,
-                   /*required=*/false, &error);
+  // Resolve to_binary (optional; VDF only, no function pointer).
+  const vef_func_desc_t *to_binary_vdf = resolve_type_vdf(
+      td->to_binary_vdf_name, nullptr, "to_binary_func", "to_binary_vdf_name",
+      reg, td, type_name, extension_name, 1, custom_id, custom_name,
+      VEF_TYPE_BINARY, nullptr, /*required=*/false, &error);
   if (error) return std::nullopt;
 
   // 3. Resolve int_to_params / resolve_params (VDF only, no function pointer).
@@ -480,6 +479,9 @@ std::optional<TypeDescriptor> build_type_descriptor_v5(
 
   if (from_binary_vdf != nullptr) {
     descriptor.set_from_binary_fn(EncodeFunction(from_binary_vdf));
+  }
+  if (to_binary_vdf != nullptr) {
+    descriptor.set_to_binary_fn(DecodeFunction(to_binary_vdf));
   }
 
   // 7. Set intrinsic default (VDF or string literal, mutually exclusive).

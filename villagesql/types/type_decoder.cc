@@ -44,6 +44,15 @@ TypeDecoder::TypeDecoder(const TypeContext &tc, MEM_ROOT &mem_root)
   } else {
     fn_ = op.fn();
   }
+
+  const std::optional<DecodeOp> &binary_op = tc.to_binary_op();
+  if (binary_op.has_value()) {
+    binary_call_.emplace(binary_op->vdf());
+    const auto &params = binary_op->parameters();
+    binary_call_->init(NoInitData{},
+                       TypeParameterSlice(params.count(), params.key_data(),
+                                          params.value_data()));
+  }
 }
 
 bool TypeDecoder::Init() {
@@ -92,6 +101,31 @@ DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out) {
     out->set(buffer_, decoded_length, &my_charset_utf8mb4_bin);
   }
 
+  return DecodeResult::kSuccess;
+}
+
+DecodeResult TypeDecoder::decode_binary(const uchar *data, size_t len,
+                                        String *out) {
+  assert(binary_call_.has_value());
+  auto r = binary_call_->invoke(BinarySlice{data, len},
+                                pointer_cast<uchar *>(buffer_), buffer_size_);
+  if (!r) {
+    last_error_msg_ = binary_call_->error_msg();
+    return DecodeResult::kInvalidData;
+  }
+
+  if (binary_call_->alt_binary_buf() != nullptr) {
+    // TODO(villagesql-general): support caller supplied buffers.
+    last_error_msg_ = "VDF provided unsupported alternate output buffer";
+    return DecodeResult::kExtensionError;
+  }
+
+  if (*r > buffer_size_) {
+    last_error_msg_ = "binary form exceeds max_decode_buffer_length";
+    return DecodeResult::kExtensionError;
+  }
+
+  out->set(buffer_, *r, &my_charset_bin);
   return DecodeResult::kSuccess;
 }
 

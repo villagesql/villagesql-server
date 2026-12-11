@@ -53,6 +53,8 @@ TypeContext::TypeContext(const TypeContextKey &key,
     hash_op_.emplace(*descriptor_->hash_fn(), key_.parameters());
   if (descriptor_->from_binary_fn().has_value())
     from_binary_op_.emplace(*descriptor_->from_binary_fn(), key_.parameters());
+  if (descriptor_->to_binary_fn().has_value())
+    to_binary_op_.emplace(*descriptor_->to_binary_fn(), key_.parameters());
 
   resolve_cached_values();
 }

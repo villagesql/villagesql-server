@@ -168,6 +168,7 @@ struct BinaryArg {
 //   IntResult    → invoke(args...)                    → std::optional<int64_t>
 //   StringResult → invoke(args..., char *, size_t)   → std::optional<size_t>
 //   CustomResult → invoke(args..., uchar *, size_t)  → std::optional<size_t>
+//   BinaryResult → invoke(args..., uchar *, size_t)  → std::optional<size_t>
 struct IntResult {
   using init_t = NoInitData;
 };
@@ -176,6 +177,9 @@ struct StringResult {
 };
 struct CustomResult {
   using init_t = TypeParameterSlice;
+};
+struct BinaryResult {
+  using init_t = NoInitData;
 };
 
 template <typename ResultTag, typename... ArgTags>
@@ -234,6 +238,9 @@ class SpecialVdfCall {
   // Alternate output buffer set by the VDF in the last CustomResult invoke(),
   // or nullptr if the VDF used the caller-provided buffer.
   const unsigned char *alt_bin_buf() const { return alt_bin_buf_; }
+  // Alternate output buffer set by the VDF in the last BinaryResult invoke(),
+  // or nullptr if the VDF used the caller-provided buffer.
+  const unsigned char *alt_binary_buf() const { return alt_binary_buf_; }
 
   // For IntResult: fills inputs, calls the VDF, returns the integer result.
   // Returns nullopt on error; error message available via error_msg().
@@ -292,6 +299,27 @@ class SpecialVdfCall {
     return result.actual_len;
   }
 
+  // For BinaryResult: fills inputs, calls the VDF writing into out_buf.
+  // Returns the actual output length on success, nullopt on error. A length
+  // above max_len means the result did not fit. Error message available via
+  // error_msg(). If the VDF returned an alternate buffer, alt_binary_buf() is
+  // non-null and holds the output instead.
+  template <typename RT = ResultTag,
+            std::enable_if_t<std::is_same_v<RT, BinaryResult>, int> = 0>
+  std::optional<size_t> invoke(typename ArgTags::cpp_t... args,
+                               unsigned char *out_buf, size_t max_len) {
+    fill_inputs(args...);
+    alt_binary_buf_ = nullptr;
+    vef_vdf_result_t result = {};
+    result.error_msg = error_msg_;
+    result.type = VEF_RESULT_VALUE;
+    result.binary_buf = out_buf;
+    result.max_binary_len = max_len;
+    result.alt_binary_buf = &alt_binary_buf_;
+    if (call_vdf(result)) return std::nullopt;
+    return result.actual_len;
+  }
+
  private:
   // Calls the VDF with a result the caller has already pointed at its own
   // buffers, then records the result type. Returns true when the VDF produced
@@ -338,6 +366,7 @@ class SpecialVdfCall {
   vef_return_value_type_t result_type_{VEF_RESULT_VALUE};
   char *alt_str_buf_{nullptr};
   unsigned char *alt_bin_buf_{nullptr};
+  unsigned char *alt_binary_buf_{nullptr};
 };
 
 }  // namespace villagesql
