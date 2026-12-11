@@ -1,0 +1,48 @@
+# CREATE INDEX over a table with both NULL and non-NULL vectors.
+#
+# A NULL key is neither inserted into the extension nor into the mapping
+# B-tree, so only the non-NULL rows are indexed and returned by a KNN scan.
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+--disable_query_log
+--disable_result_log
+SELECT vsql_knn_index_test.kvec_reset_counters();
+--enable_result_log
+--enable_query_log
+
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  v KVECTOR
+);
+INSERT INTO t VALUES
+  (1, '[1,0,0,0]'),
+  (2, NULL),
+  (3, '[0,1,0,0]'),
+  (4, NULL),
+  (5, '[2,0,0,0]');
+
+SET @base = vsql_knn_index_test.kvec_entry_count();
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+
+--echo # Only the 3 non-NULL rows are in the extension.
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+SELECT COUNT(*) FROM t;
+
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 10;
+
+--echo # NULL rows inserted after the build are not indexed either.
+INSERT INTO t VALUES (6, NULL), (7, '[3,0,0,0]');
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 10;
+
+--echo # A table of only NULL vectors builds an empty index.
+CREATE TABLE t_null (id INT PRIMARY KEY, v KVECTOR);
+INSERT INTO t_null VALUES (1, NULL), (2, NULL);
+CREATE INDEX idx_v ON t_null (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SELECT COUNT(*) FROM t_null;
+
+DROP TABLE t, t_null;
+UNINSTALL EXTENSION vsql_knn_index_test;

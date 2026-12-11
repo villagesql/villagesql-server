@@ -1,0 +1,31 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+c2 VARCHAR(100),
+c3 TEXT,
+v KVECTOR,
+c5 INT
+);
+SET @base = vsql_knn_index_test.kvec_entry_count();
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+# All 16 rows were indexed, with no false duplicate.
+SELECT COUNT(*) FROM t;
+COUNT(*)
+16
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+entries
+16
+# The 3 nearest neighbours of [1,0,0,0].
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 3;
+id
+1
+2
+3
+# The off-page columns are intact.
+SELECT id, LENGTH(c3) FROM t WHERE id IN (1, 16);
+id	LENGTH(c3)
+1	24576
+16	24576
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
