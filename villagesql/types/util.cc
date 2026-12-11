@@ -797,7 +797,14 @@ static String *EncodeByForm(Owner *owner, const String &from, ValueForm form,
     *given = value;
     encoded = encoder->encode(*value, outcome);
   }
-  if (encoded == nullptr) status = EncodeStatus::kBadValue;
+  if (encoded == nullptr) {
+    if (outcome.invalid_length) {
+      villagesql_error("%s", MYF(0), outcome.message);
+      status = EncodeStatus::kErrorRaised;
+    } else {
+      status = EncodeStatus::kBadValue;
+    }
+  }
   return encoded;
 }
 
