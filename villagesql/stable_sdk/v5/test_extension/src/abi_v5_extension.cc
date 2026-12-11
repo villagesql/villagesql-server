@@ -565,6 +565,14 @@ static void str_hex(vsql::StringArg in, vsql::StringResult out) {
   write_hex(reinterpret_cast<const unsigned char *>(v.data()), v.size(), out);
 }
 
+// bin_to_str returns its BINARY argument's bytes as a STRING result, valid
+// utf8mb4 or not.
+static void bin_to_str(vsql::BinaryArg in, vsql::StringResult out) {
+  if (in.is_null()) return out.set_null();
+  out.set(std::string_view(reinterpret_cast<const char *>(in.value().data()),
+                           in.value().size()));
+}
+
 // const_args: the prerun admits a NULL literal, which is typed STRING,
 // without admitting every STRING.
 static void int_or_null_sum_prerun(vsql::PrerunArgs args,
@@ -790,6 +798,11 @@ VEF_GENERATE_ENTRY_POINTS(
         .func(make_func<&str_hex>("str_hex")
                   .returns(STRING)
                   .param(STRING)
+                  .build())
+        .func(make_func<&bin_to_str>("bin_to_str")
+                  .returns(STRING)
+                  .param(BINARY)
+                  .max_result_length(64)
                   .build())
         .func(make_func<&int_or_null_sum>("int_or_null_sum")
                   .returns(INT)

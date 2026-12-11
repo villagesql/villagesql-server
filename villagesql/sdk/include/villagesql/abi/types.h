@@ -225,6 +225,8 @@ typedef enum : unsigned int {
                    //   may name the aggregate VDF the server uses to collect
                    //   many rows into one value of the type (RETURNING ...
                    //   INTO an array variable).
+                   // + A STRING result that is not valid utf8mb4 fails the
+                   //   statement; earlier protocols pass its bytes through.
 } vef_protocol_t;
 
 // This is the protocol version of these headers: the version the server

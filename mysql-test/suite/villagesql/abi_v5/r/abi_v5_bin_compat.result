@@ -201,6 +201,10 @@ SELECT NEGOTIATED_PROTOCOL FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
 WHERE EXTENSION_NAME = 'abi_v5_test';
 NEGOTIATED_PROTOCOL
 5
+# A protocol 5 STRING result that is not valid utf8mb4 passes through.
+SELECT HEX(abi_v5_test.bin_to_str(0x41FF)) AS h;
+h
+41FF
 UNINSTALL EXTENSION abi_v5_test;
 # Cleanup
 include/rpl/deprecated/show_binlog_events.inc
