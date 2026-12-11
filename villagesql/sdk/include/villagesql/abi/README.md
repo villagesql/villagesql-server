@@ -105,15 +105,16 @@ version must also read the text that earlier versions of the type wrote.
 ### SQL result collation
 
 Scalar and aggregate VDF STRING results use the fixed `utf8mb4_bin` collation,
-independent of argument and connection collations. This includes STRING-returning
-type-associated VDFs such as `TYPE::to_string`, as well as functions with mixed
-input collations or no text arguments. The server does not automatically convert
-the returned UTF-8 text back to an input's charset.
+independent of argument and connection collations. This includes
+STRING-returning type-associated VDFs such as `TYPE::to_string`, as well as
+functions with mixed input collations or no text arguments. The server does not
+automatically convert the returned UTF-8 text back to an input's charset.
 
 When `utf8mb4_bin` is used for comparison, case and accents are significant:
-`'A'` differs from `'a'`, and `'e'` differs from `'é'`. Trailing spaces are ignored
-in equality comparisons (`'a' = 'a '`), grouping, and DISTINCT. This does not
-remove spaces from the returned text. Trailing spaces remain significant in LIKE.
+`'A'` differs from `'a'`, and `'e'` differs from `'é'`. Trailing spaces are
+ignored in equality comparisons (`'a' = 'a '`), grouping, and DISTINCT. This
+does not remove spaces from the returned text. Trailing spaces remain
+significant in LIKE.
 
 The result has COERCIBLE derivation (4), the same collation precedence as a
 string literal. Normal MySQL collation aggregation still applies: for example,
@@ -132,12 +133,13 @@ Applying COLLATE to an argument does not select the VDF result's collation.
 ### Assignment and client conversion
 
 The result's internal charset is separate from its destination. MySQL converts
-text to an existing column's charset on assignment and to `character_set_results`
-when sending it to the client. Setting `character_set_results` to NULL or binary
-disables that client conversion. Extensions must still return UTF-8; they should
-not convert STRING results to the client's charset themselves. Characters that
-the destination charset cannot represent become `?` when sent to the client, and
-are rejected on column assignment in strict mode.
+text to an existing column's charset on assignment and to
+`character_set_results` when sending it to the client. Setting
+`character_set_results` to NULL or binary disables that client conversion.
+Extensions must still return UTF-8; they should not convert STRING results to
+the client's charset themselves. Characters that the destination charset cannot
+represent become `?` when sent to the client, and are rejected on column
+assignment in strict mode.
 
 CREATE TABLE AS SELECT inherits the expression's charset/collation unless
 overridden. Once stored, the value has column collation precedence rather than

@@ -1,6 +1,7 @@
 # Docker Development Environment for VillageSQL
 
-This Docker setup provides a containerized build and test environment for VillageSQL Server that **matches the GitHub Actions CI environment**.
+This Docker setup provides a containerized build and test environment for
+VillageSQL Server that **matches the GitHub Actions CI environment**.
 
 ## Quick Start
 
@@ -25,7 +26,8 @@ make -j$(getconf _NPROCESSORS_ONLN)
 - **Memory limit**: 16GB
 - **CPU limit**: 8 cores
 - **ccache**: Enabled for faster rebuilds (cached in Docker volume)
-- **NUMA disabled**: `-DHAVE_LIBNUMA=no` (Docker containers don't support NUMA syscalls)
+- **NUMA disabled**: `-DHAVE_LIBNUMA=no` (Docker containers don't support NUMA
+  syscalls)
 
 ## File Organization
 
@@ -44,9 +46,11 @@ make -j$(getconf _NPROCESSORS_ONLN)
 
 - **Build context**: Repository root (allows access to all source files)
 - **Source code**: Your local repository is mounted read-only at `/source`
-- **Build artifacts**: Stored in a Docker volume at `/build` (persists between runs)
+- **Build artifacts**: Stored in a Docker volume at `/build` (persists between
+  runs)
 - **ccache**: Stored in a Docker volume at `/root/.ccache` (speeds up rebuilds)
-- **Edit locally**: Use your IDE/editor on your host machine - changes are immediately visible in the container
+- **Edit locally**: Use your IDE/editor on your host machine - changes are
+  immediately visible in the container
 
 ## Common Commands
 
@@ -94,7 +98,8 @@ make -j4
 ccache -s
 ```
 
-**Note:** Adjust the number of parallel jobs based on available memory. With 8GB RAM, use `-j2` or `-j4`. With 16GB+, you can use `-j8` or more.
+**Note:** Adjust the number of parallel jobs based on available memory. With 8GB
+RAM, use `-j2` or `-j4`. With 16GB+, you can use `-j8` or more.
 
 ### Testing (inside container)
 
@@ -119,7 +124,8 @@ The following are pre-configured in the container:
 - `SOURCE_HOME=/source` - Your source code
 - `BUILD_HOME=/build` - Build directory
 - `MYSQLTEST_VARDIR=/build/mysql-test/var` - Test artifacts
-- `CMAKE_EXTRA_FLAGS=-DHAVE_LIBNUMA=no` - Additional cmake flags for Docker environment
+- `CMAKE_EXTRA_FLAGS=-DHAVE_LIBNUMA=no` - Additional cmake flags for Docker
+  environment
 
 ## Workflow
 
@@ -140,7 +146,11 @@ make -j$(getconf _NPROCESSORS_ONLN)
 ```
 
 ### NUMA-related errors during tests
-NUMA (Non-Uniform Memory Access) syscalls are not available in Docker containers. The container automatically sets `CMAKE_EXTRA_FLAGS=-DHAVE_LIBNUMA=no` to disable NUMA support at compile time. Always include `$CMAKE_EXTRA_FLAGS` in your cmake commands, or use the CI build script which handles this automatically.
+NUMA (Non-Uniform Memory Access) syscalls are not available in Docker
+containers. The container automatically sets
+`CMAKE_EXTRA_FLAGS=-DHAVE_LIBNUMA=no` to disable NUMA support at compile time.
+Always include `$CMAKE_EXTRA_FLAGS` in your cmake commands, or use the CI build
+script which handles this automatically.
 
 ### Image updates not taking effect
 ```bash

@@ -114,9 +114,9 @@ it.
 
 ## How the API and ABI Evolve Together
 
-Adding new functionality often requires modifying both the ABI and the API — that
-is, the functionality needs to talk to the server via the ABI, while exposing
-the functionality to the extension author.
+Adding new functionality often requires modifying both the ABI and the API —
+that is, the functionality needs to talk to the server via the ABI, while
+exposing the functionality to the extension author.
 
 But the API and ABI can also change independently:
 
@@ -143,12 +143,12 @@ tests (`mysql-test/suite/villagesql/abi_v1`, `.../abi_v3`, `.../abi_v5`),
 which build an older extension's source against the current dev SDK to catch
 source-level regressions.
 
-When you add a new member to one builder and reference it from `vef_register_impl`
-(or any other shared registration helper), you must **feature-detect** it rather
-than name it unconditionally. An `if constexpr` still has to compile its
-condition, so a bare `Ext::kNewMember` fails to compile for any builder that
-lacks the member — including the legacy builder and older frozen snapshots —
-which breaks the source-compat tests.
+When you add a new member to one builder and reference it from
+`vef_register_impl` (or any other shared registration helper), you must
+**feature-detect** it rather than name it unconditionally. An `if constexpr`
+still has to compile its condition, so a bare `Ext::kNewMember` fails to compile
+for any builder that lacks the member — including the legacy builder and older
+frozen snapshots — which breaks the source-compat tests.
 
 Use the `std::void_t` detection idiom already used in that file, then gate the
 use:

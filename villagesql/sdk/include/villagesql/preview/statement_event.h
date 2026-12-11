@@ -135,9 +135,9 @@ class StatementEventResult {
 // capability_config.
 //
 // Usage:
-//   static void slow_query_hook(const
-//   vsql::preview_statement_event::StatementEventArgs&,
-//                               vsql::preview_statement_event::StatementEventResult&);
+//   static void slow_query_hook(
+//       const vsql::preview_statement_event::StatementEventArgs&,
+//       vsql::preview_statement_event::StatementEventResult&);
 //
 //   static vsql::preview_statement_event::StatementEventCapability<
 //       VEF_STATEMENT_EVENT_POSTEXECUTE, &slow_query_hook> g_cap;

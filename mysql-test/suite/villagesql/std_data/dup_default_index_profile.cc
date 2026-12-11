@@ -59,7 +59,8 @@ static constexpr auto DEF_INDEX =
             .end<&ibc::dup_end>()
         .global()
             .capabilities(Index::Support::KNN)
-            .storage_props(Index::Storage::HAS_COLUMN_REF | Index::Storage::REF_LOOKUP)
+            .storage_props(Index::Storage::HAS_COLUMN_REF |
+                           Index::Storage::REF_LOOKUP)
         .build();
 // clang-format on
 
