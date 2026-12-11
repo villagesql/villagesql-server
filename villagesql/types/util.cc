@@ -2651,6 +2651,48 @@ String *ReadVdfValue(vef_type_id id, Item *arg, String *buffer) {
   return buffer;
 }
 
+void MaybeReportVdfResultTruncation(Item *item, Field *field,
+                                    type_conversion_status status) {
+  if (status != TYPE_WARN_TRUNCATED) return;
+  THD *thd = current_thd;
+  // Field::store() already reported the truncation.
+  if (thd->check_for_truncated_fields != CHECK_FIELD_IGNORE) return;
+  // Only internal temporary tables, the ones MySQL builds for a query
+  // (derived tables and CTEs included): a store into any other table reports
+  // its own truncations. table_category tells them apart:
+  // TABLE_CATEGORY_TEMPORARY for internal tables, and TABLE_CATEGORY_USER for
+  // user temporary tables.
+  if (field->table == nullptr ||
+      field->table->s->table_category != TABLE_CATEGORY_TEMPORARY) {
+    return;
+  }
+  // Walk the tree, including subqueries, to catch built-in functions and scalar
+  // subqueries sized from a VDF result, such as UPPER(vdf(...)). A truncation
+  // caused only by a classic UDF in the same expression is reported too; MySQL
+  // queries contain no VDFs, so none relies on the silent truncation.
+  const bool has_vdf =
+      WalkItem(item, enum_walk::SUBQUERY_PREFIX, [](Item *sub) {
+        if (sub->type() == Item::FUNC_ITEM &&
+            down_cast<Item_func *>(sub)->functype() == Item_func::UDF_FUNC) {
+          return down_cast<Item_udf_func *>(sub)->is_vdf();
+        }
+        if (sub->type() == Item::SUM_FUNC_ITEM &&
+            down_cast<Item_sum *>(sub)->sum_func() == Item_sum::UDF_SUM_FUNC) {
+          return down_cast<Item_udf_sum *>(sub)->is_vdf();
+        }
+        return false;
+      });
+  if (!has_vdf) return;
+  const ulong row = thd->get_stmt_da()->current_row_for_condition();
+  if (thd->is_strict_mode() && !thd->lex->is_ignore()) {
+    my_error(ER_DATA_TOO_LONG, MYF(0), field->field_name, row);
+  } else {
+    push_warning_printf(thd, Sql_condition::SL_WARNING, WARN_DATA_TRUNCATED,
+                        ER_THD(thd, WARN_DATA_TRUNCATED), field->field_name,
+                        row);
+  }
+}
+
 // Turns a varargs hook's answers into the expected-type array the two passes
 // consume. A type the hook named is looked up rather than trusted; an
 // argument the hook stayed silent about keeps the type it already carries.

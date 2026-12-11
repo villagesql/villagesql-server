@@ -22,7 +22,8 @@
 // declares a length above MAX_BLOB_WIDTH to exercise the server-side cap.
 // varargs_str_join uses both .varargs() and .max_result_length(200) together,
 // verifying that required_protocol() returns VEF_PROTOCOL_5 for the combined
-// case.
+// case. short_str declares .max_result_length(5) but returns as many characters
+// as asked for, so it can break its own declaration.
 
 #include <villagesql/vsql.h>
 
@@ -45,6 +46,16 @@ void unbounded_str_impl(IntArg n, StringResult out) {
     return;
   }
   out.set(std::string(static_cast<size_t>(n.value()), 'y'));
+}
+
+// short_str: declares max_result_length(5) but returns n characters, so it
+// can return more than it declared.
+void short_str_impl(IntArg n, StringResult out) {
+  if (n.is_null()) {
+    out.set_null();
+    return;
+  }
+  out.set(std::string(static_cast<size_t>(n.value()), 's'));
 }
 
 // huge_str: declares max_result_length far above MAX_BLOB_WIDTH (16777216) to
@@ -108,6 +119,11 @@ VEF_GENERATE_ENTRY_POINTS(
                   .returns(STRING)
                   .param(INT)
                   .max_result_length(1000)
+                  .build())
+        .func(make_func<&short_str_impl>("short_str")
+                  .returns(STRING)
+                  .param(INT)
+                  .max_result_length(5)
                   .build())
         .func(make_func<&unbounded_str_impl>("unbounded_str")
                   .returns(STRING)
