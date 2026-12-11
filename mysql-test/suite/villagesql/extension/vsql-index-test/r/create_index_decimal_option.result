@@ -26,9 +26,9 @@ t	CREATE TABLE `t` (
 DROP INDEX idx ON t;
 # M must be an integer, so a decimal is rejected, quoted or not
 CREATE INDEX idx ON t (a) USING EXTENDED(dummy_index_hnsw) WITH (M = '16.5');
-ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+ERROR HY000: Error parsing custom index options for index `idx`: M must be a positive integer <= 65536, got '16.5'
 CREATE INDEX idx ON t (a) USING EXTENDED(dummy_index_hnsw) WITH (M = 16.5);
-ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+ERROR HY000: Error parsing custom index options for index `idx`: M must be a positive integer <= 65536, got '16.5'
 # An integer is unchanged
 CREATE INDEX idx ON t (a) USING EXTENDED(dummy_index_hnsw) WITH (M = 16);
 SHOW CREATE TABLE t;

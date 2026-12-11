@@ -1,0 +1,115 @@
+# Purge of a deleted row must not touch a new row with the same primary key,
+# whether the insert commits or rolls back (column store, vsql_storage_test).
+# The test of the fix in #1696: it needs the debug point that #1696 adds.
+#
+# The last part rolls back an insert that reused a delete marked record, while
+# purge removes that record before the rollback frees the column values.
+
+
+--source include/have_debug.inc
+--source include/have_debug_sync.inc
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_storage_test;
+
+--let $rollback = 0
+while ($rollback < 2) {
+  --echo #
+  --echo # Insert committed: 0, rolled back: 1. Now $rollback
+  --echo #
+  CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
+    ENGINE=InnoDB;
+  INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
+
+  --echo # Delete a row while purge is stopped
+  SET GLOBAL innodb_purge_stop_now = ON;
+  DELETE FROM t1 WHERE id = 2;
+
+  --echo # Purge removes the record and waits before freeing its values
+  SET GLOBAL debug = '+d,villagesql_purge_clust_before_free';
+  SET GLOBAL innodb_purge_run_now = ON;
+  SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_removed';
+  SET GLOBAL debug = '-d,villagesql_purge_clust_before_free';
+
+  --echo # Insert the same primary key
+  START TRANSACTION;
+  INSERT INTO t1 VALUES (2, 21, '2222');
+  if ($rollback) {
+    ROLLBACK;
+  }
+  if (!$rollback) {
+    COMMIT;
+  }
+
+  --echo # Purge frees the values of the deleted row
+  SET DEBUG_SYNC = 'now SIGNAL purge_clust_continue';
+  --source include/wait_innodb_all_purged.inc
+  SET DEBUG_SYNC = 'RESET';
+
+  SELECT id, g, n FROM t1 ORDER BY id;
+  SELECT id, g FROM t1 FORCE INDEX (k_g) ORDER BY g;
+
+  --echo # Every row still has its value: an update frees each old one
+  UPDATE t1 SET n = '999';
+  SELECT id, n FROM t1 ORDER BY id;
+  CHECK TABLE t1;
+
+  DROP TABLE t1;
+  --inc $rollback
+}
+
+--echo #
+--echo # Rollback of an insert that reused a delete marked record. Purge removes
+--echo # the record before the rollback frees its values.
+--echo #
+CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
+  ENGINE=InnoDB;
+INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
+
+--source include/wait_innodb_all_purged.inc
+--echo # Delete a row while purge is stopped
+SET GLOBAL innodb_purge_stop_now = ON;
+DELETE FROM t1 WHERE id = 2;
+
+SET GLOBAL debug = '+d,villagesql_purge_clust_before_free';
+SET GLOBAL innodb_purge_run_now = ON;
+SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_removed';
+SET GLOBAL debug = '-d,villagesql_purge_clust_before_free';
+
+--connect (con1, localhost, root,,)
+--echo # Insert the same primary key, which reuses the delete marked record
+START TRANSACTION;
+INSERT INTO t1 VALUES (2, 21, '2222');
+
+--echo # The rollback restores the record, and waits before it frees the values
+SET SESSION debug = '+d,villagesql_rollback_before_free';
+--send ROLLBACK
+
+--connection default
+SET DEBUG_SYNC = 'now WAIT_FOR rollback_free_reached';
+
+--echo # Purge removes the record
+SET DEBUG_SYNC = 'now SIGNAL purge_clust_continue';
+--source include/wait_innodb_all_purged.inc
+
+--echo # The rollback finds the record removed
+SET DEBUG_SYNC = 'now SIGNAL rollback_free_continue';
+--connection con1
+--reap
+--disconnect con1
+
+--connection default
+SET DEBUG_SYNC = 'RESET';
+SELECT id, g, n FROM t1 ORDER BY id;
+SELECT id, g FROM t1 FORCE INDEX (k_g) ORDER BY g;
+
+--echo # Every row still has its value: an update frees each old one
+UPDATE t1 SET n = '999';
+SELECT id, n FROM t1 ORDER BY id;
+CHECK TABLE t1;
+
+DROP TABLE t1;
+
+UNINSTALL EXTENSION vsql_storage_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
