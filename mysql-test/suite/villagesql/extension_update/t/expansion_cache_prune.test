@@ -1,0 +1,52 @@
+# The startup sweep of the expansion cache removes old builds of an installed
+# extension. A build stays while anything may still load it. The current build
+# stays until a pending update is committed by a restart, and the target build
+# stays while the update is pending. Entries that are not {sha256}/ builds
+# are left alone.
+
+--source include/villagesql/internal_schema_test.inc
+
+INSTALL EXTENSION update_test VERSION '1.0.0';
+
+let MYSQLD_DATADIR = `SELECT @@datadir`;
+let V1_SHA = `SELECT veb_sha256 FROM villagesql.extensions
+              WHERE extension_name = 'update_test'`;
+
+--echo # Plant an old build and an entry that is not a build
+--perl
+use strict;
+my $ext_dir = "$ENV{MYSQLD_DATADIR}/.veb_expansion_cache/update_test";
+my $old = "$ext_dir/" . ('0123456789abcdef' x 4);
+mkdir($old) or die "Can't create $old: $!";
+mkdir("$ext_dir/not_a_build") or die "Can't create not_a_build: $!";
+EOF
+
+ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
+
+let V2_SHA = `SELECT JSON_UNQUOTE(JSON_EXTRACT(pending_action,
+                '\$.target_veb_sha256'))
+              FROM villagesql.extensions
+              WHERE extension_name = 'update_test'`;
+
+--echo # Before any restart, every entry is present
+--source include/villagesql/show_expansion_cache.inc
+
+--echo # Restart with the pending update skipped: both builds stay
+call mtr.add_suppression("--villagesql-skip-extension-updates is set");
+--let $restart_parameters = restart:--villagesql-skip-extension-updates
+--source include/restart_mysqld.inc
+
+SELECT extension_name, extension_version, pending_version
+  FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+--source include/villagesql/show_expansion_cache.inc
+
+--echo # Restart that applies the update: only the target build stays
+--let $restart_parameters =
+--source include/restart_mysqld.inc
+
+SELECT extension_name, extension_version, pending_version
+  FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+--source include/villagesql/show_expansion_cache.inc
+
+UNINSTALL EXTENSION update_test;
+--force-rmdir $MYSQLD_DATADIR/.veb_expansion_cache/update_test

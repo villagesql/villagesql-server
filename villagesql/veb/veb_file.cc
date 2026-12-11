@@ -17,10 +17,12 @@
 #include "villagesql/veb/veb_file.h"
 
 #include <fcntl.h>
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string_view>
@@ -1249,7 +1251,11 @@ bool load_installed_extensions(THD *thd) {
   VictionaryClient &victionary = VictionaryClient::instance();
   int row_count = -1;
   int success_count = 0;
-  std::set<std::string> installed_extensions;
+
+  // For each installed extension, the sha256 of every expansion the cache
+  // sweep keeps. The current build stays until a pending update is committed
+  // by this restart, and the target build stays while the update is pending.
+  std::map<std::string, std::set<std::string>> kept_expansions;
 
   // Collected during the main pass.
   //
@@ -1321,8 +1327,6 @@ bool load_installed_extensions(THD *thd) {
       const std::string &extension_name = entry->extension_name();
       const std::string &expected_version = entry->extension_version;
       const std::string &sha256 = entry->veb_sha256;
-
-      installed_extensions.insert(extension_name);
 
       // A pending action means we have an upgrade to perform. Decide
       // whether we can apply it this restart. If yes, load the target
@@ -1446,6 +1450,7 @@ bool load_installed_extensions(THD *thd) {
                  pending_applies_to_persist.back().key.extension_name() ==
                      extension_name);
           pending_applies_to_persist.pop_back();
+          staged_apply = false;
           LogVSQL(WARNING_LEVEL,
                   "Extension '%s' pending update to version '%s' not applied: "
                   "target .so failed to load. Falling back to current version "
@@ -1465,6 +1470,18 @@ bool load_installed_extensions(THD *thd) {
         }
       }
       success_count++;
+
+      // An applied update is committed below before the sweep runs, so only
+      // its target build stays. Otherwise the current build stays, and so
+      // does the target of an update that is still pending.
+      std::set<std::string> &keep = kept_expansions[extension_name];
+      if (staged_apply) {
+        keep.insert(sha_to_load);
+      } else {
+        keep.insert(sha256);
+        if (entry->has_pending_action())
+          keep.insert(entry->pending_action->target_veb_sha256());
+      }
     }
   }
 
@@ -1711,22 +1728,30 @@ bool load_installed_extensions(THD *thd) {
     }
   }
 
-  // Remove expansion-cache directories for extensions no longer installed.
-  // The cache is a fast path only -- nothing consults it as authoritative
-  // state -- so skipping cleanup on failure paths (which all return true
-  // and abort startup) is safe. The sweep is idempotent and authoritative:
-  // it walks every top-level directory in the cache and removes any not
-  // present in the installed_extensions set. Nothing is missed by skipped
-  // runs; whenever the operator does get a successful startup, the cache
-  // is fully reconciled in one pass.
-  cleanup_orphaned_expansion_directories(installed_extensions);
+  // Remove expansion-cache directories that no installed extension needs.
+  // The cache is a fast path only. Nothing consults it as authoritative
+  // state, so skipping cleanup on failure paths (which all return true and
+  // abort startup) is safe. The sweep is idempotent and authoritative. It
+  // walks every directory in the cache and removes any not named in
+  // kept_expansions. Nothing is missed by skipped runs. Whenever the operator
+  // does get a successful startup, the cache is fully reconciled in one pass.
+  cleanup_orphaned_expansion_directories(kept_expansions);
 
   return false;
 }
 
-// Remove every expansion staging directory inside {cache}/{name}/. Returns
-// how many were removed.
-static int remove_staging_dirs(const std::string &name_dir_path) {
+// True when an entry name has the form of a committed {sha256} expansion: 64
+// lowercase hex digits, as calculate_file_sha256 produces.
+static bool is_sha256_dir_name(const std::string &entry_name) {
+  return entry_name.size() == 64 && std::ranges::all_of(entry_name, [](char c) {
+           return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+         });
+}
+
+// Remove every staging directory inside {cache}/{name}/, and every {sha256}/
+// directory whose sha256 is not in `keep`. Returns how many were removed.
+static int remove_stale_expansion_dirs(const std::string &name_dir_path,
+                                       const std::set<std::string> &keep) {
   std::error_code ec;
   std::filesystem::directory_iterator it(name_dir_path, ec);
   if (ec) {
@@ -1739,22 +1764,24 @@ static int remove_staging_dirs(const std::string &name_dir_path) {
   for (const std::filesystem::directory_iterator end; it != end;
        it.increment(ec)) {
     std::string entry_name = it->path().filename().string();
-    if (!is_staging_dir_name(entry_name)) continue;
+    const bool is_staging = is_staging_dir_name(entry_name);
+    if (!is_staging &&
+        (!is_sha256_dir_name(entry_name) || keep.contains(entry_name)))
+      continue;
 
-    char staging_path_buf[FN_REFLEN];
-    fn_format(staging_path_buf, entry_name.c_str(), name_dir_path.c_str(), "",
-              0);
+    char stale_path_buf[FN_REFLEN];
+    fn_format(stale_path_buf, entry_name.c_str(), name_dir_path.c_str(), "", 0);
 
-    LogVSQL(INFORMATION_LEVEL, "Removing stale expansion staging directory: %s",
-            staging_path_buf);
+    LogVSQL(INFORMATION_LEVEL, "Removing stale expansion %s directory: %s",
+            is_staging ? "staging" : "build", stale_path_buf);
     std::error_code remove_ec;
-    std::filesystem::remove_all(staging_path_buf, remove_ec);
+    std::filesystem::remove_all(stale_path_buf, remove_ec);
     if (!remove_ec) {
       removed_count++;
     } else {
       LogVSQL(WARNING_LEVEL,
-              "Failed to remove staging directory: %s (error: %s)",
-              staging_path_buf, remove_ec.message().c_str());
+              "Failed to remove stale expansion directory: %s (error: %s)",
+              stale_path_buf, remove_ec.message().c_str());
     }
   }
 
@@ -1762,7 +1789,7 @@ static int remove_staging_dirs(const std::string &name_dir_path) {
 }
 
 void cleanup_orphaned_expansion_directories(
-    const std::set<std::string> &installed_extensions) {
+    const std::map<std::string, std::set<std::string>> &kept_expansions) {
   LogVSQL(INFORMATION_LEVEL, "Cleaning up orphaned expansion directories");
 
   std::string expanded_base_path = get_expansion_cache_base_path();
@@ -1803,7 +1830,8 @@ void cleanup_orphaned_expansion_directories(
     }
 
     // If extension is not installed, remove entire {name}/ directory
-    if (!installed_extensions.contains(extension_name)) {
+    auto kept = kept_expansions.find(extension_name);
+    if (kept == kept_expansions.end()) {
       LogVSQL(INFORMATION_LEVEL, "Removing orphaned expansion directory: %s",
               name_dir_path.c_str());
 
@@ -1819,9 +1847,9 @@ void cleanup_orphaned_expansion_directories(
       continue;
     }
 
-    // The extension is installed, so its {name}/ directory stays. Sweep any
-    // staging directories inside it.
-    removed_count += remove_staging_dirs(name_dir_path);
+    // The extension is installed, so its {name}/ directory stays. Sweep the
+    // staging directories and the builds it no longer needs.
+    removed_count += remove_stale_expansion_dirs(name_dir_path, kept->second);
   }
 
   if (removed_count > 0) {
