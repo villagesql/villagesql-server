@@ -77,7 +77,7 @@ SELECT id, val FROM t1 ORDER BY id;
 ERROR HY000: Invalid value in column 'val' of type 'vsql_test_only.FAULT_BLOB' at row 1: check server log for details
 # Verify the failure was logged
 VillageSQL: Invalid value in column 'val' of type 'vsql_test_only.FAULT_BLOB' at row 1 (value: DECODE_FAIL\x00\x00\x00\x00\x00): failed to decode value
-# index created in background: no client error, only log/stderr
+# CREATE INDEX sorts with the throwing compare
 CREATE INDEX idx_compare_throw ON t1 (val, id);
 Warnings:
 Error	3219	compare VDF 'FAULT_BLOB::compare' returned error: VDF threw an exception (fault_blob_compare throw)
