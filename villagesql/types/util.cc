@@ -123,7 +123,7 @@ static bool CheckFieldLengthMatchesType(const Field *field,
   return false;
 }
 
-bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
+static bool InjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
   if (should_assert_if_null(thd)) {
     LogVSQL(ERROR_LEVEL, "thd is null in MaybeInjectCustomType");
     return true;
@@ -236,6 +236,12 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
 
   field->set_type_context(tc);
   return CheckFieldLengthMatchesType(field, tc);
+}
+
+bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
+  if (InjectCustomType(thd, share, field)) return true;
+  if (field->has_type_context()) share.has_custom_columns = true;
+  return false;
 }
 
 bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
