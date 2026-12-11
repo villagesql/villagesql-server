@@ -437,9 +437,12 @@ void Sql_cmd_truncate_table::cleanup_temporary(THD *thd, handlerton *hton,
   /* Temporary table was closed and needs to be reopened. */
   assert(*tdef_holder_ptr);
   assert(saved_path.length() > 0);
-  TABLE *new_table =
+  // VillageSQL: a debug point makes the reopen fail.
+  TABLE *new_table = DBUG_EVALUATE_IF(
+      "villagesql_truncate_tmp_reopen_fail",
+      (my_error(ER_UNKNOWN_ERROR, MYF(0)), nullptr),
       open_table_uncached(thd, saved_path.c_str(), table_ref.db,
-                          table_ref.table_name, true, true, **tdef_holder_ptr);
+                          table_ref.table_name, true, true, **tdef_holder_ptr));
   if (new_table == nullptr) {
     // Not checking return value since we are cleaning up after a
     // failed open

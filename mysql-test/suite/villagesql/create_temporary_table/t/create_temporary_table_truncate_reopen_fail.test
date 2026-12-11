@@ -1,0 +1,18 @@
+# When TRUNCATE TABLE cannot reopen a temporary table, the table is dropped
+# and its custom column types are released, so UNINSTALL succeeds.
+
+--source include/have_debug.inc
+--source include/villagesql/install_complex_extension.inc
+
+CREATE TEMPORARY TABLE tt (id INT, c COMPLEX);
+INSERT INTO tt VALUES (1, '(1,2)');
+
+SET SESSION debug = '+d,villagesql_truncate_tmp_reopen_fail';
+--error ER_UNKNOWN_ERROR
+TRUNCATE TABLE tt;
+SET SESSION debug = '-d,villagesql_truncate_tmp_reopen_fail';
+
+--error ER_NO_SUCH_TABLE
+SELECT * FROM tt;
+
+UNINSTALL EXTENSION vsql_complex;
