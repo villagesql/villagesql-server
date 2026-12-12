@@ -111,6 +111,33 @@ UpdatePreCheckResult check_retained_types_storage_length(
   return ok();
 }
 
+// Reject if a type retained across the update turns binary_primary on or off.
+// The flag decides what a value in the binary charset means on input (a
+// parameter bound as bytes, a _binary string, a dump written with --hex-blob)
+// and which form clients get, so flipping it changes what existing
+// applications and dumps mean for the type.
+//
+// `target_binary_primary` maps each type name declared by the new version's
+// VEB to its binary_primary.
+UpdatePreCheckResult check_retained_types_binary_primary(
+    const UpdatePreCheckInput &current,
+    const std::unordered_map<std::string, bool> &target_binary_primary) {
+  for (const auto &c : current.current_types) {
+    auto it = target_binary_primary.find(c.type_name);
+    if (it == target_binary_primary.end()) continue;  // dropped
+    if (it->second == c.binary_primary) continue;
+    char buf[512];
+    std::snprintf(buf, sizeof(buf),
+                  "Cannot update extension '%s': type '%s' %s binary_primary. "
+                  "Values in the binary charset and the form clients get "
+                  "would change meaning.",
+                  current.extension_name.c_str(), c.type_name.c_str(),
+                  it->second ? "turns on" : "turns off");
+    return fail(buf);
+  }
+  return ok();
+}
+
 // Reject if a type present in the current registration is absent from the
 // target registration AND still has dependent columns or SP params.
 //
@@ -286,6 +313,7 @@ UpdatePreCheckResult RunUpdatePreCheck(const UpdatePreCheckInput &input) {
   // that does not parse would fail at restart, so it fails here.
   std::unordered_set<std::string> target_index_type_names;
   std::unordered_set<std::string> target_profile_names;
+  std::unordered_map<std::string, bool> target_binary_primary;
   UpdatePreCheckResult params_result = ok();
   {
     std::string parse_error;
@@ -309,6 +337,9 @@ UpdatePreCheckResult RunUpdatePreCheck(const UpdatePreCheckInput &input) {
     for (const auto &ip : preview->index_profiles) {
       target_profile_names.insert(ip.profile_name());
     }
+    for (const auto &td : validated->types) {
+      target_binary_primary[td.type_name()] = td.binary_primary();
+    }
     // Calls into the target, so it runs before the unload below.
     params_result = check_column_type_parameters(input, validated->types);
   }
@@ -321,6 +352,9 @@ UpdatePreCheckResult RunUpdatePreCheck(const UpdatePreCheckInput &input) {
   UpdatePreCheckResult r;
 
   r = check_retained_types_storage_length(input, target_lengths);
+  if (!r.ok) return r;
+
+  r = check_retained_types_binary_primary(input, target_binary_primary);
   if (!r.ok) return r;
 
   r = check_dropped_types_have_no_dependents(input, target_type_names);
@@ -371,6 +405,7 @@ void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
     s.persisted_length = td->persisted_length();
     s.max_persisted_length = td->max_persisted_length();
     s.variable_length = td->is_variable_length();
+    s.binary_primary = td->binary_primary();
     input->current_types.push_back(std::move(s));
   }
 

@@ -704,6 +704,15 @@ static void ReportNoBinaryForm(const TypeContext &tc) {
       MYF(0), tc.qualified_name().c_str());
 }
 
+// Raise the error for a string in a text charset given to a type whose binary
+// form is primary. Such a type reads a string only as its binary form, so text
+// goes in only through TYPE::from_string(), as for MySQL's VECTOR.
+static void ReportTextForBinaryPrimary(const TypeContext &tc) {
+  villagesql_error(
+      "Type '%s' takes its binary form; to give text, use %s::from_string()",
+      MYF(0), tc.qualified_name().c_str(), tc.type_name().c_str());
+}
+
 // How an error message shows a value: a value in the binary charset as the hex
 // literal that writes it, so it cannot be mistaken for text; any other value as
 // MySQL shows a string. As in MySQL's own messages, a long value shows only its
@@ -723,7 +732,10 @@ static ErrConvString ErrValue(const String &value) {
 // bytes themselves; a value is read from its binary form otherwise only through
 // TYPE::from_binary(). Any other value is text, also in the binary charset: a
 // _binary string, a literal under SET NAMES binary, a parameter bound as a BLOB
-// and a VARBINARY column all carry text from clients that send it so.
+// and a VARBINARY column all carry text from clients that send it so. A type
+// whose binary form is its primary form (TypeDescriptor::binary_primary())
+// reads every value in the binary charset as its binary form instead, and
+// rejects a value in any other charset (EncodeByForm()).
 enum class ValueForm { kText, kBinary };
 
 // After the warning or error for a bad value of tc's type, push a note naming
@@ -734,7 +746,8 @@ enum class ValueForm { kText, kBinary };
 static void NoteBinaryFormHint(const TypeContext &tc, const String &value,
                                ValueForm form) {
   if (form != ValueForm::kText || !InBinaryCharset(value) ||
-      !ReadsBinaryForm(tc) || !tc.from_binary_op().has_value()) {
+      !ReadsBinaryForm(tc) || !tc.from_binary_op().has_value() ||
+      tc.descriptor()->binary_primary()) {
     return;
   }
   push_warning_printf(current_thd, Sql_condition::SL_NOTE,
@@ -746,8 +759,11 @@ static void NoteBinaryFormHint(const TypeContext &tc, const String &value,
 
 // Encode from for owner's custom type, an Item or a Field, in the given form:
 // the binary form with the type's encode from it when the type reads that form
-// (ReadsBinaryForm()), any other value converted to utf8mb4 first. Text in the
-// binary charset must be valid UTF-8, and is never read as the binary form.
+// (ReadsBinaryForm()), any other value converted to utf8mb4 first. For a type
+// whose binary form is primary (TypeDescriptor::binary_primary()), a value in
+// the binary charset is the binary form and a value in any other charset is an
+// error; for any other type a value in the binary charset is text, must be
+// valid UTF-8, and is never read as the binary form.
 // Returns the encoded String*, or nullptr with status saying why, and outcome
 // how the encode itself ended. *given is set to the value the type was given,
 // held in from or *converted, so an error message can quote the value as the
@@ -762,11 +778,20 @@ static String *EncodeByForm(Owner *owner, const String &from, ValueForm form,
     status = EncodeStatus::kOom;  // my_error already called
     return nullptr;
   }
-  const bool reads_binary_form = ReadsBinaryForm(*owner->get_type_context());
+  const TypeContext &tc = *owner->get_type_context();
+  const bool reads_binary_form = ReadsBinaryForm(tc);
+  if (form == ValueForm::kText && tc.descriptor()->binary_primary()) {
+    if (!InBinaryCharset(from)) {
+      ReportTextForBinaryPrimary(tc);
+      status = EncodeStatus::kErrorRaised;
+      return nullptr;
+    }
+    form = ValueForm::kBinary;
+  }
   String *encoded;
   if (form == ValueForm::kBinary && reads_binary_form) {
     if (!encoder->has_binary_encode()) {
-      ReportNoBinaryForm(*owner->get_type_context());
+      ReportNoBinaryForm(tc);
       status = EncodeStatus::kErrorRaised;
       return nullptr;
     }
@@ -1095,14 +1120,47 @@ bool InjectAndEncodeCustomType(Item *item, const TypeContext &tc) {
   return false;
 }
 
+// Append binary as a hex literal, as Item_hex_string::print does: "0x...", or
+// X'' when empty, which "0x" alone would not parse as.
+static bool AppendHexLiteral(const String &binary, String *out) {
+  if (binary.length() == 0) return out->append(STRING_WITH_LEN("X''"));
+  const size_t start = out->length();
+  const size_t hex_len = binary.length() * 2;
+  if (out->reserve(2 + hex_len + 1)) return true;  // my_error already called
+  out->append(STRING_WITH_LEN("0x"));
+  bin_to_hex_str(out->ptr() + start + 2, hex_len + 1, binary.ptr(),
+                 binary.length());
+  out->length(start + 2 + hex_len);
+  return false;
+}
+
+bool CustomValueToHexLiteral(const Field *field, String *value) {
+  // In the binary charset means in the binary form (PrimaryFormCharset()).
+  if (!field->has_type_context() || value->charset() != &my_charset_bin) {
+    return false;
+  }
+  String hex;
+  if (AppendHexLiteral(*value, &hex) || value->copy(hex)) value->length(0);
+  return true;
+}
+
 void PrintEncodedLiteral(const TypeContext &tc, const String &encoded,
                          enum_query_type query_type, String *out) {
-  out->append('\'');
   String decoded;
   if (DecodeStringUncached(tc, encoded, &decoded)) {
     //  TODO(villagesql-general): Make this error observable.
-    out->append("<error decoding value>");
-  } else if (query_type & QT_TO_SYSTEM_CHARSET) {
+    out->append("'<error decoding value>'");
+    return;
+  }
+  // In the binary charset means in the binary form (PrimaryFormCharset()).
+  if (decoded.charset() == &my_charset_bin) {
+    if (AppendHexLiteral(decoded, out)) {
+      out->append("'<error decoding value>'");
+    }
+    return;
+  }
+  out->append('\'');
+  if (query_type & QT_TO_SYSTEM_CHARSET) {
     // Escaped and converted as Item_string::print does for a literal without
     // an introducer.
     convert_and_print(&decoded, out, system_charset_info);
@@ -1347,14 +1405,15 @@ bool CanStoreInCustomField(const Item *item, const Field *field) {
 
 // Report that a value of custom type tc, shown as value, cannot be stored in
 // field without an explicit conversion.
-static void ReportTypeMismatch(const TypeContext &tc, const char *value,
+static void ReportTypeMismatch(const TypeContext &tc, const String &value,
                                const Field *field) {
   // Reading the value failed and has already reported why.
   if (current_thd->is_error()) return;
+  const ErrConvString errmsg = ErrValue(value);
   villagesql_error(
       "Type mismatch. Use explicit conversion of %s value '%s' for column "
       "'%s' at row %ld",
-      MYF(0), tc.type_name().c_str(), value, field->field_name,
+      MYF(0), tc.type_name().c_str(), errmsg.ptr(), field->field_name,
       current_thd->get_stmt_da()->current_row_for_condition());
 }
 
@@ -1368,7 +1427,7 @@ type_conversion_status StoreCustomValueInNonCustomField(Item *item,
   if (value == nullptr) {
     return set_field_to_null_with_conversions(field, no_conversions);
   }
-  ReportTypeMismatch(*item->get_type_context(), value->c_ptr_safe(), field);
+  ReportTypeMismatch(*item->get_type_context(), *value, field);
   return TYPE_ERR_BAD_VALUE;
 }
 
@@ -1523,7 +1582,7 @@ bool TryCopyCustomTypeField(const Field *from, Field *to) {
     StringBuffer<MAX_FIELD_WIDTH> result(from->charset());
     result.length(0U);
     from->val_external_str(&result);
-    ReportTypeMismatch(*from->get_type_context(), result.c_ptr_safe(), to);
+    ReportTypeMismatch(*from->get_type_context(), result, to);
     return false;
   }
   if (CopyCustomToCustomField(from, to)) {

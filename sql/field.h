@@ -1613,10 +1613,7 @@ class Field {
 
   virtual const CHARSET_INFO *charset() const { return &my_charset_bin; }
 
-  const CHARSET_INFO *charset_for_protocol() const {
-    if (has_type_context()) return &my_charset_utf8mb4_bin;
-    return binary() ? &my_charset_bin : charset();
-  }
+  const CHARSET_INFO *charset_for_protocol() const;
   virtual const CHARSET_INFO *sort_charset() const { return charset(); }
   virtual bool has_charset() const { return false; }
   /*

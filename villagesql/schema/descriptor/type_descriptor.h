@@ -298,6 +298,12 @@ class TypeDescriptor {
     collect_aggregate_name_ = std::move(name);
   }
 
+  // Whether the type's binary form is its primary form
+  // (vef_type_desc_t::binary_primary, VEF_PROTOCOL_6). Such a type has an
+  // encode from and a decode to its binary form.
+  bool binary_primary() const { return binary_primary_; }
+  void set_binary_primary(bool value) { binary_primary_ = value; }
+
   // Returns the storage interface for this type, or nullopt if the type does
   // not manage its own column storage.
   const std::optional<StorageInterface> &storage_intf() const {
@@ -345,6 +351,9 @@ class TypeDescriptor {
 
   // Collect aggregate VDF name (empty = none). See collect_aggregate_name().
   std::string collect_aggregate_name_;
+
+  // See binary_primary().
+  bool binary_primary_{false};
 };
 
 // TableTraits specialization for TypeDescriptor.

@@ -1759,22 +1759,29 @@ static villagesql::TypeDescriptor make_pair_desc(size_t max_decode_len) {
       villagesql::CompareFunction(dummy_compare));
 }
 
-TEST_F(TypeContextTest, NoToBinaryMeansNoBinaryDecode) {
+TEST_F(TypeContextTest, NotBinaryPrimaryDecodesToText) {
+  static auto fd = make_to_binary_fd("PAIR::to_binary", &reverse_to_binary_vdf);
   villagesql::TypeDescriptor desc = make_pair_desc(16);
+  desc.set_to_binary_fn(villagesql::DecodeFunction(&fd));
   villagesql::TypeContext ctx = make_context(
       villagesql::TypeContextKey("PAIR", "test_ext", "1.0.0"), &desc);
-  EXPECT_FALSE(ctx.to_binary_op().has_value());
 
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 512);
   villagesql::TypeDecoder decoder(ctx, mem_root);
   ASSERT_FALSE(decoder.Init());
-  EXPECT_FALSE(decoder.has_binary_decode());
+
+  const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
+  String out;
+  ASSERT_EQ(decoder.decode(stored, sizeof(stored), &out),
+            villagesql::DecodeResult::kSuccess);
+  EXPECT_EQ(out.charset(), &my_charset_utf8mb4_bin);
 }
 
-TEST_F(TypeContextTest, ToBinaryDecodesToBinaryCharset) {
+TEST_F(TypeContextTest, BinaryPrimaryDecodesToBinaryForm) {
   static auto fd = make_to_binary_fd("PAIR::to_binary", &reverse_to_binary_vdf);
   villagesql::TypeDescriptor desc = make_pair_desc(16);
   desc.set_to_binary_fn(villagesql::DecodeFunction(&fd));
+  desc.set_binary_primary(true);
   villagesql::TypeContext ctx = make_context(
       villagesql::TypeContextKey("PAIR", "test_ext", "1.0.0"), &desc);
   ASSERT_TRUE(ctx.to_binary_op().has_value());
@@ -1783,11 +1790,10 @@ TEST_F(TypeContextTest, ToBinaryDecodesToBinaryCharset) {
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 512);
   villagesql::TypeDecoder decoder(ctx, mem_root);
   ASSERT_FALSE(decoder.Init());
-  ASSERT_TRUE(decoder.has_binary_decode());
 
   const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
   String out;
-  ASSERT_EQ(decoder.decode_binary(stored, sizeof(stored), &out),
+  ASSERT_EQ(decoder.decode(stored, sizeof(stored), &out),
             villagesql::DecodeResult::kSuccess);
   EXPECT_EQ(out.charset(), &my_charset_bin);
   ASSERT_EQ(out.length(), 4u);
@@ -1799,6 +1805,7 @@ TEST_F(TypeContextTest, ToBinaryOverrunIsExtensionError) {
       make_to_binary_fd("PAIR::to_binary", &over_reporting_to_binary_vdf);
   villagesql::TypeDescriptor desc = make_pair_desc(8);
   desc.set_to_binary_fn(villagesql::DecodeFunction(&fd));
+  desc.set_binary_primary(true);
   villagesql::TypeContext ctx = make_context(
       villagesql::TypeContextKey("PAIR", "test_ext", "1.0.0"), &desc);
 
@@ -1808,7 +1815,7 @@ TEST_F(TypeContextTest, ToBinaryOverrunIsExtensionError) {
 
   const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
   String out;
-  EXPECT_EQ(decoder.decode_binary(stored, sizeof(stored), &out),
+  EXPECT_EQ(decoder.decode(stored, sizeof(stored), &out),
             villagesql::DecodeResult::kExtensionError);
   EXPECT_NE(strstr(decoder.last_error_msg(), "max_decode_buffer_length"),
             nullptr);

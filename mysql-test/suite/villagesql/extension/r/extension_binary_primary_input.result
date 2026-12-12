@@ -1,0 +1,136 @@
+INSTALL EXTENSION vsql_binary_type_test;
+CREATE TABLE t (id INT PRIMARY KEY, v BVECTOR);
+# Text, through from_string
+INSERT INTO t VALUES (1, BVECTOR::from_string('[1.5,2,3.25,4]'));
+# A hex literal
+INSERT INTO t VALUES (2, 0x0000C03F000000400000504000008040);
+# A _binary string, quoted and of hex digits
+INSERT INTO t VALUES (3, _binary 0x0000C03F000000400000504000008040);
+INSERT INTO t VALUES (4, _binary X'0000C03F000000400000504000008040');
+# A prepared-statement parameter bound as bytes
+PREPARE s FROM 'INSERT INTO t VALUES (?, ?)';
+SET @id = 5, @v = 0x0000C03F000000400000504000008040;
+EXECUTE s USING @id, @v;
+SET @id = 6, @v = CAST(0x0000C03F000000400000504000008040 AS BINARY);
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+# A VARBINARY column
+CREATE TABLE b (id INT PRIMARY KEY, v VARBINARY(16));
+INSERT INTO b VALUES (7, 0x0000C03F000000400000504000008040);
+INSERT INTO t SELECT id, v FROM b;
+DROP TABLE b;
+# LOAD DATA ... CHARACTER SET binary
+SELECT 8, 0x0000C03F000000400000504000008040 INTO OUTFILE 'MYSQLTEST_VARDIR/tmp/binary_primary_input.dat';
+LOAD DATA INFILE 'MYSQLTEST_VARDIR/tmp/binary_primary_input.dat' INTO TABLE t CHARACTER SET binary (id, v);
+SELECT id, BVECTOR::to_string(v) AS v FROM t ORDER BY id;
+id	v
+1	[1.5,2,3.25,4]
+2	[1.5,2,3.25,4]
+3	[1.5,2,3.25,4]
+4	[1.5,2,3.25,4]
+5	[1.5,2,3.25,4]
+6	[1.5,2,3.25,4]
+7	[1.5,2,3.25,4]
+8	[1.5,2,3.25,4]
+# A comparison and a function argument
+SELECT id FROM t WHERE v = _binary 0x0000C03F000000400000504000008040
+ORDER BY id LIMIT 1;
+id
+1
+SELECT bvector_l2(_binary 0x0000C03F000000400000504000008040,
+BVECTOR::from_string('[1.5,2,3.25,5]')) AS d;
+d
+1
+# A parameter bound as bytes, as a function argument, is not prepared
+# again on EXECUTE
+PREPARE s FROM 'SELECT id, bvector_l2(v, ?) AS d FROM t WHERE id = 1';
+SET @q = 0x0000C03F000000400000504000008040;
+EXECUTE s USING @q;
+id	d
+1	0
+SET @q = 0x0000C03F000000400000504000000000;
+EXECUTE s USING @q;
+id	d
+1	4
+SET @q = 0x0000C03F00000040000050400000C040;
+EXECUTE s USING @q;
+id	d
+1	2
+reprepares
+0
+DEALLOCATE PREPARE s;
+# A user variable in the binary charset, stored from a procedure called
+# twice
+CREATE PROCEDURE p(i INT, q VARBINARY(16))
+BEGIN
+SET @q = q;
+INSERT INTO t VALUES (i, @q);
+END|
+CALL p(9, 0x0000C03F000000400000504000008040);
+CALL p(10, 0x0000C03F000000400000504000000000);
+DROP PROCEDURE p;
+# A procedure's local variable is not converted implicitly, as for any
+# custom type
+CREATE PROCEDURE p(i INT, q VARBINARY(16))
+BEGIN
+INSERT INTO t VALUES (i, q);
+END|
+CALL p(11, 0x0000C03F000000400000504000008040);
+ERROR HY000: Incorrect BVECTOR value: '' for column 'v' at row 1
+DROP PROCEDURE p;
+SELECT id, BVECTOR::to_string(v) AS v FROM t WHERE id IN (9, 10) ORDER BY id;
+id	v
+9	[1.5,2,3.25,4]
+10	[1.5,2,3.25,0]
+# Text in the binary charset is read as the binary form, so it is a bad
+# value unless it happens to be 16 bytes. No note names from_binary().
+INSERT INTO t VALUES (20, _binary '[1.5,2,3.25,4]');
+ERROR HY000: Incorrect BVECTOR value: '0x5B312E352C322C332E32352C345D' for column 'v' at row 1
+SHOW WARNINGS;
+Level	Code	Message
+Error	1366	Incorrect BVECTOR value: '0x5B312E352C322C332E32352C345D' for column 'v' at row 1
+SET NAMES binary;
+INSERT INTO t VALUES (21, '[1.5,2,3.25,4]');
+ERROR HY000: Incorrect BVECTOR value: '0x5B312E352C322C332E32352C345D' for column 'v' at row 1
+SET NAMES utf8mb4;
+PREPARE s FROM 'INSERT INTO t VALUES (?, ?)';
+SET @id = 22, @v = CAST('[1.5,2,3.25,4]' AS BINARY);
+EXECUTE s USING @id, @v;
+ERROR HY000: Incorrect BVECTOR value: '0x5B312E352C322C332E32352C345D' for column 'v' at row 1
+SHOW WARNINGS;
+Level	Code	Message
+Error	1366	Incorrect BVECTOR value: '0x5B312E352C322C332E32352C345D' for column 'v' at row 1
+DEALLOCATE PREPARE s;
+SELECT id FROM t WHERE v = _binary '[1.5,2,3.25,4]';
+ERROR HY000: Incorrect BVECTOR value: '0x5B312E352C322C332E32352C345D'
+# Text in a text charset is rejected wherever it arrives, even with the
+# length of the binary form: a literal, a comparison, a function argument,
+# a parameter, a VARCHAR column and LOAD DATA
+INSERT INTO t VALUES (24, '[1.5,2,3.25,4]');
+ERROR HY000: Type 'vsql_binary_type_test.BVECTOR' takes its binary form; to give text, use BVECTOR::from_string()
+INSERT INTO t VALUES (25, 'ABCDEFGHIJKLMNOP');
+ERROR HY000: Type 'vsql_binary_type_test.BVECTOR' takes its binary form; to give text, use BVECTOR::from_string()
+SELECT id FROM t WHERE v = '[1.5,2,3.25,4]';
+ERROR HY000: Type 'vsql_binary_type_test.BVECTOR' takes its binary form; to give text, use BVECTOR::from_string()
+SELECT bvector_l2(v, '[1.5,2,3.25,4]') AS d FROM t WHERE id = 1;
+ERROR HY000: Type 'vsql_binary_type_test.BVECTOR' takes its binary form; to give text, use BVECTOR::from_string()
+PREPARE s FROM 'INSERT INTO t VALUES (?, ?)';
+SET @id = 26, @v = '[1.5,2,3.25,4]';
+EXECUTE s USING @id, @v;
+ERROR HY000: Type 'vsql_binary_type_test.BVECTOR' takes its binary form; to give text, use BVECTOR::from_string()
+DEALLOCATE PREPARE s;
+CREATE TABLE c (id INT PRIMARY KEY, v VARCHAR(64));
+INSERT INTO c VALUES (27, '[1.5,2,3.25,4]');
+INSERT INTO t SELECT id, v FROM c;
+ERROR HY000: Type 'vsql_binary_type_test.BVECTOR' takes its binary form; to give text, use BVECTOR::from_string()
+DROP TABLE c;
+LOAD DATA INFILE 'MYSQLTEST_VARDIR/tmp/binary_primary_input_text.dat' INTO TABLE t (id, v);
+ERROR HY000: Type 'vsql_binary_type_test.BVECTOR' takes its binary form; to give text, use BVECTOR::from_string()
+# Bytes of the wrong length
+INSERT INTO t VALUES (23, 0x0000C03F);
+ERROR HY000: Incorrect BVECTOR value: '0x0000C03F' for column 'v' at row 1
+SELECT COUNT(*) FROM t WHERE id >= 20;
+COUNT(*)
+0
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_binary_type_test;
