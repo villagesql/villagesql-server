@@ -16,7 +16,8 @@
 
 // INFORMATION_SCHEMA.EXTENSION_REGISTRATION fill-type table.
 // Exposes in-memory registration metadata for loaded VillageSQL extensions,
-// including a full JSON serialization of the vef_registration_t ABI struct.
+// including a JSON view of the vef_registration_t ABI struct plus the
+// manifest-sourced identity held by the ExtensionDescriptor.
 
 #include "villagesql/system_views/extension_registration.h"
 
@@ -69,18 +70,19 @@ static void write_type(rapidjson::Writer<rapidjson::StringBuffer> &w,
     w.String(type_id_to_str(t.id));
 }
 
-static std::string registration_to_json(const vef_registration_t *r) {
+static std::string registration_to_json(
+    const villagesql::ExtensionDescriptor &desc) {
+  const vef_registration_t *r = desc.registration().registration;
   rapidjson::StringBuffer buf;
   rapidjson::Writer<rapidjson::StringBuffer> w(buf);
 
   w.StartObject();
 
   w.Key("extension_name");
-  w.String(r->deprecated_extension_name ? r->deprecated_extension_name : "");
+  w.String(desc.extension_name().c_str());
 
   w.Key("extension_version");
-  w.String(r->deprecated_extension_version ? r->deprecated_extension_version
-                                           : "");
+  w.String(desc.extension_version().c_str());
 
   std::string sdk_ver = std::to_string(r->sdk_version.major) + "." +
                         std::to_string(r->sdk_version.minor) + "." +
@@ -220,7 +222,6 @@ int fill_extension_registration(THD *thd, Table_ref *tables, Item *) {
   for (const villagesql::ExtensionDescriptor *desc :
        vclient.extension_descriptors().get_all_committed()) {
     const villagesql::veb::ExtensionRegistration &reg = desc->registration();
-    const vef_registration_t *r = reg.registration;
 
     restore_record(table, s->default_values);
 
@@ -230,7 +231,7 @@ int fill_extension_registration(THD *thd, Table_ref *tables, Item *) {
     table->field[FIELD_NEGOTIATED_PROTOCOL]->store(
         static_cast<longlong>(reg.negotiated_protocol), true);
 
-    const std::string json = registration_to_json(r);
+    const std::string json = registration_to_json(*desc);
     table->field[FIELD_REGISTRATION_JSON]->store(json.c_str(), json.length(),
                                                  cs);
 
