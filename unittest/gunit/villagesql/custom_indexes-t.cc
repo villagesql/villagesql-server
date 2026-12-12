@@ -153,8 +153,7 @@ class CustomIndexesVictionaryTest : public ::testing::Test {
 // "42." must match "42.0", "42.1", etc. but must NOT match "420.*" entries
 // because '0'(48) > '.'(46) so "420" > "42/" (the upper bound for "42.").
 TEST_F(CustomIndexesVictionaryTest, IndexColumnKeyPrefixExcludesLongerIds) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xB000);
+  villagesql::VictionarySession session;
 
   {
     auto guard = client_->get_write_guard();
@@ -165,13 +164,13 @@ TEST_F(CustomIndexesVictionaryTest, IndexColumnKeyPrefixExcludesLongerIds) {
     IndexColumnEntry e4(IndexColumnKey(421, 0), "col_d", "ext", "1.0", "prof");
     IndexColumnEntry e5(IndexColumnKey(4, 2), "col_e", "ext", "1.0", "prof");
 
-    guard.custom_index_columns().MarkForInsertion(*fake_thd, std::move(e1));
-    guard.custom_index_columns().MarkForInsertion(*fake_thd, std::move(e2));
-    guard.custom_index_columns().MarkForInsertion(*fake_thd, std::move(e3));
-    guard.custom_index_columns().MarkForInsertion(*fake_thd, std::move(e4));
-    guard.custom_index_columns().MarkForInsertion(*fake_thd, std::move(e5));
+    guard.custom_index_columns().MarkForInsertion(session, std::move(e1));
+    guard.custom_index_columns().MarkForInsertion(session, std::move(e2));
+    guard.custom_index_columns().MarkForInsertion(session, std::move(e3));
+    guard.custom_index_columns().MarkForInsertion(session, std::move(e4));
+    guard.custom_index_columns().MarkForInsertion(session, std::move(e5));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -198,8 +197,7 @@ TEST_F(CustomIndexesVictionaryTest, AllocateIndexId) {
 
 // Test GetCustomIndexesForTable end-to-end.
 TEST_F(CustomIndexesVictionaryTest, GetCustomIndexesForTable) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xB008);
+  villagesql::VictionarySession session;
 
   {
     auto guard = client_->get_write_guard();
@@ -216,11 +214,11 @@ TEST_F(CustomIndexesVictionaryTest, GetCustomIndexesForTable) {
     IndexEntry e3(IndexKey("testdb", "t2", "idx_vec"), id3, "ext", "1.0",
                   "VECTOR_INDEX");
 
-    guard.custom_indexes().MarkForInsertion(*fake_thd, std::move(e1));
-    guard.custom_indexes().MarkForInsertion(*fake_thd, std::move(e2));
-    guard.custom_indexes().MarkForInsertion(*fake_thd, std::move(e3));
+    guard.custom_indexes().MarkForInsertion(session, std::move(e1));
+    guard.custom_indexes().MarkForInsertion(session, std::move(e2));
+    guard.custom_indexes().MarkForInsertion(session, std::move(e3));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -233,126 +231,122 @@ TEST_F(CustomIndexesVictionaryTest, GetCustomIndexesForTable) {
 
 // Test that staging an index entry only marks the index maps dirty.
 TEST_F(CustomIndexesVictionaryTest, IndexOnlyHasUncommittedOnIndexMaps) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xB010);
+  villagesql::VictionarySession session;
 
   uint64_t id = client_->allocate_index_id();
   IndexEntry entry(IndexKey("db", "t", "idx"), id, "ext", "1.0", "MY_INDEX");
 
   {
     auto guard = client_->get_write_guard();
-    guard.custom_indexes().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.custom_indexes().MarkForInsertion(session, std::move(entry));
 
-    EXPECT_TRUE(guard.custom_indexes().has_uncommitted(fake_thd));
-    EXPECT_FALSE(guard.custom_index_columns().has_uncommitted(fake_thd));
-    EXPECT_FALSE(guard.columns().has_uncommitted(fake_thd));
-    EXPECT_FALSE(guard.properties().has_uncommitted(fake_thd));
+    EXPECT_TRUE(guard.custom_indexes().has_uncommitted(session));
+    EXPECT_FALSE(guard.custom_index_columns().has_uncommitted(session));
+    EXPECT_FALSE(guard.columns().has_uncommitted(session));
+    EXPECT_FALSE(guard.properties().has_uncommitted(session));
   }
 
-  client_->rollback_all_tables(fake_thd);
+  client_->rollback_all_tables(session);
 }
 
-// The THD-aware GetColumnsForIndex must see rows staged by this THD (the DDL
-// case, where index and column rows are staged together and not yet committed),
-// while the committed-only variant must not.
+// The session-aware GetColumnsForIndex must see rows staged by this session
+// (the DDL case, where index and column rows are staged together and not yet
+// committed), while the committed-only variant must not.
 TEST_F(CustomIndexesVictionaryTest, GetColumnsForIndexSeesUncommitted) {
-  // Use fake THD pointers for testing that are 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xB018);
-  THD *other_thd = reinterpret_cast<THD *>(0xB020);
+  villagesql::VictionarySession session;
+  villagesql::VictionarySession other_session;
 
   {
     auto guard = client_->get_write_guard();
     guard.custom_index_columns().MarkForInsertion(
-        *fake_thd,
+        session,
         IndexColumnEntry(IndexColumnKey(77, 0), "c0", "ext", "1.0", "prof0"));
     guard.custom_index_columns().MarkForInsertion(
-        *fake_thd,
+        session,
         IndexColumnEntry(IndexColumnKey(77, 1), "c1", "ext", "1.0", "prof1"));
 
-    auto staged = guard.GetColumnsForIndex(fake_thd, 77);
+    auto staged = guard.GetColumnsForIndex(session, 77);
     ASSERT_EQ(staged.size(), 2u);
     EXPECT_EQ(staged[0]->column_name, "c0");
     EXPECT_EQ(staged[1]->column_name, "c1");
 
     // Committed-only view and other sessions see nothing.
     EXPECT_TRUE(guard.GetColumnsForIndex(77).empty());
-    EXPECT_TRUE(guard.GetColumnsForIndex(other_thd, 77).empty());
-    EXPECT_TRUE(guard.GetColumnsForIndex(fake_thd, 7).empty());
+    EXPECT_TRUE(guard.GetColumnsForIndex(other_session, 77).empty());
+    EXPECT_TRUE(guard.GetColumnsForIndex(session, 7).empty());
   }
 
-  client_->rollback_all_tables(fake_thd);
+  client_->rollback_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
-    EXPECT_TRUE(guard.GetColumnsForIndex(fake_thd, 77).empty());
+    EXPECT_TRUE(guard.GetColumnsForIndex(session, 77).empty());
   }
 }
 
-// A staged delete must hide the committed row from this THD's view, but not
+// A staged delete must hide the committed row from this session's view, but not
 // from the committed-only view or from other sessions.
 TEST_F(CustomIndexesVictionaryTest, GetColumnsForIndexHidesStagedDelete) {
-  // Use fake THD pointers for testing that are 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xB028);
-  THD *other_thd = reinterpret_cast<THD *>(0xB030);
+  villagesql::VictionarySession session;
+  villagesql::VictionarySession other_session;
 
   {
     auto guard = client_->get_write_guard();
     guard.custom_index_columns().MarkForInsertion(
-        *fake_thd,
+        session,
         IndexColumnEntry(IndexColumnKey(88, 0), "c0", "ext", "1.0", "prof0"));
     guard.custom_index_columns().MarkForInsertion(
-        *fake_thd,
+        session,
         IndexColumnEntry(IndexColumnKey(88, 1), "c1", "ext", "1.0", "prof1"));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_write_guard();
-    guard.custom_index_columns().MarkForDeletion(*fake_thd,
+    guard.custom_index_columns().MarkForDeletion(session,
                                                  IndexColumnKey(88, 0));
 
-    auto visible = guard.GetColumnsForIndex(fake_thd, 88);
+    auto visible = guard.GetColumnsForIndex(session, 88);
     ASSERT_EQ(visible.size(), 1u);
     EXPECT_EQ(visible[0]->column_name, "c1");
 
     EXPECT_EQ(guard.GetColumnsForIndex(88).size(), 2u);
-    EXPECT_EQ(guard.GetColumnsForIndex(other_thd, 88).size(), 2u);
+    EXPECT_EQ(guard.GetColumnsForIndex(other_session, 88).size(), 2u);
   }
 
-  client_->rollback_all_tables(fake_thd);
+  client_->rollback_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
-    EXPECT_EQ(guard.GetColumnsForIndex(fake_thd, 88).size(), 2u);
+    EXPECT_EQ(guard.GetColumnsForIndex(session, 88).size(), 2u);
   }
 }
 
 // Staged rows for a different index must not leak into the prefix scan, and the
 // "42." prefix must still exclude "420.*" when the staged overlay is applied.
 TEST_F(CustomIndexesVictionaryTest, GetColumnsForIndexUncommittedPrefixBounds) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xB038);
+  villagesql::VictionarySession session;
 
   {
     auto guard = client_->get_write_guard();
     guard.custom_index_columns().MarkForInsertion(
-        *fake_thd,
+        session,
         IndexColumnEntry(IndexColumnKey(42, 0), "col_a", "ext", "1.0", "prof"));
     guard.custom_index_columns().MarkForInsertion(
-        *fake_thd, IndexColumnEntry(IndexColumnKey(420, 0), "col_b", "ext",
-                                    "1.0", "prof"));
+        session, IndexColumnEntry(IndexColumnKey(420, 0), "col_b", "ext", "1.0",
+                                  "prof"));
     guard.custom_index_columns().MarkForInsertion(
-        *fake_thd,
+        session,
         IndexColumnEntry(IndexColumnKey(4, 2), "col_c", "ext", "1.0", "prof"));
 
-    auto results = guard.GetColumnsForIndex(fake_thd, 42);
+    auto results = guard.GetColumnsForIndex(session, 42);
     ASSERT_EQ(results.size(), 1u);
     EXPECT_EQ(results[0]->column_name, "col_a");
-    EXPECT_EQ(guard.GetColumnsForIndex(fake_thd, 420).size(), 1u);
-    EXPECT_EQ(guard.GetColumnsForIndex(fake_thd, 4).size(), 1u);
+    EXPECT_EQ(guard.GetColumnsForIndex(session, 420).size(), 1u);
+    EXPECT_EQ(guard.GetColumnsForIndex(session, 4).size(), 1u);
   }
 
-  client_->rollback_all_tables(fake_thd);
+  client_->rollback_all_tables(session);
 }
 
 }  // namespace villagesql_unittest

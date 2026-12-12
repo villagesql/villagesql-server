@@ -57,19 +57,6 @@ class VictionaryClientTest : public ::testing::Test {
     client_->clear_all_tables();
   }
 
-  // has_uncommitted_operations() is private. Friendship covers this fixture
-  // but not the TEST_F classes derived from it, so the tests call this.
-  bool has_uncommitted_operations() const {
-    return client_->has_uncommitted_operations();
-  }
-
-  // The pending-operation count of the columns map, which is readable without
-  // the lock. The maps are otherwise reached only through a guard, so the
-  // tests call this for the same reason as has_uncommitted_operations().
-  uint64_t uncommitted_column_entry_count() const {
-    return client_->m_columns.uncommitted_entry_count();
-  }
-
   VictionaryClient *client_;
 };
 
@@ -186,24 +173,13 @@ TEST_F(VictionaryClientTest, ThreadSafetyBasic) {
   EXPECT_GE(stats.misses, 0);
 }
 
-// Test get_uncommitted_entries
-TEST_F(VictionaryClientTest, GetUncommittedEntries) {
-  // With the new design, uncommitted operations are tracked in a list
-  // We don't expose get_uncommitted_entries anymore
-  // Just verify the client works correctly
-  auto guard = client_->get_read_guard();
-  auto stats = guard.properties().get_stats();
-  EXPECT_EQ(stats.uncommitted_entries, 0);
-}
-
-// Test commit/rollback with fake THD
-TEST_F(VictionaryClientTest, CommitRollbackWithFakeTHD) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x1230);
+// Test commit/rollback of a session that has marked nothing
+TEST_F(VictionaryClientTest, CommitRollbackWithNothingPending) {
+  villagesql::VictionarySession session;
 
   // Commit and rollback should be safe even with no entries
-  client_->commit_all_tables(fake_thd);
-  client_->rollback_all_tables(fake_thd);
+  client_->commit_all_tables(session);
+  client_->rollback_all_tables(session);
 }
 
 // Test RAII read lock guard
@@ -232,15 +208,13 @@ TEST_F(VictionaryClientTest, WriteLockGuard) {
   entry.value = "test_value";
   entry.description = "Test entry";
 
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x1238);
+  villagesql::VictionarySession session;
 
   {
     auto guard = client_->get_write_guard();
 
     // Lock should be held, we can mark entries for insertion
-    bool error =
-        guard.properties().MarkForInsertion(*fake_thd, std::move(entry));
+    bool error = guard.properties().MarkForInsertion(session, std::move(entry));
     EXPECT_FALSE(error);  // Should succeed
 
     // Lock automatically released when guard goes out of scope
@@ -248,7 +222,7 @@ TEST_F(VictionaryClientTest, WriteLockGuard) {
 
   // Lock should have been released
   // Clean up the uncommitted entry
-  client_->rollback_all_tables(fake_thd);
+  client_->rollback_all_tables(session);
 }
 
 // Test that lock guards work correctly with early returns
@@ -386,23 +360,21 @@ TEST_F(VictionaryClientTest, AssertReadOrWriteLockHeldFailsWithoutLock) {
 // commit_all_tables() and rollback_all_tables() take the write lock, so
 // calling them while holding the lock would self-deadlock. They assert first.
 TEST_F(VictionaryClientTest, CommitAllTablesFailsWithLockHeld) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x1240);
+  villagesql::VictionarySession session;
   EXPECT_DEATH_IF_SUPPORTED(
       {
         auto guard = client_->get_read_guard();
-        client_->commit_all_tables(fake_thd);
+        client_->commit_all_tables(session);
       },
       "already held by this thread");
 }
 
 TEST_F(VictionaryClientTest, RollbackAllTablesFailsWithLockHeld) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x1248);
+  villagesql::VictionarySession session;
   EXPECT_DEATH_IF_SUPPORTED(
       {
         auto guard = client_->get_write_guard();
-        client_->rollback_all_tables(fake_thd);
+        client_->rollback_all_tables(session);
       },
       "already held by this thread");
 }
@@ -560,8 +532,7 @@ TEST_F(VictionaryClientTest, KeyPrefixTypes) {
 
 // Test prefix queries work correctly with current normalization
 TEST_F(VictionaryClientTest, PrefixQueriesBasic) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x1230);
+  villagesql::VictionarySession session;
 
   {
     auto guard = client_->get_write_guard();
@@ -577,13 +548,13 @@ TEST_F(VictionaryClientTest, PrefixQueriesBasic) {
     entry2.extension_version = "1.0";
     entry2.type_name = "TEST_TYPE";
 
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry2));
+    guard.columns().MarkForInsertion(session, std::move(entry1));
+    guard.columns().MarkForInsertion(session, std::move(entry2));
   }
 
   // Commit the entries
   // Grabs its own lock
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     // Prefix query should find both entries for the same table
@@ -601,8 +572,7 @@ TEST_F(VictionaryClientTest, PrefixQueriesBasic) {
 
 // Test basic DELETE operation
 TEST_F(VictionaryClientTest, DeleteOperation) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x5678);
+  villagesql::VictionarySession session;
 
   // First, add a column to committed state
   ColumnKey key("db1", "table1", "col1");
@@ -613,9 +583,9 @@ TEST_F(VictionaryClientTest, DeleteOperation) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Verify it exists
   {
@@ -626,11 +596,11 @@ TEST_F(VictionaryClientTest, DeleteOperation) {
   // Now mark for deletion
   {
     auto guard = client_->get_write_guard();
-    EXPECT_FALSE(guard.columns().MarkForDeletion(*fake_thd, key));
+    EXPECT_FALSE(guard.columns().MarkForDeletion(session, key));
   }
 
   // Commit the deletion
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Verify it's gone
   {
@@ -641,8 +611,7 @@ TEST_F(VictionaryClientTest, DeleteOperation) {
 
 // Test UPDATE operation with column rename
 TEST_F(VictionaryClientTest, UpdateOperationWithRename) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x9AB0);
+  villagesql::VictionarySession session;
 
   // Add a column
   ColumnKey old_key("db1", "table1", "old_name");
@@ -653,9 +622,9 @@ TEST_F(VictionaryClientTest, UpdateOperationWithRename) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(old_entry));
+    guard.columns().MarkForInsertion(session, std::move(old_entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Mark for update (rename)
   ColumnKey new_key("db1", "table1", "new_name");
@@ -666,12 +635,12 @@ TEST_F(VictionaryClientTest, UpdateOperationWithRename) {
 
   {
     auto guard = client_->get_write_guard();
-    EXPECT_FALSE(guard.columns().MarkForUpdate(*fake_thd, std::move(new_entry),
-                                               old_key));
+    EXPECT_FALSE(
+        guard.columns().MarkForUpdate(session, std::move(new_entry), old_key));
   }
 
   // Commit the update
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Verify old key is gone, new key exists
   {
@@ -688,7 +657,7 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCasePreserving) {
   int original_setting = test_get_lower_case_table_names();
   test_set_lower_case_table_names(2);
 
-  THD *fake_thd = reinterpret_cast<THD *>(0x1230);
+  villagesql::VictionarySession session;
 
   ColumnEntry entry(ColumnKey("MyDB", "MyTable", "MyColumn"));
   entry.extension_name = "test_ext";
@@ -697,9 +666,9 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCasePreserving) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -719,10 +688,9 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCasePreserving) {
   {
     auto guard = client_->get_write_guard();
     EXPECT_FALSE(guard.columns().MarkForUpdate(
-        *fake_thd, std::move(renamed),
-        ColumnKey("mydb", "MYTABLE", "mycolumn")));
+        session, std::move(renamed), ColumnKey("mydb", "MYTABLE", "mycolumn")));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -739,9 +707,9 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCasePreserving) {
   {
     auto guard = client_->get_write_guard();
     EXPECT_FALSE(guard.columns().MarkForDeletion(
-        *fake_thd, ColumnKey("MYDB", "MYTABLE", "NEWCOLUMN")));
+        session, ColumnKey("MYDB", "MYTABLE", "NEWCOLUMN")));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -759,7 +727,7 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCaseSensitive) {
   int original_setting = test_get_lower_case_table_names();
   test_set_lower_case_table_names(0);
 
-  THD *fake_thd = reinterpret_cast<THD *>(0x4560);
+  villagesql::VictionarySession session;
 
   ColumnEntry entry(ColumnKey("MyDB", "MyTable", "MyColumn"));
   entry.extension_name = "test_ext";
@@ -768,9 +736,9 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCaseSensitive) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -788,9 +756,9 @@ TEST_F(VictionaryClientTest, MixedCaseRoundTripCaseSensitive) {
   {
     auto guard = client_->get_write_guard();
     EXPECT_FALSE(guard.columns().MarkForDeletion(
-        *fake_thd, ColumnKey("MyDB", "MyTable", "mycolumn")));
+        session, ColumnKey("MyDB", "MyTable", "mycolumn")));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -808,7 +776,7 @@ TEST_F(VictionaryClientTest, AccentedNameRoundTrip) {
   int original_setting = test_get_lower_case_table_names();
   test_set_lower_case_table_names(2);
 
-  THD *fake_thd = reinterpret_cast<THD *>(0x7890);
+  villagesql::VictionarySession session;
 
   ColumnEntry entry(ColumnKey("db1", "table1", "caf\xC3\xA9"));  // café
   entry.extension_name = "test_ext";
@@ -817,9 +785,9 @@ TEST_F(VictionaryClientTest, AccentedNameRoundTrip) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -838,9 +806,9 @@ TEST_F(VictionaryClientTest, AccentedNameRoundTrip) {
   {
     auto guard = client_->get_write_guard();
     EXPECT_FALSE(guard.columns().MarkForDeletion(
-        *fake_thd, ColumnKey("db1", "table1", "CAF\xC3\x89")));
+        session, ColumnKey("db1", "table1", "CAF\xC3\x89")));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -854,8 +822,7 @@ TEST_F(VictionaryClientTest, AccentedNameRoundTrip) {
 
 // Test multiple operations on same key (DELETE then INSERT)
 TEST_F(VictionaryClientTest, MultipleOperationsSameKey) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xDEF0);
+  villagesql::VictionarySession session;
 
   // Add initial column
   ColumnKey key("db1", "table1", "col1");
@@ -866,14 +833,13 @@ TEST_F(VictionaryClientTest, MultipleOperationsSameKey) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
+    guard.columns().MarkForInsertion(session, std::move(entry1));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Now in same transaction: DELETE then INSERT with same key but different
   // type
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd2 = reinterpret_cast<THD *>(0xDEF8);
+  villagesql::VictionarySession session2;
 
   ColumnEntry entry2(key);
   entry2.extension_name = "ext2";
@@ -882,12 +848,12 @@ TEST_F(VictionaryClientTest, MultipleOperationsSameKey) {
 
   {
     auto guard = client_->get_write_guard();
-    EXPECT_FALSE(guard.columns().MarkForDeletion(*fake_thd2, key));
-    guard.columns().MarkForInsertion(*fake_thd2, std::move(entry2));
+    EXPECT_FALSE(guard.columns().MarkForDeletion(session2, key));
+    guard.columns().MarkForInsertion(session2, std::move(entry2));
   }
 
   // Commit should apply DELETE first, then INSERT
-  client_->commit_all_tables(fake_thd2);
+  client_->commit_all_tables(session2);
 
   // Verify final state has the new entry
   {
@@ -901,8 +867,7 @@ TEST_F(VictionaryClientTest, MultipleOperationsSameKey) {
 
 // Test MarkTableForRename
 TEST_F(VictionaryClientTest, MarkTableForRename) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x1110);
+  villagesql::VictionarySession session;
 
   // Define keys and common metadata
   ColumnKey old_key1("db1", "old_table", "col1");
@@ -923,14 +888,13 @@ TEST_F(VictionaryClientTest, MarkTableForRename) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(col1));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(col2));
+    guard.columns().MarkForInsertion(session, std::move(col1));
+    guard.columns().MarkForInsertion(session, std::move(col2));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Rename the table - mark each column for update
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd2 = reinterpret_cast<THD *>(0x2220);
+  villagesql::VictionarySession session2;
   {
     auto guard = client_->get_write_guard();
 
@@ -939,20 +903,20 @@ TEST_F(VictionaryClientTest, MarkTableForRename) {
     new_col1.extension_name = "ext1";
     new_col1.extension_version = "1.0";
     new_col1.type_name = "TYPE1";
-    EXPECT_FALSE(guard.columns().MarkForUpdate(*fake_thd2, std::move(new_col1),
-                                               old_key1));
+    EXPECT_FALSE(
+        guard.columns().MarkForUpdate(session2, std::move(new_col1), old_key1));
 
     // Rename col2
     ColumnEntry new_col2(new_key2);
     new_col2.extension_name = "ext1";
     new_col2.extension_version = "1.0";
     new_col2.type_name = "TYPE2";
-    EXPECT_FALSE(guard.columns().MarkForUpdate(*fake_thd2, std::move(new_col2),
-                                               old_key2));
+    EXPECT_FALSE(
+        guard.columns().MarkForUpdate(session2, std::move(new_col2), old_key2));
   }
 
   // Commit the rename
-  client_->commit_all_tables(fake_thd2);
+  client_->commit_all_tables(session2);
 
   // Verify old entries are gone, new entries exist
   {
@@ -966,8 +930,7 @@ TEST_F(VictionaryClientTest, MarkTableForRename) {
 
 // Test GetCustomColumnsForTable
 TEST_F(VictionaryClientTest, GetCustomColumnsForTable) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x3330);
+  villagesql::VictionarySession session;
 
   // Add columns for multiple tables
   ColumnEntry t1c1(ColumnKey("db1", "table1", "col1"));
@@ -987,11 +950,11 @@ TEST_F(VictionaryClientTest, GetCustomColumnsForTable) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(t1c1));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(t1c2));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(t2c1));
+    guard.columns().MarkForInsertion(session, std::move(t1c1));
+    guard.columns().MarkForInsertion(session, std::move(t1c2));
+    guard.columns().MarkForInsertion(session, std::move(t2c1));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Get columns for table1
   {
@@ -1020,8 +983,7 @@ TEST_F(VictionaryClientTest, GetCustomColumnsForTable) {
 
 // Test transaction rollback discards operations
 TEST_F(VictionaryClientTest, TransactionRollback) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x4448);
+  villagesql::VictionarySession session;
 
   // Add a column and commit it
   ColumnKey key("db1", "table1", "col1");
@@ -1032,20 +994,19 @@ TEST_F(VictionaryClientTest, TransactionRollback) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Start new transaction, mark for deletion
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd2 = reinterpret_cast<THD *>(0x5558);
+  villagesql::VictionarySession session2;
   {
     auto guard = client_->get_write_guard();
-    EXPECT_FALSE(guard.columns().MarkForDeletion(*fake_thd2, key));
+    EXPECT_FALSE(guard.columns().MarkForDeletion(session2, key));
   }
 
   // Rollback instead of commit
-  client_->rollback_all_tables(fake_thd2);
+  client_->rollback_all_tables(session2);
 
   // Entry should still exist (deletion was rolled back)
   {
@@ -1058,14 +1019,13 @@ TEST_F(VictionaryClientTest, TransactionRollback) {
 // operations and on clear(), and not on a rollback, a commit with nothing
 // staged, or reads. Per-routine caches of custom SP params depend on this.
 TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x7770);
+  villagesql::VictionarySession session;
   ColumnKey key("db1", "table1", "gen_col");
 
   const uint64_t g0 = villagesql::VictionaryGeneration();
 
   // Nothing staged: commit leaves the generation alone.
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
   EXPECT_EQ(villagesql::VictionaryGeneration(), g0);
 
   // A staged insert that is rolled back: unchanged.
@@ -1075,9 +1035,9 @@ TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
     entry.extension_version = "1.0";
     entry.type_name = "TYPE1";
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->rollback_all_tables(fake_thd);
+  client_->rollback_all_tables(session);
   EXPECT_EQ(villagesql::VictionaryGeneration(), g0);
 
   // A committed insert: changed.
@@ -1087,9 +1047,9 @@ TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
     entry.extension_version = "1.0";
     entry.type_name = "TYPE1";
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
   const uint64_t g1 = villagesql::VictionaryGeneration();
   EXPECT_GT(g1, g0);
 
@@ -1103,9 +1063,9 @@ TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
   // A committed delete: changed.
   {
     auto guard = client_->get_write_guard();
-    EXPECT_FALSE(guard.columns().MarkForDeletion(*fake_thd, key));
+    EXPECT_FALSE(guard.columns().MarkForDeletion(session, key));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
   const uint64_t g2 = villagesql::VictionaryGeneration();
   EXPECT_GT(g2, g1);
 
@@ -1119,8 +1079,7 @@ TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
 
 // Test operation ordering with complex scenario
 TEST_F(VictionaryClientTest, ComplexOperationOrdering) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x6660);
+  villagesql::VictionarySession session;
 
   // Scenario: RENAME col1→col2, DROP col2 (original), ADD col1 (new)
   // This tests that operations are applied in the correct order
@@ -1142,14 +1101,13 @@ TEST_F(VictionaryClientTest, ComplexOperationOrdering) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(col1));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(col2));
+    guard.columns().MarkForInsertion(session, std::move(col1));
+    guard.columns().MarkForInsertion(session, std::move(col2));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Transaction: RENAME col1→col2, DELETE col2, INSERT col1
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd2 = reinterpret_cast<THD *>(0x7778);
+  villagesql::VictionarySession session2;
 
   // Operation 1: Rename col1 to col2 (overwrites old col2)
   ColumnEntry col1_renamed(key2);
@@ -1165,18 +1123,18 @@ TEST_F(VictionaryClientTest, ComplexOperationOrdering) {
 
   {
     auto guard = client_->get_write_guard();
-    EXPECT_FALSE(guard.columns().MarkForUpdate(*fake_thd2,
-                                               std::move(col1_renamed), key1));
+    EXPECT_FALSE(
+        guard.columns().MarkForUpdate(session2, std::move(col1_renamed), key1));
 
     // Operation 2: Delete original col2
-    EXPECT_FALSE(guard.columns().MarkForDeletion(*fake_thd2, key2));
+    EXPECT_FALSE(guard.columns().MarkForDeletion(session2, key2));
 
     // Operation 3: Insert new col1
-    guard.columns().MarkForInsertion(*fake_thd2, std::move(new_col1));
+    guard.columns().MarkForInsertion(session2, std::move(new_col1));
   }
 
   // Commit and verify final state
-  client_->commit_all_tables(fake_thd2);
+  client_->commit_all_tables(session2);
 
   {
     auto guard = client_->get_read_guard();
@@ -1195,8 +1153,7 @@ TEST_F(VictionaryClientTest, ComplexOperationOrdering) {
 
 // Test ExtensionEntry operations (added in PR 129)
 TEST_F(VictionaryClientTest, ExtensionEntry_BasicOperations) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x1238);
+  villagesql::VictionarySession session;
 
   // Create test extensions
   ExtensionKey key1("myext");
@@ -1211,12 +1168,12 @@ TEST_F(VictionaryClientTest, ExtensionEntry_BasicOperations) {
   {
     // Mark for insertion
     auto guard = client_->get_write_guard();
-    guard.extensions().MarkForInsertion(*fake_thd, std::move(ext1));
-    guard.extensions().MarkForInsertion(*fake_thd, std::move(ext2));
+    guard.extensions().MarkForInsertion(session, std::move(ext1));
+    guard.extensions().MarkForInsertion(session, std::move(ext2));
   }
 
   // Commit changes
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     // Verify both extensions exist
@@ -1239,8 +1196,7 @@ TEST_F(VictionaryClientTest, ExtensionEntry_BasicOperations) {
 
 // Test get_all_committed for extensions
 TEST_F(VictionaryClientTest, ExtensionEntry_GetAllCommitted) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x5678);
+  villagesql::VictionarySession session;
 
   // Add multiple extensions
   ExtensionEntry ext1(ExtensionKey("ext1"));
@@ -1255,12 +1211,12 @@ TEST_F(VictionaryClientTest, ExtensionEntry_GetAllCommitted) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.extensions().MarkForInsertion(*fake_thd, std::move(ext1));
-    guard.extensions().MarkForInsertion(*fake_thd, std::move(ext2));
-    guard.extensions().MarkForInsertion(*fake_thd, std::move(ext3));
+    guard.extensions().MarkForInsertion(session, std::move(ext1));
+    guard.extensions().MarkForInsertion(session, std::move(ext2));
+    guard.extensions().MarkForInsertion(session, std::move(ext3));
   }
 
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     // Get all committed extensions
@@ -1290,8 +1246,7 @@ TEST_F(VictionaryClientTest, ExtensionEntry_GetAllCommitted) {
 // Validates that operations on different keys don't interfere with each other
 // Tests scenarios: UPDATE, DELETE+INSERT (recreate), and DELETE
 TEST_F(VictionaryClientTest, GetMultipleInterleavedKeys) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xAAA0);
+  villagesql::VictionarySession session;
 
   // Define keys first for later reference
   ColumnKey key1("db1", "table1", "col1");
@@ -1345,38 +1300,38 @@ TEST_F(VictionaryClientTest, GetMultipleInterleavedKeys) {
     // - col2: INSERT -> UPDATE (simple update)
     // - col3: INSERT -> DELETE -> INSERT (delete and recreate)
     // - col4: INSERT -> DELETE (just delete)
-    guard.columns().MarkForInsertion(*fake_thd, std::move(col1_v1));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(col2_v1));
-    guard.columns().MarkForUpdate(*fake_thd, std::move(col1_v2),
+    guard.columns().MarkForInsertion(session, std::move(col1_v1));
+    guard.columns().MarkForInsertion(session, std::move(col2_v1));
+    guard.columns().MarkForUpdate(session, std::move(col1_v2),
                                   key1);  // Update col1
-    guard.columns().MarkForInsertion(*fake_thd, std::move(col3_v1));
-    guard.columns().MarkForUpdate(*fake_thd, std::move(col2_v2),
+    guard.columns().MarkForInsertion(session, std::move(col3_v1));
+    guard.columns().MarkForUpdate(session, std::move(col2_v2),
                                   key2);  // Update col2
-    guard.columns().MarkForInsertion(*fake_thd, std::move(col4_v1));
-    guard.columns().MarkForDeletion(*fake_thd, key3);  // Delete col3
-    guard.columns().MarkForInsertion(*fake_thd,
+    guard.columns().MarkForInsertion(session, std::move(col4_v1));
+    guard.columns().MarkForDeletion(session, key3);  // Delete col3
+    guard.columns().MarkForInsertion(session,
                                      std::move(col3_v2));  // Recreate col3
-    guard.columns().MarkForDeletion(*fake_thd, key4);      // Delete col4
+    guard.columns().MarkForDeletion(session, key4);        // Delete col4
 
     // Verify each key returns its most recent version
-    const ColumnEntry *result1 = guard.columns().get(fake_thd, key1.str());
+    const ColumnEntry *result1 = guard.columns().get(session, key1.str());
     ASSERT_NE(result1, nullptr);
     EXPECT_EQ(result1->type_name, "TYPE1_UPDATED");
     EXPECT_EQ(result1->extension_name, "ext2");
 
-    const ColumnEntry *result2 = guard.columns().get(fake_thd, key2.str());
+    const ColumnEntry *result2 = guard.columns().get(session, key2.str());
     ASSERT_NE(result2, nullptr);
     EXPECT_EQ(result2->type_name, "TYPE2_UPDATED");
     EXPECT_EQ(result2->extension_name, "ext2");
 
     // col3 was deleted then recreated - should see recreated version
-    const ColumnEntry *result3 = guard.columns().get(fake_thd, key3.str());
+    const ColumnEntry *result3 = guard.columns().get(session, key3.str());
     ASSERT_NE(result3, nullptr);
     EXPECT_EQ(result3->type_name, "TYPE3_RECREATED");
     EXPECT_EQ(result3->extension_name, "ext3");
 
     // col4 was deleted - should return nullptr
-    const ColumnEntry *result4 = guard.columns().get(fake_thd, key4.str());
+    const ColumnEntry *result4 = guard.columns().get(session, key4.str());
     EXPECT_EQ(result4, nullptr);
 
     // Verify that committed state is still empty for all keys
@@ -1387,7 +1342,7 @@ TEST_F(VictionaryClientTest, GetMultipleInterleavedKeys) {
   }
 
   // Commit and verify final state
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -1418,8 +1373,7 @@ TEST_F(VictionaryClientTest, GetMultipleInterleavedKeys) {
 
 // Test get() returns uncommitted INSERT before commit
 TEST_F(VictionaryClientTest, GetUncommittedInsert) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xAAA8);
+  villagesql::VictionarySession session;
 
   ColumnKey key("db1", "table1", "col1");
   ColumnEntry entry(key);
@@ -1429,10 +1383,10 @@ TEST_F(VictionaryClientTest, GetUncommittedInsert) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
 
     // get() should return the uncommitted entry
-    const ColumnEntry *result = guard.columns().get(fake_thd, key.str());
+    const ColumnEntry *result = guard.columns().get(session, key.str());
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->type_name, "TYPE1");
 
@@ -1441,11 +1395,11 @@ TEST_F(VictionaryClientTest, GetUncommittedInsert) {
   }
 
   // After commit, both should return the entry
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
-    const ColumnEntry *result1 = guard.columns().get(fake_thd, key.str());
+    const ColumnEntry *result1 = guard.columns().get(session, key.str());
     const ColumnEntry *result2 = guard.columns().get_committed(key.str());
 
     ASSERT_NE(result1, nullptr);
@@ -1458,9 +1412,8 @@ TEST_F(VictionaryClientTest, GetUncommittedInsert) {
 
 // Test get() returns nullptr for uncommitted DELETE
 TEST_F(VictionaryClientTest, GetUncommittedDelete) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd1 = reinterpret_cast<THD *>(0xBBB0);
-  THD *fake_thd2 = reinterpret_cast<THD *>(0xCCC8);
+  villagesql::VictionarySession session1;
+  villagesql::VictionarySession session2;
 
   // First, insert and commit an entry
   ColumnKey key("db1", "table1", "col1");
@@ -1471,28 +1424,28 @@ TEST_F(VictionaryClientTest, GetUncommittedDelete) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd1, std::move(entry));
+    guard.columns().MarkForInsertion(session1, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd1);
+  client_->commit_all_tables(session1);
 
   // Now mark for deletion in a new transaction
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForDeletion(*fake_thd2, key);
+    guard.columns().MarkForDeletion(session2, key);
 
     // get() should return nullptr (deleted in this transaction)
-    EXPECT_EQ(guard.columns().get(fake_thd2, key.str()), nullptr);
+    EXPECT_EQ(guard.columns().get(session2, key.str()), nullptr);
 
     // But get_committed() should still return the entry
     EXPECT_NE(guard.columns().get_committed(key.str()), nullptr);
   }
 
   // After commit, both should return nullptr
-  client_->commit_all_tables(fake_thd2);
+  client_->commit_all_tables(session2);
 
   {
     auto guard = client_->get_read_guard();
-    EXPECT_EQ(guard.columns().get(fake_thd2, key.str()), nullptr);
+    EXPECT_EQ(guard.columns().get(session2, key.str()), nullptr);
     EXPECT_EQ(guard.columns().get_committed(key.str()), nullptr);
   }
 
@@ -1501,9 +1454,8 @@ TEST_F(VictionaryClientTest, GetUncommittedDelete) {
 
 // Test get() returns updated entry for uncommitted UPDATE
 TEST_F(VictionaryClientTest, GetUncommittedUpdate) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd1 = reinterpret_cast<THD *>(0xDDD0);
-  THD *fake_thd2 = reinterpret_cast<THD *>(0xEEE8);
+  villagesql::VictionarySession session1;
+  villagesql::VictionarySession session2;
 
   // Insert initial entry
   ColumnKey key("db1", "table1", "col1");
@@ -1514,9 +1466,9 @@ TEST_F(VictionaryClientTest, GetUncommittedUpdate) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd1, std::move(entry));
+    guard.columns().MarkForInsertion(session1, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd1);
+  client_->commit_all_tables(session1);
 
   // Update the entry (change type)
   ColumnEntry updated_entry(key);
@@ -1526,10 +1478,10 @@ TEST_F(VictionaryClientTest, GetUncommittedUpdate) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForUpdate(*fake_thd2, std::move(updated_entry), key);
+    guard.columns().MarkForUpdate(session2, std::move(updated_entry), key);
 
     // get() should return the updated entry
-    const ColumnEntry *result = guard.columns().get(fake_thd2, key.str());
+    const ColumnEntry *result = guard.columns().get(session2, key.str());
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->type_name, "TYPE2");
     EXPECT_EQ(result->extension_name, "ext2");
@@ -1545,9 +1497,8 @@ TEST_F(VictionaryClientTest, GetUncommittedUpdate) {
 
 // Test get() with UPDATE that changes the key (rename)
 TEST_F(VictionaryClientTest, GetUncommittedUpdateWithKeyChange) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd1 = reinterpret_cast<THD *>(0xFFF8);
-  THD *fake_thd2 = reinterpret_cast<THD *>(0x0008);
+  villagesql::VictionarySession session1;
+  villagesql::VictionarySession session2;
 
   // Insert initial entry
   ColumnKey old_key("db1", "table1", "old_col");
@@ -1559,9 +1510,9 @@ TEST_F(VictionaryClientTest, GetUncommittedUpdateWithKeyChange) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd1, std::move(old_entry));
+    guard.columns().MarkForInsertion(session1, std::move(old_entry));
   }
-  client_->commit_all_tables(fake_thd1);
+  client_->commit_all_tables(session1);
 
   // Rename the column
   ColumnEntry new_entry(new_key);
@@ -1571,17 +1522,17 @@ TEST_F(VictionaryClientTest, GetUncommittedUpdateWithKeyChange) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForUpdate(*fake_thd2, std::move(new_entry), old_key);
+    guard.columns().MarkForUpdate(session2, std::move(new_entry), old_key);
 
     // get() with old key should return the renamed entry
     const ColumnEntry *result_old =
-        guard.columns().get(fake_thd2, old_key.str());
+        guard.columns().get(session2, old_key.str());
     ASSERT_NE(result_old, nullptr);
     EXPECT_EQ(result_old->column_name(), "new_col");
 
     // get() with new key should also return the entry
     const ColumnEntry *result_new =
-        guard.columns().get(fake_thd2, new_key.str());
+        guard.columns().get(session2, new_key.str());
     ASSERT_NE(result_new, nullptr);
     EXPECT_EQ(result_new->column_name(), "new_col");
 
@@ -1600,8 +1551,7 @@ TEST_F(VictionaryClientTest, GetUncommittedUpdateWithKeyChange) {
 
 // Test get() returns most recent operation when multiple operations on same key
 TEST_F(VictionaryClientTest, GetMultipleUncommittedOperations) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x0020);
+  villagesql::VictionarySession session;
 
   ColumnKey key("db1", "table1", "col1");
   ColumnEntry entry1(key);
@@ -1623,12 +1573,12 @@ TEST_F(VictionaryClientTest, GetMultipleUncommittedOperations) {
     auto guard = client_->get_write_guard();
 
     // INSERT, then UPDATE, then UPDATE again
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
-    guard.columns().MarkForUpdate(*fake_thd, std::move(entry2), key);
-    guard.columns().MarkForUpdate(*fake_thd, std::move(entry3), key);
+    guard.columns().MarkForInsertion(session, std::move(entry1));
+    guard.columns().MarkForUpdate(session, std::move(entry2), key);
+    guard.columns().MarkForUpdate(session, std::move(entry3), key);
 
     // get() should return the most recent (entry3)
-    const ColumnEntry *result = guard.columns().get(fake_thd, key.str());
+    const ColumnEntry *result = guard.columns().get(session, key.str());
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->type_name, "TYPE3");
     EXPECT_EQ(result->extension_name, "ext3");
@@ -1639,8 +1589,7 @@ TEST_F(VictionaryClientTest, GetMultipleUncommittedOperations) {
 
 // Test get() returns nullptr after DELETE even if there were prior operations
 TEST_F(VictionaryClientTest, GetDeleteAfterMultipleOperations) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x0030);
+  villagesql::VictionarySession session;
 
   ColumnKey key("db1", "table1", "col1");
   ColumnEntry entry1(key);
@@ -1657,12 +1606,12 @@ TEST_F(VictionaryClientTest, GetDeleteAfterMultipleOperations) {
     auto guard = client_->get_write_guard();
 
     // INSERT, UPDATE, then DELETE
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
-    guard.columns().MarkForUpdate(*fake_thd, std::move(entry2), key);
-    guard.columns().MarkForDeletion(*fake_thd, key);
+    guard.columns().MarkForInsertion(session, std::move(entry1));
+    guard.columns().MarkForUpdate(session, std::move(entry2), key);
+    guard.columns().MarkForDeletion(session, key);
 
     // get() should return nullptr (most recent operation is DELETE)
-    EXPECT_EQ(guard.columns().get(fake_thd, key.str()), nullptr);
+    EXPECT_EQ(guard.columns().get(session, key.str()), nullptr);
   }
 
   client_->clear_all_tables();
@@ -1670,8 +1619,7 @@ TEST_F(VictionaryClientTest, GetDeleteAfterMultipleOperations) {
 
 // Test get() with nullptr THD falls back to get_committed()
 TEST_F(VictionaryClientTest, GetWithNullTHD) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x0040);
+  villagesql::VictionarySession session;
 
   ColumnKey key("db1", "table1", "col1");
   ColumnEntry entry(key);
@@ -1681,9 +1629,9 @@ TEST_F(VictionaryClientTest, GetWithNullTHD) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -1700,11 +1648,10 @@ TEST_F(VictionaryClientTest, GetWithNullTHD) {
   client_->clear_all_tables();
 }
 
-// Test get() from different THD doesn't see uncommitted operations
-TEST_F(VictionaryClientTest, GetFromDifferentTHD) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd1 = reinterpret_cast<THD *>(0x0050);
-  THD *fake_thd2 = reinterpret_cast<THD *>(0x0058);
+// Test get() from different session doesn't see uncommitted operations
+TEST_F(VictionaryClientTest, GetFromDifferentSession) {
+  villagesql::VictionarySession session1;
+  villagesql::VictionarySession session2;
 
   ColumnKey key("db1", "table1", "col1");
   ColumnEntry entry(key);
@@ -1715,16 +1662,16 @@ TEST_F(VictionaryClientTest, GetFromDifferentTHD) {
   {
     auto guard = client_->get_write_guard();
 
-    // fake_thd1 marks for insertion
-    guard.columns().MarkForInsertion(*fake_thd1, std::move(entry));
+    // session1 marks for insertion
+    guard.columns().MarkForInsertion(session1, std::move(entry));
 
-    // fake_thd1 should see the uncommitted entry
-    const ColumnEntry *result1 = guard.columns().get(fake_thd1, key.str());
+    // session1 should see the uncommitted entry
+    const ColumnEntry *result1 = guard.columns().get(session1, key.str());
     ASSERT_NE(result1, nullptr);
     EXPECT_EQ(result1->type_name, "TYPE1");
 
-    // fake_thd2 should NOT see it (different transaction)
-    const ColumnEntry *result2 = guard.columns().get(fake_thd2, key.str());
+    // session2 should NOT see it (different transaction)
+    const ColumnEntry *result2 = guard.columns().get(session2, key.str());
     EXPECT_EQ(result2, nullptr);
   }
 
@@ -1733,9 +1680,8 @@ TEST_F(VictionaryClientTest, GetFromDifferentTHD) {
 
 // Test get() after rollback returns committed state
 TEST_F(VictionaryClientTest, GetAfterRollback) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd1 = reinterpret_cast<THD *>(0x0070);
-  THD *fake_thd2 = reinterpret_cast<THD *>(0x0078);
+  villagesql::VictionarySession session1;
+  villagesql::VictionarySession session2;
 
   // Commit an entry
   ColumnKey key("db1", "table1", "col1");
@@ -1746,9 +1692,9 @@ TEST_F(VictionaryClientTest, GetAfterRollback) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd1, std::move(entry1));
+    guard.columns().MarkForInsertion(session1, std::move(entry1));
   }
-  client_->commit_all_tables(fake_thd1);
+  client_->commit_all_tables(session1);
 
   // Start new transaction and update
   ColumnEntry entry2(key);
@@ -1758,22 +1704,22 @@ TEST_F(VictionaryClientTest, GetAfterRollback) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForUpdate(*fake_thd2, std::move(entry2), key);
+    guard.columns().MarkForUpdate(session2, std::move(entry2), key);
 
     // Before rollback, get() sees updated entry
-    const ColumnEntry *result = guard.columns().get(fake_thd2, key.str());
+    const ColumnEntry *result = guard.columns().get(session2, key.str());
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->type_name, "TYPE2");
   }
 
   // Rollback the update
-  client_->rollback_all_tables(fake_thd2);
+  client_->rollback_all_tables(session2);
 
   {
     auto guard = client_->get_read_guard();
 
     // After rollback, get() should see original committed entry
-    const ColumnEntry *result = guard.columns().get(fake_thd2, key.str());
+    const ColumnEntry *result = guard.columns().get(session2, key.str());
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(result->type_name, "TYPE1");
   }
@@ -1830,8 +1776,7 @@ TEST_F(MemoryOnlySystemTableMapTest, InsertAndCommit) {
   villagesql::SystemTableMap<villagesql::TypeDescriptor,
                              villagesql::PersistenceMode::MEMORY_ONLY>
       map(&lock_);
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x1230);
+  villagesql::VictionarySession session;
 
   villagesql::TypeDescriptorKey key("MYTYPE", "myext", "1.0");
   villagesql::TypeDescriptor entry(key);
@@ -1840,11 +1785,10 @@ TEST_F(MemoryOnlySystemTableMapTest, InsertAndCommit) {
     mysql_rwlock_wrlock(&lock_);
 
     // Mark for insertion
-    EXPECT_FALSE(map.MarkForInsertion(*fake_thd, std::move(entry)));
+    EXPECT_FALSE(map.MarkForInsertion(session, std::move(entry)));
 
     // Should be visible via get() but not get_committed()
-    const villagesql::TypeDescriptor *uncommitted =
-        map.get(fake_thd, key.str());
+    const villagesql::TypeDescriptor *uncommitted = map.get(session, key.str());
     ASSERT_NE(uncommitted, nullptr);
     EXPECT_EQ(uncommitted->type_name(), "MYTYPE");
 
@@ -1852,7 +1796,7 @@ TEST_F(MemoryOnlySystemTableMapTest, InsertAndCommit) {
     EXPECT_EQ(committed, nullptr);
 
     // Commit
-    map.commit(fake_thd);
+    map.commit(session);
 
     // Now should be visible via both
     const villagesql::TypeDescriptor *after_commit =
@@ -1869,8 +1813,7 @@ TEST_F(MemoryOnlySystemTableMapTest, InsertAndRollback) {
   villagesql::SystemTableMap<villagesql::TypeDescriptor,
                              villagesql::PersistenceMode::MEMORY_ONLY>
       map(&lock_);
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x5678);
+  villagesql::VictionarySession session;
 
   villagesql::TypeDescriptorKey key("ROLLBACK_TYPE", "ext", "1.0");
   villagesql::TypeDescriptor entry(key);
@@ -1879,19 +1822,18 @@ TEST_F(MemoryOnlySystemTableMapTest, InsertAndRollback) {
     mysql_rwlock_wrlock(&lock_);
 
     // Mark for insertion
-    EXPECT_FALSE(map.MarkForInsertion(*fake_thd, std::move(entry)));
+    EXPECT_FALSE(map.MarkForInsertion(session, std::move(entry)));
 
     // Should be visible via get()
-    const villagesql::TypeDescriptor *uncommitted =
-        map.get(fake_thd, key.str());
+    const villagesql::TypeDescriptor *uncommitted = map.get(session, key.str());
     ASSERT_NE(uncommitted, nullptr);
 
     // Rollback
-    map.rollback(fake_thd);
+    map.rollback(session);
 
     // Should no longer be visible
     const villagesql::TypeDescriptor *after_rollback =
-        map.get(fake_thd, key.str());
+        map.get(session, key.str());
     EXPECT_EQ(after_rollback, nullptr);
 
     const villagesql::TypeDescriptor *committed = map.get_committed(key.str());
@@ -1906,8 +1848,7 @@ TEST_F(MemoryOnlySystemTableMapTest, DeleteAndCommit) {
   villagesql::SystemTableMap<villagesql::TypeDescriptor,
                              villagesql::PersistenceMode::MEMORY_ONLY>
       map(&lock_);
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xDEF0);
+  villagesql::VictionarySession session;
 
   villagesql::TypeDescriptorKey key("DELETE_TYPE", "ext", "1.0");
   villagesql::TypeDescriptor entry(key);
@@ -1916,23 +1857,23 @@ TEST_F(MemoryOnlySystemTableMapTest, DeleteAndCommit) {
     mysql_rwlock_wrlock(&lock_);
 
     // Insert and commit
-    map.MarkForInsertion(*fake_thd, std::move(entry));
-    map.commit(fake_thd);
+    map.MarkForInsertion(session, std::move(entry));
+    map.commit(session);
 
     // Verify it exists
     ASSERT_NE(map.get_committed(key.str()), nullptr);
 
     // Mark for deletion
-    map.MarkForDeletion(*fake_thd, key);
+    map.MarkForDeletion(session, key);
 
     // get() should return nullptr (deleted in this txn)
-    EXPECT_EQ(map.get(fake_thd, key.str()), nullptr);
+    EXPECT_EQ(map.get(session, key.str()), nullptr);
 
     // get_committed() should still show it
     EXPECT_NE(map.get_committed(key.str()), nullptr);
 
     // Commit the deletion
-    map.commit(fake_thd);
+    map.commit(session);
 
     // Now it should be gone from committed too
     EXPECT_EQ(map.get_committed(key.str()), nullptr);
@@ -1941,14 +1882,13 @@ TEST_F(MemoryOnlySystemTableMapTest, DeleteAndCommit) {
   }
 }
 
-// Test transaction isolation between THDs for MEMORY_ONLY maps
+// Test transaction isolation between sessions for MEMORY_ONLY maps
 TEST_F(MemoryOnlySystemTableMapTest, TransactionIsolation) {
   villagesql::SystemTableMap<villagesql::TypeDescriptor,
                              villagesql::PersistenceMode::MEMORY_ONLY>
       map(&lock_);
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *thd_A = reinterpret_cast<THD *>(0x2228);
-  THD *thd_B = reinterpret_cast<THD *>(0x3338);
+  villagesql::VictionarySession session_A;
+  villagesql::VictionarySession session_B;
 
   villagesql::TypeDescriptorKey key("ISOLATED_TYPE", "ext", "1.0");
   villagesql::TypeDescriptor entry(key);
@@ -1956,20 +1896,20 @@ TEST_F(MemoryOnlySystemTableMapTest, TransactionIsolation) {
   {
     mysql_rwlock_wrlock(&lock_);
 
-    // THD A inserts
-    map.MarkForInsertion(*thd_A, std::move(entry));
+    // Session A inserts
+    map.MarkForInsertion(session_A, std::move(entry));
 
-    // THD A can see it
-    EXPECT_NE(map.get(thd_A, key.str()), nullptr);
+    // Session A can see it
+    EXPECT_NE(map.get(session_A, key.str()), nullptr);
 
-    // THD B cannot see it (different transaction)
-    EXPECT_EQ(map.get(thd_B, key.str()), nullptr);
+    // Session B cannot see it (different transaction)
+    EXPECT_EQ(map.get(session_B, key.str()), nullptr);
 
-    // Commit from THD A
-    map.commit(thd_A);
+    // Commit from session A
+    map.commit(session_A);
 
-    // Now THD B can see it (committed)
-    EXPECT_NE(map.get(thd_B, key.str()), nullptr);
+    // Now session B can see it (committed)
+    EXPECT_NE(map.get(session_B, key.str()), nullptr);
 
     mysql_rwlock_unlock(&lock_);
   }
@@ -1997,8 +1937,7 @@ static int test_compare(const unsigned char *, size_t, const unsigned char *,
 
 // Test TypeDescriptor operations through VictionaryClient
 TEST_F(VictionaryClientTest, TypeDescriptorOperations) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xDE58);
+  villagesql::VictionarySession session;
 
   // Create a TypeDescriptor
   villagesql::TypeDescriptor desc(
@@ -2018,14 +1957,14 @@ TEST_F(VictionaryClientTest, TypeDescriptorOperations) {
 
     // Mark for insertion
     EXPECT_FALSE(
-        guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(desc)));
+        guard.type_descriptors().MarkForInsertion(session, std::move(desc)));
 
     // Create another descriptor to look up the key
     villagesql::TypeDescriptorKey key("COMPLEX", "test_ext", "1.0.0");
 
     // Should be visible via get() but not get_committed()
     const villagesql::TypeDescriptor *uncommitted =
-        guard.type_descriptors().get(fake_thd, key.str());
+        guard.type_descriptors().get(session, key.str());
     ASSERT_NE(uncommitted, nullptr);
     EXPECT_EQ(uncommitted->type_name(), "COMPLEX");
     EXPECT_EQ(uncommitted->extension_name(), "test_ext");
@@ -2037,7 +1976,7 @@ TEST_F(VictionaryClientTest, TypeDescriptorOperations) {
   }
 
   // Commit
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -2056,8 +1995,7 @@ TEST_F(VictionaryClientTest, TypeDescriptorOperations) {
 
 // Test TypeDescriptor rollback through VictionaryClient
 TEST_F(VictionaryClientTest, TypeDescriptorRollback) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0x8018);
+  villagesql::VictionarySession session;
 
   villagesql::TypeDescriptor desc(
       villagesql::TypeDescriptorKey("ROLLBACK_TYPE", "ext", "1.0"),
@@ -2070,15 +2008,15 @@ TEST_F(VictionaryClientTest, TypeDescriptorRollback) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(desc));
+    guard.type_descriptors().MarkForInsertion(session, std::move(desc));
 
     // Verify it's visible
     villagesql::TypeDescriptorKey key("ROLLBACK_TYPE", "ext", "1.0");
-    EXPECT_NE(guard.type_descriptors().get(fake_thd, key.str()), nullptr);
+    EXPECT_NE(guard.type_descriptors().get(session, key.str()), nullptr);
   }
 
   // Rollback instead of commit
-  client_->rollback_all_tables(fake_thd);
+  client_->rollback_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -2091,8 +2029,7 @@ TEST_F(VictionaryClientTest, TypeDescriptorRollback) {
 
 // Test basic acquire functionality - returns valid pointer for existing entry
 TEST_F(VictionaryClientTest, AcquireBasic) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xACE0);
+  villagesql::VictionarySession session;
 
   // Create and commit an entry
   ColumnKey key("testdb", "testtable", "col1");
@@ -2102,9 +2039,9 @@ TEST_F(VictionaryClientTest, AcquireBasic) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Create a MEM_ROOT for the test
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 1024);
@@ -2141,8 +2078,7 @@ TEST_F(VictionaryClientTest, AcquireNonExistent) {
 
 // Test that acquire keeps entry alive via reference counting
 TEST_F(VictionaryClientTest, AcquireKeepsEntryAlive) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xACE8);
+  villagesql::VictionarySession session;
 
   // Create and commit a TypeDescriptor entry
   TypeDescriptorKey key("REFCOUNT_TYPE", "ext", "1.0");
@@ -2155,9 +2091,9 @@ TEST_F(VictionaryClientTest, AcquireKeepsEntryAlive) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.type_descriptors().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   // Create a MEM_ROOT that will outlive the lock scope
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 1024);
@@ -2200,8 +2136,7 @@ TEST_F(VictionaryClientTest, AcquireKeepsEntryAlive) {
 
 // Test acquire with key_type overload
 TEST_F(VictionaryClientTest, AcquireWithKeyType) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xACF0);
+  villagesql::VictionarySession session;
 
   PropertyKey key("test_property");
   PropertyEntry entry(key);
@@ -2209,9 +2144,9 @@ TEST_F(VictionaryClientTest, AcquireWithKeyType) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.properties().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.properties().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 1024);
 
@@ -2229,8 +2164,7 @@ TEST_F(VictionaryClientTest, AcquireWithKeyType) {
 
 // Test multiple acquires on the same entry
 TEST_F(VictionaryClientTest, AcquireMultipleTimes) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xACF8);
+  villagesql::VictionarySession session;
 
   ColumnKey key("db", "table", "col");
   ColumnEntry entry(key);
@@ -2238,9 +2172,9 @@ TEST_F(VictionaryClientTest, AcquireMultipleTimes) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   MEM_ROOT mem_root1(PSI_NOT_INSTRUMENTED, 1024);
   MEM_ROOT mem_root2(PSI_NOT_INSTRUMENTED, 1024);
@@ -2273,17 +2207,16 @@ TEST_F(VictionaryClientTest, AcquireMultipleTimes) {
 
 // Test acquire_or_create creates a new entry when not present
 TEST_F(VictionaryClientTest, AcquireOrCreateNew) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xA0C0);
+  villagesql::VictionarySession session;
 
   // Create a TypeDescriptor for the type
   TypeDescriptor type_desc(TypeDescriptorKey("AOTEST_TYPE", "test_ext", "1.0.0"));
 
   {
     auto guard = client_->get_write_guard();
-    guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(type_desc));
+    guard.type_descriptors().MarkForInsertion(session, std::move(type_desc));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 1024);
 
@@ -2321,17 +2254,16 @@ TEST_F(VictionaryClientTest, AcquireOrCreateNew) {
 
 // Test acquire_or_create returns existing entry when present
 TEST_F(VictionaryClientTest, AcquireOrCreateExisting) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xA0C8);
+  villagesql::VictionarySession session;
 
   // Create a TypeDescriptor for the type
   TypeDescriptor type_desc(TypeDescriptorKey("AOTEST_TYPE2", "test_ext", "1.0.0"));
 
   {
     auto guard = client_->get_write_guard();
-    guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(type_desc));
+    guard.type_descriptors().MarkForInsertion(session, std::move(type_desc));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   MEM_ROOT mem_root1(PSI_NOT_INSTRUMENTED, 1024);
   MEM_ROOT mem_root2(PSI_NOT_INSTRUMENTED, 1024);
@@ -2410,17 +2342,16 @@ TEST_F(VictionaryClientTest, AcquireOrCreateFailure) {
 
 // Test acquire_or_create with TypeParameters
 TEST_F(VictionaryClientTest, AcquireOrCreateWithParameters) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xA0D0);
+  villagesql::VictionarySession session;
 
   // Create a TypeDescriptor for the type
   TypeDescriptor type_desc(TypeDescriptorKey("VECTOR", "vector_ext", "2.0.0"));
 
   {
     auto guard = client_->get_write_guard();
-    guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(type_desc));
+    guard.type_descriptors().MarkForInsertion(session, std::move(type_desc));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 1024);
 
@@ -2504,18 +2435,16 @@ TEST_F(VictionaryClientTest, SpParamKeyNormalization) {
 
 // Test sp_params insert, commit, and lookup
 TEST_F(VictionaryClientTest, SpParamInsertAndLookup) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xAA00);
+  villagesql::VictionarySession session;
 
   SpParamKey key("testdb", "test_proc", "p1");
   SpParamEntry entry(key, "test_ext", "1.0", "VECTOR", "{\"dim\":\"3\"}");
 
   {
     auto guard = client_->get_write_guard();
-    EXPECT_FALSE(
-        guard.sp_params().MarkForInsertion(*fake_thd, std::move(entry)));
+    EXPECT_FALSE(guard.sp_params().MarkForInsertion(session, std::move(entry)));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -2529,8 +2458,7 @@ TEST_F(VictionaryClientTest, SpParamInsertAndLookup) {
 
 // Test sp_params prefix query finds all params for a stored procedure
 TEST_F(VictionaryClientTest, SpParamPrefixQuery) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xAA08);
+  villagesql::VictionarySession session;
 
   SpParamEntry p1(SpParamKey("db1", "proc1", "param1"), "ext1", "1.0",
                   "VECTOR");
@@ -2541,11 +2469,11 @@ TEST_F(VictionaryClientTest, SpParamPrefixQuery) {
 
   {
     auto guard = client_->get_write_guard();
-    guard.sp_params().MarkForInsertion(*fake_thd, std::move(p1));
-    guard.sp_params().MarkForInsertion(*fake_thd, std::move(p2));
-    guard.sp_params().MarkForInsertion(*fake_thd, std::move(p3));
+    guard.sp_params().MarkForInsertion(session, std::move(p1));
+    guard.sp_params().MarkForInsertion(session, std::move(p2));
+    guard.sp_params().MarkForInsertion(session, std::move(p3));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -2561,25 +2489,23 @@ TEST_F(VictionaryClientTest, SpParamPrefixQuery) {
 
 // Test sp_params delete by key
 TEST_F(VictionaryClientTest, SpParamDelete) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xAA10);
+  villagesql::VictionarySession session;
 
   SpParamKey key("db1", "proc1", "param1");
   SpParamEntry entry(key, "ext1", "1.0", "VECTOR");
 
   {
     auto guard = client_->get_write_guard();
-    guard.sp_params().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.sp_params().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd2 = reinterpret_cast<THD *>(0xAA18);
+  villagesql::VictionarySession session2;
   {
     auto guard = client_->get_write_guard();
-    EXPECT_FALSE(guard.sp_params().MarkForDeletion(*fake_thd2, key));
+    EXPECT_FALSE(guard.sp_params().MarkForDeletion(session2, key));
   }
-  client_->commit_all_tables(fake_thd2);
+  client_->commit_all_tables(session2);
 
   {
     auto guard = client_->get_read_guard();
@@ -2589,17 +2515,16 @@ TEST_F(VictionaryClientTest, SpParamDelete) {
 
 // Test sp_params rollback discards pending entries
 TEST_F(VictionaryClientTest, SpParamRollback) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xAA20);
+  villagesql::VictionarySession session;
 
   SpParamKey key("db1", "proc1", "param1");
   SpParamEntry entry(key, "ext1", "1.0", "VECTOR");
 
   {
     auto guard = client_->get_write_guard();
-    guard.sp_params().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.sp_params().MarkForInsertion(session, std::move(entry));
   }
-  client_->rollback_all_tables(fake_thd);
+  client_->rollback_all_tables(session);
 
   {
     auto guard = client_->get_read_guard();
@@ -2611,54 +2536,57 @@ TEST_F(VictionaryClientTest, SpParamRollback) {
 // entries on other system tables. This mirrors the assert in
 // PersistCustomSpParams() in metadata_modifier.cc.
 TEST_F(VictionaryClientTest, SpParamOnlyHasUncommittedOnSpParams) {
-  // Use a fake THD pointer for testing that is 8-byte aligned (for ubsan)
-  THD *fake_thd = reinterpret_cast<THD *>(0xAA28);
+  villagesql::VictionarySession session;
 
   SpParamEntry entry(SpParamKey("db1", "proc1", "param1"), "ext1", "1.0",
                      "VECTOR");
 
   {
     auto guard = client_->get_write_guard();
-    guard.sp_params().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.sp_params().MarkForInsertion(session, std::move(entry));
 
     // Verify only sp_params has uncommitted entries — the invariant relied upon
     // in PersistCustomSpParams() which only opens custom_sp_params.
-    EXPECT_TRUE(guard.sp_params().has_uncommitted(fake_thd));
-    EXPECT_FALSE(guard.columns().has_uncommitted(fake_thd));
-    EXPECT_FALSE(guard.properties().has_uncommitted(fake_thd));
-    EXPECT_FALSE(guard.extensions().has_uncommitted(fake_thd));
+    EXPECT_TRUE(guard.sp_params().has_uncommitted(session));
+    EXPECT_FALSE(guard.columns().has_uncommitted(session));
+    EXPECT_FALSE(guard.properties().has_uncommitted(session));
+    EXPECT_FALSE(guard.extensions().has_uncommitted(session));
   }
 
-  client_->rollback_all_tables(fake_thd);
+  client_->rollback_all_tables(session);
 }
 
 // How long a transaction-end call may take before the test decides it is
 // blocked on the write lock.
 static constexpr std::chrono::seconds kNoLockWaitLimit{5};
 
-// The pending-operation count follows mark / commit / rollback / clear.
-TEST_F(VictionaryClientTest, UncommittedOperationCount) {
-  THD *fake_thd = reinterpret_cast<THD *>(0x9a10);
-  THD *other_thd = reinterpret_cast<THD *>(0x9a20);
+// A session's pending operations follow mark / commit / rollback, and each
+// session's are its own: they are readable without any victionary lock.
+TEST_F(VictionaryClientTest, UncommittedOperationsPerSession) {
+  villagesql::VictionarySession session;
+  villagesql::VictionarySession other_session;
 
-  EXPECT_FALSE(has_uncommitted_operations());
+  EXPECT_FALSE(session.has_uncommitted());
+  EXPECT_FALSE(other_session.has_uncommitted());
 
   {
     auto guard = client_->get_write_guard();
     ColumnEntry entry1(ColumnKey("testdb", "counttable", "col1"));
     ColumnEntry entry2(ColumnKey("testdb", "counttable", "col2"));
     ColumnEntry entry3(ColumnKey("testdb", "counttable", "col3"));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry2));
-    guard.columns().MarkForInsertion(*other_thd, std::move(entry3));
+    guard.columns().MarkForInsertion(session, std::move(entry1));
+    guard.columns().MarkForInsertion(session, std::move(entry2));
+    guard.columns().MarkForInsertion(other_session, std::move(entry3));
   }
-  EXPECT_EQ(uncommitted_column_entry_count(), 3u);
-  EXPECT_TRUE(has_uncommitted_operations());
+  EXPECT_EQ(session.uncommitted<ColumnEntry>().size(), 2u);
+  EXPECT_EQ(other_session.uncommitted<ColumnEntry>().size(), 1u);
+  EXPECT_TRUE(session.has_uncommitted());
+  EXPECT_TRUE(other_session.has_uncommitted());
 
   // Committing one session leaves the other session's operation pending.
-  client_->commit_all_tables(fake_thd);
-  EXPECT_EQ(uncommitted_column_entry_count(), 1u);
-  EXPECT_TRUE(has_uncommitted_operations());
+  client_->commit_all_tables(session);
+  EXPECT_FALSE(session.has_uncommitted());
+  EXPECT_EQ(other_session.uncommitted<ColumnEntry>().size(), 1u);
   {
     auto guard = client_->get_read_guard();
     EXPECT_EQ(guard.columns()
@@ -2667,49 +2595,53 @@ TEST_F(VictionaryClientTest, UncommittedOperationCount) {
               2u);
   }
 
-  client_->rollback_all_tables(other_thd);
-  EXPECT_EQ(uncommitted_column_entry_count(), 0u);
-  EXPECT_FALSE(has_uncommitted_operations());
+  client_->rollback_all_tables(other_session);
+  EXPECT_FALSE(other_session.has_uncommitted());
 
-  // A staged DELETE counts too, and clear_all_tables() resets the count.
+  // A staged DELETE is pending too, in whichever map it was marked.
   {
     auto guard = client_->get_write_guard();
-    guard.columns().MarkForDeletion(*fake_thd,
+    guard.columns().MarkForDeletion(session,
                                     ColumnKey("testdb", "counttable", "col1"));
   }
-  EXPECT_TRUE(has_uncommitted_operations());
+  EXPECT_TRUE(session.has_uncommitted());
+  EXPECT_TRUE(session.uncommitted<SpParamEntry>().empty());
+
+  // clear_all_tables() removes the committed entries only: pending
+  // operations belong to their session.
   client_->clear_all_tables();
-  EXPECT_FALSE(has_uncommitted_operations());
+  EXPECT_TRUE(session.has_uncommitted());
+  client_->rollback_all_tables(session);
+  EXPECT_FALSE(session.has_uncommitted());
 }
 
-// rollback_all_tables_to() keeps the count in step: it removes only the
-// operations marked after the savepoint, and the earlier one still commits.
-TEST_F(VictionaryClientTest, UncommittedOperationCountRollbackTo) {
-  THD *fake_thd = reinterpret_cast<THD *>(0x9a30);
+// rollback_all_tables_to() removes only the operations marked after the
+// savepoint, and the earlier one still commits.
+TEST_F(VictionaryClientTest, UncommittedOperationsRollbackTo) {
+  villagesql::VictionarySession session;
 
   VictionaryClient::Savepoint savepoint{};
   {
     auto guard = client_->get_write_guard();
     ColumnEntry entry1(ColumnKey("testdb", "savepointtable", "col1"));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry1));
-    savepoint = guard.savepoint_all_tables(fake_thd);
+    guard.columns().MarkForInsertion(session, std::move(entry1));
+    savepoint = guard.savepoint_all_tables(session);
     ColumnEntry entry2(ColumnKey("testdb", "savepointtable", "col2"));
     ColumnEntry entry3(ColumnKey("testdb", "savepointtable", "col3"));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry2));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry3));
+    guard.columns().MarkForInsertion(session, std::move(entry2));
+    guard.columns().MarkForInsertion(session, std::move(entry3));
   }
-  EXPECT_EQ(uncommitted_column_entry_count(), 3u);
+  EXPECT_EQ(session.uncommitted<ColumnEntry>().size(), 3u);
 
   {
     auto guard = client_->get_write_guard();
-    guard.rollback_all_tables_to(fake_thd, savepoint);
+    guard.rollback_all_tables_to(session, savepoint);
   }
-  EXPECT_EQ(uncommitted_column_entry_count(), 1u);
-  EXPECT_TRUE(has_uncommitted_operations());
+  EXPECT_EQ(session.uncommitted<ColumnEntry>().size(), 1u);
+  EXPECT_TRUE(session.has_uncommitted());
 
-  client_->commit_all_tables(fake_thd);
-  EXPECT_EQ(uncommitted_column_entry_count(), 0u);
-  EXPECT_FALSE(has_uncommitted_operations());
+  client_->commit_all_tables(session);
+  EXPECT_FALSE(session.has_uncommitted());
   {
     auto guard = client_->get_read_guard();
     EXPECT_EQ(
@@ -2720,35 +2652,80 @@ TEST_F(VictionaryClientTest, UncommittedOperationCountRollbackTo) {
   }
 }
 
-// With nothing pending, commit and rollback must not take the write lock:
-// they complete while another thread holds the read lock.
+// A savepoint taken before the session marked anything rolls back to nothing.
+TEST_F(VictionaryClientTest, RollbackToSavepointBeforeFirstMark) {
+  villagesql::VictionarySession session;
+
+  VictionaryClient::Savepoint savepoint{};
+  {
+    auto guard = client_->get_write_guard();
+    savepoint = guard.savepoint_all_tables(session);
+    ColumnEntry entry(ColumnKey("testdb", "savepointtable", "col1"));
+    guard.columns().MarkForInsertion(session, std::move(entry));
+    guard.rollback_all_tables_to(session, savepoint);
+  }
+  EXPECT_FALSE(session.has_uncommitted());
+}
+
+// Pending operations go away with their session: nothing of them reaches
+// the committed entries.
+TEST_F(VictionaryClientTest, UncommittedOperationsEndWithSession) {
+  {
+    villagesql::VictionarySession session;
+    auto guard = client_->get_write_guard();
+    ColumnEntry entry(ColumnKey("testdb", "gonetable", "col1"));
+    guard.columns().MarkForInsertion(session, std::move(entry));
+    EXPECT_NE(guard.columns().get(
+                  session, ColumnKey("testdb", "gonetable", "col1").str()),
+              nullptr);
+  }
+  auto guard = client_->get_read_guard();
+  EXPECT_TRUE(guard.columns()
+                  .get_prefix_committed(ColumnKeyPrefix("testdb", "gonetable"))
+                  .empty());
+}
+
+// A session with nothing pending must not take the write lock at commit or
+// rollback, even while another session has operations pending: both calls
+// complete while another thread holds the read lock.
 TEST_F(VictionaryClientTest, TransactionEndDoesNotLockWhenNothingPending) {
-  THD *fake_thd = reinterpret_cast<THD *>(0x9b10);
-  ASSERT_FALSE(has_uncommitted_operations());
+  villagesql::VictionarySession session;
+  villagesql::VictionarySession other_session;
+  {
+    auto guard = client_->get_write_guard();
+    ColumnEntry entry(ColumnKey("testdb", "othertable", "col1"));
+    guard.columns().MarkForInsertion(other_session, std::move(entry));
+  }
+  ASSERT_FALSE(session.has_uncommitted());
+  ASSERT_TRUE(other_session.has_uncommitted());
 
   std::future<void> done;
   std::future_status status;
   {
     auto guard = client_->get_read_guard();
     done = std::async(std::launch::async, [&]() {
-      client_->commit_all_tables(fake_thd);
-      client_->rollback_all_tables(fake_thd);
+      client_->commit_all_tables(session);
+      client_->rollback_all_tables(session);
     });
     status = done.wait_for(kNoLockWaitLimit);
   }  // read lock released: a blocked call can now finish
   done.get();
   EXPECT_EQ(status, std::future_status::ready);
+
+  // The other session's operation is untouched.
+  EXPECT_EQ(other_session.uncommitted<ColumnEntry>().size(), 1u);
+  client_->rollback_all_tables(other_session);
 }
 
 // With an operation pending, commit still applies it (takes the write lock).
 TEST_F(VictionaryClientTest, TransactionEndStillAppliesPendingOperations) {
-  THD *fake_thd = reinterpret_cast<THD *>(0x9c10);
+  villagesql::VictionarySession session;
   {
     auto guard = client_->get_write_guard();
     ColumnEntry entry(ColumnKey("testdb", "pendingtable", "col1"));
-    guard.columns().MarkForInsertion(*fake_thd, std::move(entry));
+    guard.columns().MarkForInsertion(session, std::move(entry));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
   {
     auto guard = client_->get_read_guard();
     EXPECT_EQ(
@@ -2757,7 +2734,7 @@ TEST_F(VictionaryClientTest, TransactionEndStillAppliesPendingOperations) {
             .size(),
         1u);
   }
-  EXPECT_FALSE(has_uncommitted_operations());
+  EXPECT_FALSE(session.has_uncommitted());
 }
 
 // Resolving a type whose TypeContext already exists takes only the read
@@ -2765,7 +2742,7 @@ TEST_F(VictionaryClientTest, TransactionEndStillAppliesPendingOperations) {
 // read-lock lookup always missed, the resolution would fall through to the
 // write lock and wait until the other thread let go.
 TEST_F(VictionaryClientTest, ResolveExistingTypeContextUnderReadLock) {
-  THD *fake_thd = reinterpret_cast<THD *>(0x9d10);
+  villagesql::VictionarySession session;
 
   villagesql::TypeDescriptor desc(
       villagesql::TypeDescriptorKey("READLOCK_TYPE", "readlock_ext", "1.0"),
@@ -2778,9 +2755,9 @@ TEST_F(VictionaryClientTest, ResolveExistingTypeContextUnderReadLock) {
   {
     auto guard = client_->get_write_guard();
     ASSERT_FALSE(
-        guard.type_descriptors().MarkForInsertion(*fake_thd, std::move(desc)));
+        guard.type_descriptors().MarkForInsertion(session, std::move(desc)));
   }
-  client_->commit_all_tables(fake_thd);
+  client_->commit_all_tables(session);
 
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 1024);
   const villagesql::TypeParameters params;
