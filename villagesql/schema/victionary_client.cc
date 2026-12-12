@@ -16,6 +16,11 @@
 
 #include "villagesql/schema/victionary_client.h"
 
+#include <algorithm>
+#include <chrono>
+#include <thread>
+#include <unordered_set>
+
 #include "my_inttypes.h"
 #include "scope_guard.h"
 #include "sql/auth/auth_common.h"
@@ -30,6 +35,92 @@
 #include "villagesql/schema/schema_manager.h"
 
 namespace villagesql {
+
+namespace {
+
+// What one thread is reading: the generation of the snapshot, or 0 for none.
+// Generations start at 1.
+struct ReaderRecord {
+  std::atomic<uint64_t> generation{0};
+};
+
+// The records of all threads that have read the victionary and still live.
+struct ReaderRecords {
+  std::mutex mutex;
+  std::unordered_set<const ReaderRecord *> records;
+};
+
+// Never destroyed: a thread can exit, and remove its record, after the
+// destructors of static objects have started to run.
+ReaderRecords &AllReaderRecords() {
+  static ReaderRecords *all = new ReaderRecords;
+  return *all;
+}
+
+// A thread's record, registered for as long as the thread lives.
+class ThisThreadReader {
+ public:
+  ThisThreadReader() {
+    ReaderRecords &all = AllReaderRecords();
+    const std::lock_guard<std::mutex> lock(all.mutex);
+    all.records.insert(&m_record);
+  }
+
+  ~ThisThreadReader() {
+    ReaderRecords &all = AllReaderRecords();
+    const std::lock_guard<std::mutex> lock(all.mutex);
+    all.records.erase(&m_record);
+  }
+
+  ThisThreadReader(const ThisThreadReader &) = delete;
+  ThisThreadReader &operator=(const ThisThreadReader &) = delete;
+
+  ReaderRecord &record() { return m_record; }
+
+ private:
+  ReaderRecord m_record;
+};
+
+ReaderRecord &ThisThreadReaderRecord() {
+  static thread_local ThisThreadReader reader;
+  return reader.record();
+}
+
+}  // namespace
+
+void VictionaryReaderRegistry::begin_read(uint64_t generation) {
+  assert(generation != 0);
+  ReaderRecord &record = ThisThreadReaderRecord();
+  assert(record.generation.load() == 0 &&
+         "This thread is already reading a snapshot");
+  record.generation.store(generation);
+}
+
+void VictionaryReaderRegistry::end_read() {
+  ThisThreadReaderRecord().generation.store(0);
+}
+
+void VictionaryReaderRegistry::wait_for_readers_before(uint64_t generation) {
+  assert(ThisThreadReaderRecord().generation.load() == 0 &&
+         "A thread cannot wait for its own read to end");
+
+  ReaderRecords &all = AllReaderRecords();
+  for (;;) {
+    {
+      const std::lock_guard<std::mutex> lock(all.mutex);
+      const bool older_reader =
+          std::ranges::any_of(all.records, [&](const ReaderRecord *record) {
+            const uint64_t reading = record->generation.load();
+            return reading != 0 && reading < generation;
+          });
+      if (!older_reader) return;
+    }
+    // A reader holds its snapshot for the life of a guard, so this is short.
+    // The writers that wait are rare (UNINSTALL EXTENSION), so poll instead
+    // of making every reader signal when it stops reading.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+}
 
 // Builds the next snapshot from the published one and publishes it. This is
 // the only way the committed victionary state changes.
@@ -202,6 +293,13 @@ std::vector<const SpParamEntry *> VictionaryReadView::GetCustomSpParamsForSP(
   }
 
   return sp_params().get_prefix_committed(SpParamKeyPrefix(db_name, sp_name));
+}
+
+void VictionaryClient::wait_for_readers_of_older_snapshots() {
+  // A guard held by this thread would count as a reader, and the wait would
+  // never end.
+  assert_lock_not_held();
+  VictionaryReaderRegistry::wait_for_readers_before(VictionaryGeneration());
 }
 
 void VictionaryClient::commit_all_tables(VictionarySessionRef session) {

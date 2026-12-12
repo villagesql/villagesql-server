@@ -1035,6 +1035,11 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
   }
 
   if (to_unregister.has_value()) {
+    // The commit published a snapshot without the extension's entries, but a
+    // thread that began reading before it can still reach them, and they
+    // point into the library. Wait for those readers before unloading it.
+    victionary.wait_for_readers_of_older_snapshots();
+
     villagesql::veb::unload_vef_extension(
         {.reason = villagesql::services::UnloadReason::kUninstall, .thd = thd},
         *to_unregister);
