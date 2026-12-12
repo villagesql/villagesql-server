@@ -1,0 +1,7 @@
+{
+  "name": "vsql_collect_test",
+  "version": "0.0.1",
+  "description": "Variable-length typed array (ARRAY) whose type names a collect aggregate (array_collect) and whose array_agg aggregates set their result type in a bind hook; for RETURNING ... INTO and aggregate tests.",
+  "author": "VillageSQL Community",
+  "license": "GPL-2.0"
+}
