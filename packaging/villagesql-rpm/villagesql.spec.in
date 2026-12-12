@@ -47,6 +47,11 @@
 %global __provides_exclude_from ^(%{_libdir}/mysql/plugin/.*\\.so|%{_libdir}/mysql/private/.*|%{_libdir}/mysql/veb/.*|%{_datadir}/mysql-test/.*)$
 %global __requires_exclude ^(libprotobuf.*|libabsl.*)$
 
+# The server build maps source paths to relative ones (-fdebug-prefix-map), so
+# find-debuginfo collects no sources and the empty debugsource package fails
+# the build. The debuginfo packages are still built.
+%undefine _debugsource_packages
+
 Name:           villagesql
 Summary:        VillageSQL Server - an extensible drop-in replacement for MySQL
 Group:          Applications/Databases
@@ -67,14 +72,18 @@ License:        GPLv2
 URL:            https://villagesql.com
 Source0:        %{src_dir}.tar.gz
 Source1:        villagesql.logrotate
+# The bundled extensions (exts/) and what they download while building
+# (repos/), fetched by build_rpm.sh.
+Source2:        %{src_dir}-extensions.tar.gz
 
 BuildRequires:  cmake >= 3.14.3
 BuildRequires:  make
 
 # EL8/EL9 base gcc (11.x) is rejected by cmake/CMakeLists.txt, which probes for
-# /opt/rh/gcc-toolset-12 and fails hard when it is absent. No scl activation is
-# needed: the tree auto-detects the toolset once it is installed. EL10 and
-# other distros use the base compiler.
+# /opt/rh/gcc-toolset-12 and fails hard when it is absent. The server build
+# auto-detects the toolset once it is installed; %%build puts it on PATH for
+# the extension builds, which do not. EL10 and other distros use the base
+# compiler.
 %if 0%{?rhel} == 8 || 0%{?rhel} == 9
 BuildRequires:  gcc-toolset-12-gcc
 BuildRequires:  gcc-toolset-12-gcc-c++
@@ -88,6 +97,11 @@ BuildRequires:  gcc-toolset-12-annobin-plugin-gcc
 %else
 BuildRequires:  gcc
 BuildRequires:  gcc-c++
+# Boost.Multiprecision includes quadmath.h wherever GCC has __float128, which
+# aarch64 does not. Upstream's spec requires it the same way.
+%ifnarch aarch64
+BuildRequires:  libquadmath-devel
+%endif
 %endif
 BuildRequires:  bison
 BuildRequires:  openssl-devel
@@ -95,11 +109,18 @@ BuildRequires:  ncurses-devel
 BuildRequires:  zlib-devel
 BuildRequires:  libtirpc-devel
 BuildRequires:  rpcgen
+# rpcgen runs the base cpp. On EL8 and EL9 nothing else installs it, since the
+# compiler comes from gcc-toolset-12.
+BuildRequires:  cpp
 BuildRequires:  libcurl-devel
 BuildRequires:  libaio-devel
 BuildRequires:  systemd-devel
 BuildRequires:  systemd
 BuildRequires:  perl-interpreter
+# The bundled extensions build with what scripts/setup_linux_ext_deps.sh
+# installs, which this list must keep covering; jq reads their manifest.
+BuildRequires:  pkgconfig
+BuildRequires:  jq
 Requires:       villagesql-server = %{epoch}:%{version}-%{release}
 
 %description
@@ -131,6 +152,11 @@ Provides:       mysql = %{mysql_full_version}
 Provides:       mysql%{?_isa} = %{mysql_full_version}
 Provides:       virtual-mysql-server
 Provides:       mysqld
+# rpm >= 4.19 (EL10) adds Requires on user(mysql)/group(mysql) for the files
+# %%attr assigns to mysql. %%pre creates them, so say so, or dnf satisfies the
+# Requires with the distro's mysql8.4-server.
+Provides:       user(mysql)
+Provides:       group(mysql)
 
 # Take over an existing MySQL/MariaDB/Percona install. Epoch above guarantees
 # these comparisons resolve in VillageSQL's favour.
@@ -279,6 +305,28 @@ Installed into %{_libdir}/mysql/veb and enabled per-database with, for example,
 "INSTALL EXTENSION vsql_complex;".
 
 # ----------------------------------------------------------------------------
+# extensions  (no MySQL counterpart)
+# ----------------------------------------------------------------------------
+%package        extensions
+Summary:        Bundled VillageSQL extensions
+Group:          Applications/Databases
+# vsql_oauth2 compiles in the header-only jwt-cpp, which is MIT.
+License:        GPLv2 and MIT
+Requires:       villagesql-server = %{epoch}:%{version}-%{release}
+# A .veb is a tar archive, so rpm cannot see the libraries inside and their
+# runtime dependencies are listed by hand: vsql_http links libcurl.
+Requires:       libcurl
+
+%description    extensions
+The extension bundles VillageSQL ships alongside the server, built from the
+repositories listed in villagesql/dev_server/bundled_extensions.txt. The
+commit each one was built from is recorded in exts/bundled_extensions.lock in
+the source package.
+
+Installed into %{_libdir}/mysql/veb and enabled per-database with, for example,
+"INSTALL EXTENSION vsql_uuid;".
+
+# ----------------------------------------------------------------------------
 # test
 # ----------------------------------------------------------------------------
 %package        test
@@ -302,7 +350,7 @@ VillageSQL-specific suites under mysql-test/suite/villagesql.
 # ============================================================================
 
 %prep
-%setup -q -n %{src_dir}
+%setup -q -n %{src_dir} -a 2
 
 %build
 # NOTE: every '%' in a comment below is written '%%'. rpm expands macros inside
@@ -318,6 +366,13 @@ VillageSQL-specific suites under mysql-test/suite/villagesql.
 # paths.
 #
 # Boost 1.84 is vendored in extra/boost, so nothing is downloaded at build time.
+#
+# Only the server's own cmake looks for gcc-toolset-12. The example extensions
+# it builds as external projects, and the bundled extensions below, take the
+# compiler from PATH, where the base compiler is not installed.
+%if 0%{?rhel} == 8 || 0%{?rhel} == 9
+export PATH=/opt/rh/gcc-toolset-12/root/usr/bin:$PATH
+%endif
 mkdir -p release
 cd release
 cmake .. \
@@ -335,7 +390,11 @@ cmake .. \
     -DMYSQL_UNIX_ADDR=%{mysqldatadir}/mysql.sock \
     -DWITH_NDB=OFF \
     -DWITHOUT_NDBCLUSTER_STORAGE_ENGINE=1 \
-    -DWITH_ROUTER=OFF
+    -DWITH_ROUTER=OFF \
+    -DVILLAGESQL_WERROR=OFF
+
+# VILLAGESQL_WERROR is off because each release builds with its own compiler,
+# and a warning new to that compiler should not fail the package build.
 
 # WITH_ZLIB is bundled, not system, and that is deliberate for EL.
 # cmake/zlib.cmake sets MIN_ZLIB_VERSION_REQUIRED=1.2.13; EL9 ships zlib
@@ -362,10 +421,46 @@ cmake .. \
 # nothing. The documented off switch is -DWITHOUT_<plugin>_STORAGE_ENGINE=1.
 
 make %{?_smp_mflags} VERBOSE=1
+cd ..
+
+# The bundled extensions build against the SDK the server build staged. Their
+# tests (test_extension_vebs.sh) need a running server, so they are not run.
+#
+# Each directory in repos/ is a FetchContent dependency of an extension. Point
+# FetchContent at those copies and forbid downloads, so an extension that adds
+# a new one fails here instead of reaching the network.
+EXT_CMAKE_FLAGS="-DFETCHCONTENT_FULLY_DISCONNECTED=ON"
+for r in repos/*/; do
+    r=$(basename "$r")
+    EXT_CMAKE_FLAGS+=" -DFETCHCONTENT_SOURCE_DIR_${r^^}=$PWD/repos/$r"
+done
+CMAKE_EXTRA_FLAGS="$EXT_CMAKE_FLAGS" \
+villagesql/bld_tools/build_bundled_extensions.sh \
+    $PWD/exts \
+    "$(echo $PWD/release/villagesql-extension-sdk-*/)" \
+    $PWD/release/bundled_vebs
 
 %install
 cd release
 make DESTDIR=%{buildroot} install
+cd ..
+
+# The example bundles come from the server build and the bundled extensions
+# from their own builds, but both install into the same directory, so each
+# package takes a list of its own files rather than a glob.
+ls %{buildroot}%{_libdir}/mysql/veb/*.veb | sed 's|^%{buildroot}||' > examples.files
+BUNDLED_VEBS=$(mktemp -d)
+villagesql/bld_tools/include_bundled_extensions.sh "$BUNDLED_VEBS" release/bundled_vebs
+for veb in "$BUNDLED_VEBS"/*.veb; do
+    dest=%{_libdir}/mysql/veb/$(basename "$veb")
+    if [ -e "%{buildroot}$dest" ]; then
+        echo "Bundled extension collides with an example: $dest" >&2
+        exit 1
+    fi
+    install -m 0644 "$veb" "%{buildroot}$dest"
+    echo "$dest"
+done > extensions.files
+rm -rf "$BUNDLED_VEBS"
 
 install -d -m 0755 %{buildroot}%{mysqldatadir}
 install -d -m 0750 %{buildroot}%{mysqlkeyringdir}
@@ -575,8 +670,9 @@ fi
 %{_includedir}/mysql-dev/
 %{_libdir}/mysql/cmake/
 
-%files extension-examples
-%{_libdir}/mysql/veb/*.veb
+%files extension-examples -f examples.files
+
+%files extensions -f extensions.files
 
 %files test
 %{_datadir}/mysql-test/
@@ -589,6 +685,7 @@ fi
 %attr(755, root, root) %{_bindir}/mysqltest
 %attr(755, root, root) %{_bindir}/mysqltest_safe_process
 %attr(755, root, root) %{_bindir}/mysqlxtest
+%attr(755, root, root) %{_bindir}/villagesql_client_test
 %{_mandir}/man1/comp_err.1*
 
 %changelog
