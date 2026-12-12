@@ -112,6 +112,16 @@ class Custom_column {
   static bool alter_add_drop_with_extended_storage(
       const Alter_inplace_info *ha_alter_info, const TABLE *table);
 
+  // Returns true, with an error raised, if a search by key_len bytes of key in
+  // index must be refused: index is the clustered index, and the table's
+  // primary key covers a custom column opened without its type because the
+  // type rejects its stored parameters. The rows are in the type's order, so a
+  // search comparing bytes can miss them. A scan (no key) is allowed: walking
+  // the index never compares keys. Call it through MaybeRejectSearch()
+  // (search_guard.h), which skips it unless the TABLE_SHARE is read-only.
+  static bool reject_search(const TABLE *table, const dict_index_t *index,
+                            uint key_len);
+
   // Compare two values using the registered compare implementation.
   int compare(const unsigned char *data1, size_t len1,
               const unsigned char *data2, size_t len2) const;

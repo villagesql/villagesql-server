@@ -1,0 +1,274 @@
+call mtr.add_suppression("rejects its stored parameters");
+call mtr.add_suppression("is disabled: it covers a column opened without its type");
+call mtr.add_suppression("is not used for lookups: it covers a column opened");
+INSTALL EXTENSION vsql_test_only;
+CREATE TABLE t_fix (id INT PRIMARY KEY, c FICKLE_PARAM_TYPE(8));
+CREATE TABLE t_var (id INT PRIMARY KEY, c FICKLE_VAR_PARAM_TYPE(8));
+INSERT INTO t_fix VALUES (1, 'abc'), (2, 'hello');
+INSERT INTO t_var VALUES (1, 'abc'), (2, 'hello');
+CREATE TABLE t_add LIKE t_fix;
+CREATE TABLE t_dropcol LIKE t_fix;
+CREATE TABLE t_modify LIKE t_fix;
+CREATE TABLE t_drop LIKE t_fix;
+CREATE TABLE t_trunc LIKE t_fix;
+INSERT INTO t_add SELECT * FROM t_fix;
+INSERT INTO t_dropcol SELECT * FROM t_fix;
+INSERT INTO t_modify SELECT * FROM t_fix;
+INSERT INTO t_drop SELECT * FROM t_fix;
+INSERT INTO t_trunc SELECT * FROM t_fix;
+CREATE TABLE t_part (id INT PRIMARY KEY, c FICKLE_PARAM_TYPE(8))
+PARTITION BY HASH(id) PARTITIONS 2;
+INSERT INTO t_part VALUES (1, 'abc'), (2, 'hello');
+CREATE DATABASE db1;
+CREATE TABLE db1.t (id INT PRIMARY KEY, c FICKLE_VAR_PARAM_TYPE(8));
+INSERT INTO db1.t VALUES (1, 'abc');
+# An index ordered by the type's compare, which is the reverse of byte
+# order for FICKLE_REV_PARAM_TYPE.
+CREATE TABLE t_idx (id INT PRIMARY KEY, c FICKLE_REV_PARAM_TYPE(8), KEY k (c));
+INSERT INTO t_idx VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e');
+SELECT id, c FROM t_idx FORCE INDEX (k) ORDER BY c;
+id	c
+5	e
+4	d
+3	c
+2	b
+1	a
+# The same order as the primary key, so InnoDB stores the rows in it.
+# The large column makes a sort keep row positions and fetch the rows
+# again by primary key.
+CREATE TABLE t_pk (c FICKLE_REV_PARAM_TYPE(8) PRIMARY KEY, id INT, other INT,
+big LONGBLOB, KEY ko (other));
+INSERT INTO t_pk VALUES ('a', 1, 10, REPEAT('x', 100000)),
+('b', 2, 20, REPEAT('y', 100000)),
+('c', 3, 30, REPEAT('z', 100000)),
+('d', 4, 40, REPEAT('w', 100000));
+CREATE TABLE t_pk_kept LIKE t_pk;
+INSERT INTO t_pk_kept SELECT * FROM t_pk;
+SELECT id, c FROM t_pk ORDER BY c;
+id	c
+4	d
+3	c
+2	b
+1	a
+#
+# The parameters stop resolving.
+#
+# restart
+# A new column with these parameters is rejected.
+CREATE TABLE t_new (c FICKLE_PARAM_TYPE(8));
+ERROR 42000: FICKLE params rejected by marker file near 'FICKLE_PARAM_TYPE(8))' at line 1
+# The column is VARBINARY without the type. INFORMATION_SCHEMA still
+# shows the type, because the column is still recorded as custom.
+SHOW CREATE TABLE t_fix;
+Table	Create Table
+t_fix	CREATE TABLE `t_fix` (
+  `id` int NOT NULL,
+  `c` varbinary(8) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SHOW CREATE TABLE t_var;
+Table	Create Table
+t_var	CREATE TABLE `t_var` (
+  `id` int NOT NULL,
+  `c` varbinary(64) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME IN ('t_fix', 't_var')
+ORDER BY TABLE_NAME, ORDINAL_POSITION;
+TABLE_NAME	COLUMN_NAME	COLUMN_TYPE
+t_fix	id	int
+t_fix	c	vsql_test_only.FICKLE_PARAM_TYPE
+t_var	id	int
+t_var	c	vsql_test_only.FICKLE_VAR_PARAM_TYPE
+# Reads return the stored bytes.
+SELECT id, HEX(c), LENGTH(c) FROM t_fix ORDER BY id;
+id	HEX(c)	LENGTH(c)
+1	6162630000000000	8
+2	68656C6C6F000000	8
+SELECT id, HEX(c), LENGTH(c) FROM t_var ORDER BY id;
+id	HEX(c)	LENGTH(c)
+1	61626300	4
+2	68656C6C6F00	6
+# The table is read-only.
+INSERT INTO t_fix VALUES (3, 'x');
+ERROR HY000: Table 't_fix' is read only
+INSERT INTO t_var VALUES (3, 'x');
+ERROR HY000: Table 't_var' is read only
+UPDATE t_fix SET c = 'zz' WHERE id = 2;
+ERROR HY000: Table 't_fix' is read only
+DELETE FROM t_fix WHERE id = 1;
+ERROR HY000: Table 't_fix' is read only
+REPLACE INTO t_fix VALUES (2, 'q');
+ERROR HY000: Table 't_fix' is read only
+SELECT id FROM t_fix FOR UPDATE;
+ERROR HY000: Table 't_fix' is read only
+# The index is disabled, so lookups scan the table and stay correct.
+EXPLAIN SELECT id FROM t_idx WHERE c = X'6200000000000000';
+id	select_type	table	partitions	type	possible_keys	key	key_len	ref	rows	filtered	Extra
+1	SIMPLE	t_idx	NULL	ALL	NULL	NULL	NULL	NULL	#	#	Using where
+Warnings:
+Note	1003	/* select#1 */ select `test`.`t_idx`.`id` AS `id` from `test`.`t_idx` where (`test`.`t_idx`.`c` = 0x6200000000000000)
+SELECT id FROM t_idx WHERE c = X'6200000000000000';
+id
+2
+SELECT id FROM t_idx FORCE INDEX (k) WHERE c = X'6200000000000000';
+id
+2
+INSERT INTO t_idx VALUES (6, 'f');
+ERROR HY000: Table 't_idx' is read only
+# With the column in the primary key, every index is disabled, and reads
+# scan the table.
+EXPLAIN SELECT id FROM t_pk WHERE c = X'6200000000000000';
+id	select_type	table	partitions	type	possible_keys	key	key_len	ref	rows	filtered	Extra
+1	SIMPLE	t_pk	NULL	ALL	NULL	NULL	NULL	NULL	#	#	Using where
+Warnings:
+Note	1003	/* select#1 */ select `test`.`t_pk`.`id` AS `id` from `test`.`t_pk` where (`test`.`t_pk`.`c` = 0x6200000000000000)
+SELECT id FROM t_pk WHERE c = X'6200000000000000';
+id
+2
+SELECT id FROM t_pk FORCE INDEX (PRIMARY) WHERE c = X'6200000000000000';
+id
+2
+SELECT id FROM t_pk FORCE INDEX (ko) WHERE other = 20;
+id
+2
+SELECT a.id, b.id FROM t_pk a JOIN t_pk_kept b ON a.c = b.c ORDER BY a.id;
+id	id
+1	1
+2	2
+3	3
+4	4
+# A read that has to search the primary key is refused, not answered
+# wrongly.
+SELECT id, LENGTH(big) FROM t_pk ORDER BY other DESC;
+ERROR HY000: Cannot read table 't_pk' by its primary key: the key covers a column whose type rejects its stored parameters. Convert the column to VARBINARY or drop it, or repair the extension
+SET optimizer_switch = 'use_invisible_indexes=on';
+SELECT id FROM t_pk WHERE c = X'6200000000000000';
+ERROR HY000: Cannot read table 't_pk' by its primary key: the key covers a column whose type rejects its stored parameters. Convert the column to VARBINARY or drop it, or repair the extension
+SET optimizer_switch = 'use_invisible_indexes=off';
+# The column cannot be converted to another custom type.
+ALTER TABLE t_add MODIFY c vsql_test_only.FAULT_BLOB;
+ERROR HY000: Cannot convert custom type column 'c': its type rejects the stored parameters. Drop the column or convert it to VARBINARY
+# An ALTER that keeps the column is refused: it would rebuild the
+# column's indexes in byte order.
+ALTER TABLE t_add ADD COLUMN x INT;
+ERROR HY000: Cannot alter table 't_add': the type of column 'c' rejects its stored parameters. Drop the column or convert it to VARBINARY, or repair the extension
+ALTER TABLE t_idx FORCE;
+ERROR HY000: Cannot alter table 't_idx': the type of column 'c' rejects its stored parameters. Drop the column or convert it to VARBINARY, or repair the extension
+ALTER TABLE t_add RENAME COLUMN c TO c2;
+ERROR HY000: Cannot alter table 't_add': the type of column 'c' rejects its stored parameters. Drop the column or convert it to VARBINARY, or repair the extension
+# Dropping or converting the column works, always as a copy.
+ALTER TABLE t_modify MODIFY c VARBINARY(8), ALGORITHM=INPLACE;
+ERROR 0A000: ALGORITHM=INPLACE is not supported for this operation. Try ALGORITHM=COPY.
+ALTER TABLE t_dropcol DROP COLUMN c, ALGORITHM=INSTANT;
+ERROR 0A000: ALGORITHM=INSTANT is not supported for this operation. Try ALGORITHM=COPY.
+ALTER TABLE t_dropcol DROP COLUMN c;
+SELECT * FROM t_dropcol ORDER BY id;
+id
+1
+2
+ALTER TABLE t_modify MODIFY c VARBINARY(8);
+SHOW CREATE TABLE t_modify;
+Table	Create Table
+t_modify	CREATE TABLE `t_modify` (
+  `id` int NOT NULL,
+  `c` varbinary(8) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, HEX(c) FROM t_modify ORDER BY id;
+id	HEX(c)
+1	6162630000000000
+2	68656C6C6F000000
+INSERT INTO t_modify VALUES (3, 'x');
+ALTER TABLE t_pk MODIFY c VARBINARY(8);
+CHECK TABLE t_pk;
+Table	Op	Msg_type	Msg_text
+test.t_pk	check	status	OK
+SELECT id FROM t_pk WHERE c = X'6200000000000000';
+id
+2
+SELECT id, LENGTH(big) FROM t_pk ORDER BY other DESC;
+id	LENGTH(big)
+4	100000
+3	100000
+2	100000
+1	100000
+TRUNCATE TABLE t_trunc;
+DROP TABLE t_drop;
+DROP TABLE t_part;
+DROP DATABASE db1;
+#
+# The parameters resolve again.
+#
+# restart
+# The columns have their types back, with the data unchanged.
+SHOW CREATE TABLE t_fix;
+Table	Create Table
+t_fix	CREATE TABLE `t_fix` (
+  `id` int NOT NULL,
+  `c` vsql_test_only.FICKLE_PARAM_TYPE(8) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, c FROM t_fix ORDER BY id;
+id	c
+1	abc
+2	hello
+SELECT id, c FROM t_var ORDER BY id;
+id	c
+1	abc
+2	hello
+SELECT * FROM t_add ORDER BY id;
+id	c
+1	abc
+2	hello
+INSERT INTO t_fix VALUES (3, 'x');
+SELECT id, c FROM t_fix ORDER BY id;
+id	c
+1	abc
+2	hello
+3	x
+# The indexes were never written in byte order, so they are intact.
+CHECK TABLE t_idx;
+Table	Op	Msg_type	Msg_text
+test.t_idx	check	status	OK
+SELECT id FROM t_idx FORCE INDEX (k) WHERE c = 'b';
+id
+2
+CHECK TABLE t_pk_kept;
+Table	Op	Msg_type	Msg_text
+test.t_pk_kept	check	status	OK
+SELECT id FROM t_pk_kept WHERE c = 'b';
+id
+2
+SELECT id, LENGTH(big) FROM t_pk_kept ORDER BY other DESC;
+id	LENGTH(big)
+4	100000
+3	100000
+2	100000
+1	100000
+# Converted and dropped columns stay that way.
+SHOW CREATE TABLE t_modify;
+Table	Create Table
+t_modify	CREATE TABLE `t_modify` (
+  `id` int NOT NULL,
+  `c` varbinary(8) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, HEX(c) FROM t_modify ORDER BY id;
+id	HEX(c)
+1	6162630000000000
+2	68656C6C6F000000
+3	78
+SHOW CREATE TABLE t_dropcol;
+Table	Create Table
+t_dropcol	CREATE TABLE `t_dropcol` (
+  `id` int NOT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT COUNT(*) FROM t_trunc;
+COUNT(*)
+0
+DROP TABLE t_fix, t_var, t_add, t_dropcol, t_modify, t_trunc, t_idx, t_pk,
+t_pk_kept;
+UNINSTALL EXTENSION vsql_test_only;

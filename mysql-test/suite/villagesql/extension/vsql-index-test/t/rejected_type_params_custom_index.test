@@ -1,0 +1,86 @@
+# A custom index on a column whose type rejects its stored parameters.
+#
+# The column is opened without its type and the table is read-only (see
+# villagesql/extension.rejected_type_params). dummy_index_helper calls its
+# profile helper on insert, as a real vector index does; the helper needs the
+# column's type, so an insert into such a table used to stop the server. Now the
+# insert is refused. The way out converts the column and drops the index in
+# one statement, or drops the column.
+#
+# Converting a custom column to a non-custom type while a custom index keeps
+# covering it is refused in general: the index would stay on the converted
+# column, and a copy of the table then called its profile helper without the
+# type and stopped the server.
+#
+# dummy_type_fickle rejects all parameters while the marker file
+# $MYSQL_TMP_DIR/vsql_test_only_reject_params exists.
+
+--let $marker = $MYSQL_TMP_DIR/vsql_test_only_reject_params
+--error 0,1
+--remove_file $marker
+
+call mtr.add_suppression("rejects its stored parameters");
+call mtr.add_suppression("is disabled: it covers a column opened without its type");
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_index_test;
+
+CREATE TABLE t (id INT PRIMARY KEY, c dummy_type_fickle(8));
+CREATE INDEX ci ON t (c) USING EXTENDED(vsql_index_test.dummy_index_helper);
+INSERT INTO t VALUES (1, 'abc'), (2, 'hello');
+CREATE TABLE t2 LIKE t;
+INSERT INTO t2 SELECT * FROM t;
+CREATE TABLE t3 LIKE t;
+INSERT INTO t3 SELECT * FROM t;
+
+--echo # With the type working, a conversion must drop the custom index too.
+CREATE TABLE t_ok LIKE t;
+INSERT INTO t_ok SELECT * FROM t;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t_ok MODIFY c VARBINARY(8), ALGORITHM=COPY;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t_ok MODIFY c VARBINARY(8);
+ALTER TABLE t_ok MODIFY c VARBINARY(8), DROP INDEX ci, ALGORITHM=COPY;
+SHOW CREATE TABLE t_ok;
+DROP TABLE t_ok;
+
+--echo #
+--echo # The parameters stop resolving.
+--echo #
+--write_file $marker
+reject
+EOF
+--source include/restart_mysqld.inc
+
+SELECT id, HEX(c) FROM t ORDER BY id;
+--error ER_OPEN_AS_READONLY
+INSERT INTO t VALUES (3, 'xyz');
+
+--echo # An ALTER that keeps the column is refused, so the index cannot be
+--echo # dropped on its own, and the column cannot be converted while it keeps
+--echo # the index.
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t2 DROP INDEX ci;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t2 MODIFY c VARBINARY(8);
+ALTER TABLE t2 MODIFY c VARBINARY(8), DROP INDEX ci;
+SHOW CREATE TABLE t2;
+SELECT id, HEX(c) FROM t2 ORDER BY id;
+DROP TABLE t2;
+ALTER TABLE t3 DROP COLUMN c;
+SHOW CREATE TABLE t3;
+DROP TABLE t3;
+
+--echo #
+--echo # The parameters resolve again.
+--echo #
+--remove_file $marker
+--source include/restart_mysqld.inc
+
+INSERT INTO t VALUES (3, 'xyz');
+SELECT id, c FROM t ORDER BY id;
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;

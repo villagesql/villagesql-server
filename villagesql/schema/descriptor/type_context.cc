@@ -261,18 +261,14 @@ void TypeContext::resolve_cached_values() {
     char error_msg[VEF_MAX_ERROR_LEN] = {0};
     if (descriptor_->resolve_params_fn()->invoke(key_.parameters().str(),
                                                  &resolved, error_msg)) {
-      // resolve_params failed — fall back to descriptor's base values.
-      // This can happen if parameters stored on disk no longer validate
-      // (e.g., extension upgraded). The type will be unusable until the
-      // column is altered, but we won't crash.
-      // TODO(villagesql-production): how should we actually handle this error?
-      LogVSQL(WARNING_LEVEL,
-              "resolve_params failed for type '%s' (params: %s): %s. "
-              "Falling back to descriptor defaults.",
-              descriptor_->qualified_base_name().c_str(),
-              key_.parameters().str().c_str(), error_msg);
-      persisted_length_ = descriptor_->persisted_length();
-      max_decode_buffer_length_ = descriptor_->max_decode_buffer_length();
+      // The type rejects these parameters. A new column never gets here (the
+      // parser runs resolve_params first), but a stored column can: an
+      // extension updated before the ALTER EXTENSION precheck ran
+      // resolve_params, or a resolve_params whose answer changed. The
+      // descriptor has no usable fallback (a parameterized fixed-length type
+      // declares persisted_length -1), so the context is not usable;
+      // TableTraits<TypeContext>::create() reports resolve_error_.
+      resolve_error_ = error_msg;
       return;
     }
     persisted_length_ = resolved.persisted_length;
