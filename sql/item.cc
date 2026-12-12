@@ -3638,7 +3638,7 @@ void Item_string::print(const THD *, String *str,
     return;
   }
 
-  // Custom types: decode binary representation to string format.
+  // Custom types: print the value as a literal of its primary form.
   if (has_type_context()) {
     villagesql::PrintEncodedLiteral(*get_type_context(), str_value, query_type,
                                     str);
@@ -7555,7 +7555,7 @@ void Item_hex_string::print(const THD *, String *str,
     str->append("?");
     return;
   }
-  // VillageSQL: an encoded custom type value prints as its text form.
+  // VillageSQL: a custom type value prints as a literal of its primary form.
   if (has_type_context()) {
     villagesql::PrintEncodedLiteral(*get_type_context(), str_value, query_type,
                                     str);
