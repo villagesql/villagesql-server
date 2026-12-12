@@ -529,6 +529,20 @@ std::optional<TypeDescriptor> build_type_descriptor_v5(
     descriptor.set_collect_aggregate_name(std::string(agg_name));
   }
 
+  // 9. Binary form as the primary form (optional, protocol >= 6): the type is
+  // read from and returned in its binary form, so it needs both.
+  if (td->protocol >= VEF_PROTOCOL_6 && extension_protocol >= VEF_PROTOCOL_6 &&
+      td->binary_primary) {
+    if (from_binary_vdf == nullptr || to_binary_vdf == nullptr) {
+      LogVSQL(ERROR_LEVEL,
+              "Type '%s' in extension '%s': binary_primary requires "
+              "from_binary_vdf_name and to_binary_vdf_name",
+              type_name.c_str(), extension_name.c_str());
+      return std::nullopt;
+    }
+    descriptor.set_binary_primary(true);
+  }
+
   return descriptor;
 }
 

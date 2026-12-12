@@ -66,6 +66,8 @@ vsql_add_test_extension(vsql-tarray-test               vsql_tarray_test)
 # the named VDF is missing, or is not a one-argument aggregate returning the type.
 vsql_add_test_extension(vsql-bad-collect-missing-test  vsql_bad_collect_missing_test)
 vsql_add_test_extension(vsql-bad-collect-not-agg-test  vsql_bad_collect_not_agg_test)
+# A type whose binary form is its primary form (VEF_PROTOCOL_6):
+vsql_add_test_extension(vsql-binary-type-test          vsql_binary_type_test)
 vsql_add_test_extension(vsql-resolve-only-test         vsql_resolve_only_test)
 
 # update_test installable + three target variants exercise the pre-checks

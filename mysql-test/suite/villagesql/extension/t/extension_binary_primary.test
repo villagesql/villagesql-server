@@ -1,0 +1,61 @@
+# A type may make its binary form its primary form (binary_primary,
+# VEF_PROTOCOL_6), as for MySQL's VECTOR. The type register
+# (build_type_descriptor_v5) accepts it only together with from_binary and
+# to_binary.
+
+call mtr.add_suppression("Failed to load VEF extension");
+call mtr.add_suppression("binary_primary requires");
+
+--echo # A type with a binary form registers with binary_primary
+INSTALL EXTENSION vsql_binary_type_test;
+SELECT NEGOTIATED_PROTOCOL,
+       JSON_EXTRACT(REGISTRATION_JSON, '$.types[0].name') AS type_name,
+       JSON_EXTRACT(REGISTRATION_JSON, '$.types[0].binary_primary') AS binary_primary,
+       JSON_EXTRACT(REGISTRATION_JSON, '$.types[0].from_binary_vdf') AS from_binary,
+       JSON_EXTRACT(REGISTRATION_JSON, '$.types[0].to_binary_vdf') AS to_binary
+FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'vsql_binary_type_test';
+UNINSTALL EXTENSION vsql_binary_type_test;
+
+--echo # A type cannot set binary_primary with only one of from_binary and
+--echo # to_binary
+--let $veb_dir = `SELECT @@veb_dir`
+
+--echo # from_binary without to_binary
+--let $extension_name = bad_binary_primary
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/bad_binary_primary.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--source include/villagesql/create_extension_sdk.inc
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION bad_binary_primary;
+--remove_file $veb_dir/bad_binary_primary.veb
+
+--echo # to_binary without from_binary
+--let $extension_name = bad_binary_primary_no_from_binary
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/bad_binary_primary_no_from_binary.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--source include/villagesql/create_extension_sdk.inc
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION bad_binary_primary_no_from_binary;
+--remove_file $veb_dir/bad_binary_primary_no_from_binary.veb
+
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name LIKE 'bad_binary_primary%';
+
+--echo # Verify the error log names the reason for each
+--perl
+use strict;
+my $error_log = $ENV{'MYSQLTEST_VARDIR'} . "/log/mysqld.1.err";
+open(FILE, "$error_log") or die("Unable to open error log: $error_log");
+my %found;
+while (<FILE>) {
+  $found{$1} = 1
+    if /Type 'BAD_BINARY_PRIMARY' in extension '(bad_binary_primary\w*)': binary_primary requires from_binary_vdf_name and to_binary_vdf_name/;
+}
+close(FILE);
+for my $ext ('bad_binary_primary', 'bad_binary_primary_no_from_binary') {
+  die "Expected the binary_primary rejection for $ext in the error log"
+    unless $found{$ext};
+  print "Found the binary_primary rejection for $ext in the error log\n";
+}
+EOF

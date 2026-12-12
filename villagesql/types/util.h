@@ -385,8 +385,16 @@ inline std::optional<size_t> TryComputeHash(const T &obj, const uchar *data,
 // Returns false on success, true on error (my_error already called if needed)
 extern bool InjectAndEncodeCustomType(Item *item, const TypeContext &tc);
 
-// Append the text form of a value encoded by InjectAndEncodeCustomType, quoted
-// and escaped so the printed query parses back to the same value.
+// For a custom type field's value from val_external_str() that is in the
+// binary form: replaces it with its hex literal, "0x...", which reads back as
+// that form, and returns true. Otherwise returns false and leaves it as it is.
+// A value in the binary charset is in the binary form (PrimaryFormCharset()).
+extern bool CustomValueToHexLiteral(const Field *field, String *value);
+
+// Append a value encoded by InjectAndEncodeCustomType as a literal that parses
+// back to the same value: its primary form (TypeDecoder::decode()) as a hex
+// literal when that is the binary form, else as text, quoted and escaped. A
+// value in the binary charset is in the binary form (PrimaryFormCharset()).
 extern void PrintEncodedLiteral(const TypeContext &tc, const String &encoded,
                                 enum_query_type query_type, String *out);
 
