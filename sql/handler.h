@@ -4895,7 +4895,7 @@ class handler {
   int ha_close(void);
   int ha_index_init(uint idx, bool sorted);
   int ha_knn_index_init(uint idx, const uchar *key, uint length, ha_rows limit,
-                        bool limit_is_exact);
+                        bool limit_is_exact, uint32_t order_fn_id);
   int ha_index_end();
   int ha_rnd_init(bool scan);
   int ha_rnd_end();
@@ -6678,12 +6678,15 @@ class handler {
   // "limit_is_exact" is false if a condition or later joined table can
   // filter out KNN-selected candidates before they reach the query block's
   // LIMIT, meaning more than "limit" candidates may be needed.
+  // "order_fn_id" is the id under which the index profile binds the ORDER BY
+  // function; the index ranks rows by that function.
   // Storage engines that support HA_SUPPORT_KNN should override this
   // instead of index_init().
   virtual int knn_index_init(uint idx, const uchar *key [[maybe_unused]],
                              uint length [[maybe_unused]],
                              ha_rows limit [[maybe_unused]],
-                             bool limit_is_exact [[maybe_unused]]) {
+                             bool limit_is_exact [[maybe_unused]],
+                             uint32_t order_fn_id [[maybe_unused]]) {
     active_index = idx;
     return 0;
   }

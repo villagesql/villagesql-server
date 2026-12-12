@@ -46,6 +46,9 @@ struct KnnScanInfo {
   ha_rows limit;
   // True if limit is an exact KNN row count needed by the query.
   bool limit_is_exact;
+  // The id under which the index profile binds the ORDER BY function; the
+  // index ranks rows by that function.
+  uint32_t order_fn_id;
 };
 
 /**

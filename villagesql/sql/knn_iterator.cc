@@ -27,6 +27,7 @@ namespace villagesql {
 IndexKnnScanIterator::IndexKnnScanIterator(THD *thd, TABLE *table, int idx,
                                            Item *query_point, ha_rows limit,
                                            bool limit_is_exact,
+                                           uint32_t order_fn_id,
                                            double expected_rows,
                                            ha_rows *examined_rows)
     : TableRowIterator(thd, table),
@@ -35,6 +36,7 @@ IndexKnnScanIterator::IndexKnnScanIterator(THD *thd, TABLE *table, int idx,
       m_query_point(query_point),
       m_limit(limit),
       m_limit_is_exact(limit_is_exact),
+      m_order_fn_id(order_fn_id),
       m_expected_rows(expected_rows),
       m_examined_rows(examined_rows) {}
 
@@ -59,7 +61,8 @@ bool IndexKnnScanIterator::Init() {
     if (key_copier.copy() == store_key::STORE_KEY_FATAL) return true;
 
     int error = table()->file->ha_knn_index_init(
-        m_idx, key_buff, key_part->store_length, m_limit, m_limit_is_exact);
+        m_idx, key_buff, key_part->store_length, m_limit, m_limit_is_exact,
+        m_order_fn_id);
     if (error) {
       PrintError(error);
       return true;

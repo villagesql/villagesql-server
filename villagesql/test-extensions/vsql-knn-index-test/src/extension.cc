@@ -134,6 +134,17 @@ static double l2_distance_floats(const unsigned char *a,
   return std::sqrt(sum);
 }
 
+// L1 (Manhattan) distance over the FLOAT payload (no prefix).
+static double l1_distance_floats(const unsigned char *a,
+                                 const unsigned char *b) {
+  double sum = 0.0;
+  for (uint32_t i = 0; i < kVecDim; ++i) {
+    sum += std::fabs(static_cast<double>(load_float_le(a + i * sizeof(float))) -
+                     static_cast<double>(load_float_le(b + i * sizeof(float))));
+  }
+  return sum;
+}
+
 // Cosine distance = 1 - cosine similarity, range [0, 2]. A second, distinct
 // metric so the extension binds more than one distance function to different
 // index types (see kKVecIndexCos) -- the profile-discrimination test relies on
@@ -702,11 +713,11 @@ static bool kvec_ref_purge(IdxCtx *ctx, const Index & /*index*/,
   return false;
 }
 
-// fn_id the L2 distance helper is registered under (with_helper<...>(1)).
-static constexpr uint32_t kDistanceHelperFnId = 1;
-// fn_id of the ORDER profile function (with_function<...>(1, Order)); a KNN
-// scan carries it as its key's profile function ID.
-static constexpr uint32_t kDistanceFunctionFnId = 1;
+// A KNN scan carries the fn_id of the ORDER profile function it serves as its
+// key's profile function ID. Every profile registers the helper that computes
+// that function's distance under the same fn_id (with_function<...>(n, Order)
+// and with_helper<...>(n)). The kvec_lp profile binds two: 1 (L2) and 2 (L1).
+static constexpr uint32_t kMaxDistanceFnId = 2;
 
 static bool kvec_begin(IdxCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
                        const IndexScanDesc &scan_desc, Index::Cursor *cursor,
@@ -720,18 +731,19 @@ static bool kvec_begin(IdxCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
     return true;
   }
   const IndexScanKey scan_key = scan_desc[0];
-  if (scan_key.profile_function_id() != kDistanceFunctionFnId ||
-      scan_key.num_columns() != 1 || !scan_key.is_bounded() ||
-      scan_key[0].data == nullptr) {
+  const uint32_t fn_id = scan_key.profile_function_id();
+  if (fn_id == 0 || fn_id > kMaxDistanceFnId || scan_key.num_columns() != 1 ||
+      !scan_key.is_bounded() || scan_key[0].data == nullptr) {
     snprintf(err, err_len, "kvec_l2: bad KNN query key");
     return true;
   }
   // The query key is a full persisted KVECTOR value [ref placeholder][floats].
   const IndexScanKey::KeyPartData &query = scan_key[0];
 
-  // Rank every stored col_ref by exact L2 distance, computed by dispatching the
-  // registered profile HELPER VDF (index.helper) -- exercising the real
-  // protocol-3 profile dispatch on server-resolved column data.
+  // Rank every stored col_ref by the exact distance of the scan's ORDER
+  // function, computed by dispatching the profile HELPER VDF registered under
+  // its fn_id (index.helper) -- exercising the real protocol-3 profile
+  // dispatch on server-resolved column data.
   struct Hit {
     IndexScanKey::KeyPartRef ref;
     const PrimaryKey *pkey;  // points into ctx entries
@@ -784,7 +796,7 @@ static bool kvec_begin(IdxCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
     // helper_fn an error return is a separate ABI change; until then a failing
     // helper silently corrupts the ordering.
     double d = 0.0;
-    index.helper<double>(kKeyPos, kDistanceHelperFnId, &d, query, stored_val);
+    index.helper<double>(kKeyPos, fn_id, &d, query, stored_val);
     hits.push_back(Hit{entry.ref, &entry.pkey, entry.key_ref, entry.trx,
                        entry.delete_trx, d});
   }
@@ -919,6 +931,14 @@ static constexpr const char kKVecL2Func[] = "kvec_l2_distance";
 static constexpr const char kKVecIndexL2Ref[] = "kvec_l2_ref";
 static constexpr const char kKVecProfileL2Ref[] = "kvec_profile_l2_ref";
 static constexpr const char kKVecL2RefFunc[] = "kvec_l2_ref_distance";
+// A fourth index type whose one profile binds two ORDER functions, L2 (fn_id
+// 1) and L1 (fn_id 2): one structure that serves both metrics, as an R-tree
+// does. The scan must rank by the function the query orders by;
+// knn_order_function covers it.
+static constexpr const char kKVecIndexLp[] = "kvec_lp";
+static constexpr const char kKVecProfileLp[] = "kvec_profile_lp";
+static constexpr const char kKVecLpL2Func[] = "kvec_lp_l2_distance";
+static constexpr const char kKVecLpL1Func[] = "kvec_lp_l1_distance";
 static constexpr const char kKVecIndexCos[] = "kvec_cos";
 static constexpr const char kKVecProfileCos[] = "kvec_profile_cos";
 static constexpr const char kKVecCosFunc[] = "kvec_cos_distance";
@@ -1020,6 +1040,36 @@ static constexpr auto KVEC_STORE_REF_INDEX =
 // clang-format off
 static constexpr auto KVEC_STORE_COS_INDEX =
     make_index_type<kKVecIndexCos, KVecIndexCtx>()
+        .lifecycle()
+            .create<&kvec_create>()
+            .load<&kvec_load>()
+            .drop<&kvec_drop>()
+
+        .dml()
+            .insert<&kvec_insert>()
+            .mark_delete<&kvec_mark_delete>()
+            .purge<&kvec_purge>()
+
+        .scan()
+            .begin<&kvec_begin>()
+            .position<&kvec_position>()
+            .fetch<&kvec_fetch>()
+            .validate<&kvec_validate>()
+            .save<&kvec_save>()
+            .restore<&kvec_restore>()
+            .end<&kvec_end>()
+
+        .global()
+            .capabilities(Index::Support::KNN)
+            .storage_props(Index::Storage::HAS_COLUMN_REF |
+                           Index::Storage::HAS_ROW_REF)
+
+        .build();
+// clang-format on
+
+// clang-format off
+static constexpr auto KVEC_STORE_LP_INDEX =
+    make_index_type<kKVecIndexLp, KVecIndexCtx>()
         .lifecycle()
             .create<&kvec_create>()
             .load<&kvec_load>()
@@ -1189,6 +1239,65 @@ static const auto KVEC_COS_PROFILE =
         .ordering(Index::Ordering::ASC)
         .build();
 
+// L2 and L1, bound to the kvec_lp index. Each function's helper has its fn_id.
+static void kvec_lp_l1_distance_fn(vsql::CustomArg a, vsql::CustomArg b,
+                                   vsql::RealResult out) {
+  if (a.is_null() || b.is_null()) {
+    out.error("kvec_lp_l1_distance: operand must not be NULL");
+    return;
+  }
+  auto va = a.value();
+  auto vb = b.value();
+  if (va.size() < kFieldSize || vb.size() < kFieldSize) {
+    out.error("kvec_lp_l1_distance: operand too short");
+    return;
+  }
+  out.set(l1_distance_floats(va.data() + kRefSize, vb.data() + kRefSize));
+}
+
+static constexpr auto KVEC_LP_L2_FN =
+    vsql::make_func<&kvec_l2_distance_fn>(kKVecLpL2Func)
+        .returns(vsql::REAL)
+        .param(KVECTOR)
+        .param(KVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto KVEC_LP_L2_HELPER_FN =
+    make_index_function<&kvec_l2_distance_fn>(kKVecLpL2Func)
+        .returns(vsql::REAL)
+        .param(KVECTOR)
+        .param(KVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto KVEC_LP_L1_FN =
+    vsql::make_func<&kvec_lp_l1_distance_fn>(kKVecLpL1Func)
+        .returns(vsql::REAL)
+        .param(KVECTOR)
+        .param(KVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto KVEC_LP_L1_HELPER_FN =
+    make_index_function<&kvec_lp_l1_distance_fn>(kKVecLpL1Func)
+        .returns(vsql::REAL)
+        .param(KVECTOR)
+        .param(KVECTOR)
+        .deterministic()
+        .build();
+
+static const auto KVEC_LP_PROFILE =
+    make_index_profile(kKVecProfileLp)
+        .for_type(kKVectorType)
+        .using_index(kKVecIndexLp)
+        .with_function<KVEC_LP_L2_FN>(1, FunctionKind::Order)
+        .with_function<KVEC_LP_L1_FN>(2, FunctionKind::Order)
+        .with_helper<KVEC_LP_L2_HELPER_FN>(1)
+        .with_helper<KVEC_LP_L1_HELPER_FN>(2)
+        .ordering(Index::Ordering::ASC)
+        .build();
+
 // ============================================================================
 // Extension entry point
 // ============================================================================
@@ -1199,11 +1308,13 @@ static auto COLUMN_STORE =
 static auto INDEX_TYPE = IndexTypeCapability()
                              .index_type(KVEC_STORE_INDEX)
                              .index_type(KVEC_STORE_REF_INDEX)
-                             .index_type(KVEC_STORE_COS_INDEX);
+                             .index_type(KVEC_STORE_COS_INDEX)
+                             .index_type(KVEC_STORE_LP_INDEX);
 static auto INDEX_PROFILE = IndexProfileCapability()
                                 .index_profile(KVEC_L2_PROFILE)
                                 .index_profile(KVEC_L2_REF_PROFILE)
-                                .index_profile(KVEC_COS_PROFILE);
+                                .index_profile(KVEC_COS_PROFILE)
+                                .index_profile(KVEC_LP_PROFILE);
 
 using namespace vsql;
 
@@ -1219,6 +1330,8 @@ VEF_GENERATE_ENTRY_POINTS(
         .func(KVEC_L2_FN)
         .func(KVEC_L2_REF_FN)
         .func(KVEC_COS_FN)
+        .func(KVEC_LP_L2_FN)
+        .func(KVEC_LP_L1_FN)
         .func(make_func<&kvec_scan_begin_count>("kvec_scan_begin_count")
                   .returns(INT)
                   .no_params()
