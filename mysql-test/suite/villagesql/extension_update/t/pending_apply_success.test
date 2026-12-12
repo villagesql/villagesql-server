@@ -44,11 +44,29 @@ ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
 SELECT extension_name, extension_version, pending_version, pending_last_error
   FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
 
+--echo # still 1.0.0: update is only pending until restart
+SELECT JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_name')) = r.EXTENSION_NAME
+         AS name_matches,
+       JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_version')) = e.EXTENSION_VERSION
+         AS version_matches
+FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION r
+JOIN INFORMATION_SCHEMA.EXTENSIONS e ON e.EXTENSION_NAME = r.EXTENSION_NAME
+WHERE r.EXTENSION_NAME = 'update_test';
+
 --source include/restart_mysqld.inc
 
 # Installed version is now 2.0.0; pending fields cleared.
 SELECT extension_name, extension_version, pending_version, pending_last_error
   FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+
+--echo # now 2.0.0: pending update applied at restart
+SELECT JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_name')) = r.EXTENSION_NAME
+         AS name_matches,
+       JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_version')) = e.EXTENSION_VERSION
+         AS version_matches
+FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION r
+JOIN INFORMATION_SCHEMA.EXTENSIONS e ON e.EXTENSION_NAME = r.EXTENSION_NAME
+WHERE r.EXTENSION_NAME = 'update_test';
 
 # Same on-disk bytes, now rendered via v2.to_string.
 SELECT id, val FROM t ORDER BY id;
