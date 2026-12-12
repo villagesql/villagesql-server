@@ -1409,14 +1409,15 @@ bool CanStoreInCustomField(const Item *item, const Field *field) {
 
 // Report that a value of custom type tc, shown as value, cannot be stored in
 // field without an explicit conversion.
-static void ReportTypeMismatch(const TypeContext &tc, const char *value,
+static void ReportTypeMismatch(const TypeContext &tc, const String &value,
                                const Field *field) {
   // Reading the value failed and has already reported why.
   if (current_thd->is_error()) return;
+  const ErrConvString errmsg = ErrValue(value);
   villagesql_error(
       "Type mismatch. Use explicit conversion of %s value '%s' for column "
       "'%s' at row %ld",
-      MYF(0), tc.type_name().c_str(), value, field->field_name,
+      MYF(0), tc.type_name().c_str(), errmsg.ptr(), field->field_name,
       current_thd->get_stmt_da()->current_row_for_condition());
 }
 
@@ -1430,7 +1431,7 @@ type_conversion_status StoreCustomValueInNonCustomField(Item *item,
   if (value == nullptr) {
     return set_field_to_null_with_conversions(field, no_conversions);
   }
-  ReportTypeMismatch(*item->get_type_context(), value->c_ptr_safe(), field);
+  ReportTypeMismatch(*item->get_type_context(), *value, field);
   return TYPE_ERR_BAD_VALUE;
 }
 
@@ -1585,7 +1586,7 @@ bool TryCopyCustomTypeField(const Field *from, Field *to) {
     StringBuffer<MAX_FIELD_WIDTH> result(from->charset());
     result.length(0U);
     from->val_external_str(&result);
-    ReportTypeMismatch(*from->get_type_context(), result.c_ptr_safe(), to);
+    ReportTypeMismatch(*from->get_type_context(), result, to);
     return false;
   }
   if (CopyCustomToCustomField(from, to)) {

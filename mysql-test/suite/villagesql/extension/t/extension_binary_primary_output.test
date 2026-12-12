@@ -63,10 +63,12 @@ SELECT id FROM t WHERE v = _binary 'ABCDEFGHIJKLMNOP';
 SELECT GROUP_CONCAT(v) AS g FROM t;
 
 --echo # Storing into a VARBINARY column is an error, as for any custom type
---echo # (MySQL's VECTOR allows it); the message shows the binary form
+--echo # (MySQL's VECTOR allows it); the message shows the binary form in hex
 CREATE TABLE b (id INT PRIMARY KEY, v VARBINARY(16));
 --error ER_VILLAGESQL_GENERIC_ERROR
 INSERT INTO b SELECT id, v FROM t WHERE id = 1;
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO b VALUES (2, BVECTOR::from_binary(0x0000C03F000000400000504000008040));
 DROP TABLE b;
 
 --echo # SELECT ... INTO OUTFILE writes the binary form, which LOAD DATA reads

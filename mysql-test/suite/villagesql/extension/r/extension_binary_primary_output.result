@@ -73,10 +73,12 @@ SELECT GROUP_CONCAT(v) AS g FROM t;
 g
 ABCDEFGHIJKLMNOP
 # Storing into a VARBINARY column is an error, as for any custom type
-# (MySQL's VECTOR allows it); the message shows the binary form
+# (MySQL's VECTOR allows it); the message shows the binary form in hex
 CREATE TABLE b (id INT PRIMARY KEY, v VARBINARY(16));
 INSERT INTO b SELECT id, v FROM t WHERE id = 1;
-ERROR HY000: Type mismatch. Use explicit conversion of BVECTOR value 'ABCDEFGHIJKLMNOP' for column 'v' at row 1
+ERROR HY000: Type mismatch. Use explicit conversion of BVECTOR value '0x4142434445464748494A4B4C4D4E4F50' for column 'v' at row 1
+INSERT INTO b VALUES (2, BVECTOR::from_binary(0x0000C03F000000400000504000008040));
+ERROR HY000: Type mismatch. Use explicit conversion of BVECTOR value '0x0000C03F000000400000504000008040' for column 'v' at row 1
 DROP TABLE b;
 # SELECT ... INTO OUTFILE writes the binary form, which LOAD DATA reads
 # back in the binary charset. In another charset it is text, an error.
