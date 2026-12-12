@@ -16,8 +16,17 @@ SELECT * FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION;
 INSTALL EXTENSION foo;
 --source include/villagesql/install_complex_extension.inc
 
---replace_regex /"sdk_version":"[^"]*"/"sdk_version":"SDK_VERSION"/ /"extension_version":"[^"]*"/"extension_version":"EXT_VERSION"/
+--replace_regex /"sdk_version":"[^"]*"/"sdk_version":"SDK_VERSION"/
 SELECT * FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+
+--echo # name/version in JSON must match the persisted identity, not be empty
+SELECT JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_name')) = r.EXTENSION_NAME
+         AS name_matches,
+       JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_version')) = e.EXTENSION_VERSION
+         AS version_matches
+FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION r
+JOIN INFORMATION_SCHEMA.EXTENSIONS e ON e.EXTENSION_NAME = r.EXTENSION_NAME
+ORDER BY r.EXTENSION_NAME;
 
 --echo # foo is built against the dev SDK and registers the server's VEF protocol
 SELECT JSON_EXTRACT(REGISTRATION_JSON, '$.requested_protocol') = @@villagesql_vef_server_protocol AS requested_matches_server,
