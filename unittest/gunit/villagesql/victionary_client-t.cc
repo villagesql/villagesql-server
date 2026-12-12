@@ -57,6 +57,14 @@ class VictionaryClientTest : public ::testing::Test {
     client_->clear_all_tables();
   }
 
+  // Keeps the published snapshot alive, as a session will once readers stop
+  // taking the lock. m_snapshot is private: friendship covers this fixture
+  // but not the TEST_F classes derived from it, so the tests call this.
+  std::shared_ptr<const villagesql::VictionarySnapshot> pin_snapshot() {
+    auto guard = client_->get_read_guard();
+    return client_->m_snapshot;
+  }
+
   VictionaryClient *client_;
 };
 
@@ -101,10 +109,7 @@ TEST_F(VictionaryClientTest, SystemTableMapStructure) {
   const PropertyEntry *entry = guard.properties().get_committed("version");
   EXPECT_EQ(entry, nullptr);
 
-  // Stats should show a miss
   auto stats = guard.properties().get_stats();
-  EXPECT_EQ(stats.hits, 0);
-  EXPECT_GE(stats.misses, 1);  // May have accumulated from other tests
   EXPECT_EQ(stats.committed_entries, 0);
 }
 
@@ -170,7 +175,7 @@ TEST_F(VictionaryClientTest, ThreadSafetyBasic) {
   auto guard = client_->get_read_guard();
   auto stats = guard.properties().get_stats();
 
-  EXPECT_GE(stats.misses, 0);
+  EXPECT_EQ(stats.committed_entries, 0);
 }
 
 // Test commit/rollback of a session that has marked nothing
@@ -198,7 +203,7 @@ TEST_F(VictionaryClientTest, ReadLockGuard) {
   {
     auto guard = client_->get_read_guard();
     auto stats = guard.properties().get_stats();
-    EXPECT_GE(stats.misses, 1);
+    EXPECT_EQ(stats.committed_entries, 0);
   }
 }
 
@@ -247,7 +252,7 @@ TEST_F(VictionaryClientTest, LockGuardEarlyReturn) {
   // Should still be able to acquire lock after all those early returns
   auto guard = client_->get_read_guard();
   auto stats = guard.properties().get_stats();
-  EXPECT_GE(stats.misses, 0);
+  EXPECT_EQ(stats.committed_entries, 0);
 }
 
 // The lock assertions track what this thread holds through the guards, so
@@ -1016,8 +1021,9 @@ TEST_F(VictionaryClientTest, TransactionRollback) {
 }
 
 // The victionary generation changes on every commit that applies staged
-// operations and on clear(), and not on a rollback, a commit with nothing
-// staged, or reads. Per-routine caches of custom SP params depend on this.
+// operations and on clear_all_tables(), and not on a rollback, a commit with
+// nothing staged, or reads. Per-routine caches of custom SP params depend on
+// this.
 TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
   villagesql::VictionarySession session;
   ColumnKey key("db1", "table1", "gen_col");
@@ -1069,11 +1075,8 @@ TEST_F(VictionaryClientTest, GenerationChangesOnCommitAndClear) {
   const uint64_t g2 = villagesql::VictionaryGeneration();
   EXPECT_GT(g2, g1);
 
-  // clear(): changed.
-  {
-    auto guard = client_->get_write_guard();
-    guard.columns().clear();
-  }
+  // clear_all_tables(): changed.
+  client_->clear_all_tables();
   EXPECT_GT(villagesql::VictionaryGeneration(), g2);
 }
 
@@ -2236,7 +2239,7 @@ TEST_F(VictionaryClientTest, AcquireOrCreateNew) {
 
     // acquire_or_create should create the entry
     const TypeContext *ctx =
-        guard.type_contexts().acquire_or_create(ctx_key, mem_root, desc_ptr);
+        guard.acquire_or_create_type_context(ctx_key, mem_root, desc_ptr);
 
     ASSERT_NE(ctx, nullptr);
     EXPECT_EQ(ctx->type_name(), "AOTEST_TYPE");
@@ -2281,16 +2284,14 @@ TEST_F(VictionaryClientTest, AcquireOrCreateExisting) {
     ASSERT_NE(desc_ptr, nullptr);
 
     // First call creates the entry
-    ctx1 =
-        guard.type_contexts().acquire_or_create(ctx_key, mem_root1, desc_ptr);
+    ctx1 = guard.acquire_or_create_type_context(ctx_key, mem_root1, desc_ptr);
     ASSERT_NE(ctx1, nullptr);
 
     // Refcount should be 2
     EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 2);
 
     // Second call should return the same entry
-    ctx2 =
-        guard.type_contexts().acquire_or_create(ctx_key, mem_root2, desc_ptr);
+    ctx2 = guard.acquire_or_create_type_context(ctx_key, mem_root2, desc_ptr);
     ASSERT_NE(ctx2, nullptr);
 
     // Both pointers should be the same
@@ -2331,7 +2332,7 @@ TEST_F(VictionaryClientTest, AcquireOrCreateFailure) {
 
     // Pass nullptr for descriptor - create() should fail
     const TypeContext *ctx =
-        guard.type_contexts().acquire_or_create(ctx_key, mem_root, nullptr);
+        guard.acquire_or_create_type_context(ctx_key, mem_root, nullptr);
 
     EXPECT_EQ(ctx, nullptr);
 
@@ -2372,9 +2373,9 @@ TEST_F(VictionaryClientTest, AcquireOrCreateWithParameters) {
 
     // Create two contexts with different parameters
     const TypeContext *ctx1 =
-        guard.type_contexts().acquire_or_create(ctx_key1, mem_root, desc_ptr);
+        guard.acquire_or_create_type_context(ctx_key1, mem_root, desc_ptr);
     const TypeContext *ctx2 =
-        guard.type_contexts().acquire_or_create(ctx_key2, mem_root, desc_ptr);
+        guard.acquire_or_create_type_context(ctx_key2, mem_root, desc_ptr);
 
     ASSERT_NE(ctx1, nullptr);
     ASSERT_NE(ctx2, nullptr);
@@ -2735,6 +2736,144 @@ TEST_F(VictionaryClientTest, TransactionEndStillAppliesPendingOperations) {
         1u);
   }
   EXPECT_FALSE(session.has_uncommitted());
+}
+
+// A snapshot that is kept alive does not change when a later commit
+// publishes the next one: it still reads the entries, and the generation, of
+// the moment it was published.
+TEST_F(VictionaryClientTest, SnapshotUnchangedByLaterCommit) {
+  villagesql::VictionarySession session;
+  ColumnKey key1("snapdb", "t1", "col1");
+  ColumnKey key2("snapdb", "t1", "col2");
+
+  {
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(session, ColumnEntry(key1));
+  }
+  client_->commit_all_tables(session);
+
+  std::shared_ptr<const villagesql::VictionarySnapshot> before = pin_snapshot();
+  const ColumnEntry *col1 = nullptr;
+  {
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.generation(), before->generation());
+    EXPECT_EQ(guard.generation(), villagesql::VictionaryGeneration());
+    col1 = guard.columns().get_committed(key1);
+    ASSERT_NE(col1, nullptr);
+  }
+
+  // Insert one column and delete the other.
+  {
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(session, ColumnEntry(key2));
+    guard.columns().MarkForDeletion(session, key1);
+  }
+  client_->commit_all_tables(session);
+
+  std::shared_ptr<const villagesql::VictionarySnapshot> after = pin_snapshot();
+  EXPECT_NE(before, after);
+  EXPECT_GT(after->generation(), before->generation());
+  EXPECT_EQ(after->generation(), villagesql::VictionaryGeneration());
+
+  // The maps check that the lock is held.
+  auto guard = client_->get_read_guard();
+  EXPECT_EQ(before->columns().get_committed(key1), col1);
+  EXPECT_EQ(before->columns().get_committed(key2), nullptr);
+  EXPECT_EQ(after->columns().get_committed(key1), nullptr);
+  EXPECT_NE(after->columns().get_committed(key2), nullptr);
+  EXPECT_EQ(&guard.columns(), &after->columns());
+}
+
+// A commit copies only the maps it changes: the next snapshot shares the
+// others with the one before.
+TEST_F(VictionaryClientTest, SnapshotSharesUnchangedMaps) {
+  villagesql::VictionarySession session;
+
+  std::shared_ptr<const villagesql::VictionarySnapshot> before = pin_snapshot();
+  {
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(
+        session, ColumnEntry(ColumnKey("snapdb", "t2", "col1")));
+  }
+  client_->commit_all_tables(session);
+  std::shared_ptr<const villagesql::VictionarySnapshot> after = pin_snapshot();
+
+  EXPECT_NE(&before->columns(), &after->columns());
+  EXPECT_EQ(&before->properties(), &after->properties());
+  EXPECT_EQ(&before->sp_params(), &after->sp_params());
+  EXPECT_EQ(&before->extensions(), &after->extensions());
+  EXPECT_EQ(&before->type_descriptors(), &after->type_descriptors());
+  EXPECT_EQ(&before->type_contexts(), &after->type_contexts());
+  EXPECT_EQ(&before->custom_indexes(), &after->custom_indexes());
+}
+
+// Commit and rollback of a session with nothing pending, and a rollback of
+// pending operations, publish nothing: the snapshot stays the same one.
+TEST_F(VictionaryClientTest, SnapshotNotReplacedWithoutChanges) {
+  villagesql::VictionarySession session;
+
+  std::shared_ptr<const villagesql::VictionarySnapshot> before = pin_snapshot();
+  client_->commit_all_tables(session);
+  client_->rollback_all_tables(session);
+  EXPECT_EQ(pin_snapshot(), before);
+
+  {
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(
+        session, ColumnEntry(ColumnKey("snapdb", "t3", "col1")));
+  }
+  client_->rollback_all_tables(session);
+  EXPECT_EQ(pin_snapshot(), before);
+}
+
+// Creating a TypeContext on first use publishes a snapshot that has it,
+// which the creating guard reads from then on, and leaves the generation
+// alone. A second request for the same context publishes nothing.
+TEST_F(VictionaryClientTest, ContextCreationPublishesSnapshot) {
+  villagesql::VictionarySession session;
+  {
+    auto guard = client_->get_write_guard();
+    guard.type_descriptors().MarkForInsertion(
+        session,
+        TypeDescriptor(TypeDescriptorKey("SNAP_TYPE", "snap_ext", "1.0.0")));
+  }
+  client_->commit_all_tables(session);
+
+  std::shared_ptr<const villagesql::VictionarySnapshot> before = pin_snapshot();
+  const uint64_t generation = villagesql::VictionaryGeneration();
+  TypeContextKey ctx_key("SNAP_TYPE", "snap_ext", "1.0.0", TypeParameters());
+
+  std::shared_ptr<const TypeContext> created;
+  {
+    auto guard = client_->get_write_guard();
+    const TypeDescriptor *descriptor =
+        guard.type_descriptors().get_committed(ctx_key.descriptor_key());
+    ASSERT_NE(descriptor, nullptr);
+    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), nullptr);
+
+    created = guard.get_or_create_type_context(ctx_key, descriptor);
+    ASSERT_NE(created, nullptr);
+
+    // The guard sees what it created, and the entries it read before.
+    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), created.get());
+    EXPECT_EQ(guard.type_descriptors().get_committed(ctx_key.descriptor_key()),
+              descriptor);
+    EXPECT_EQ(guard.generation(), generation);
+  }
+  EXPECT_EQ(villagesql::VictionaryGeneration(), generation);
+
+  std::shared_ptr<const villagesql::VictionarySnapshot> after = pin_snapshot();
+  EXPECT_NE(before, after);
+  EXPECT_EQ(&before->type_descriptors(), &after->type_descriptors());
+  {
+    auto guard = client_->get_write_guard();
+    EXPECT_EQ(before->type_contexts().get_committed(ctx_key), nullptr);
+
+    const TypeDescriptor *descriptor =
+        guard.type_descriptors().get_committed(ctx_key.descriptor_key());
+    EXPECT_EQ(guard.get_or_create_type_context(ctx_key, descriptor), created);
+  }
+  EXPECT_EQ(pin_snapshot(), after);
 }
 
 // Resolving a type whose TypeContext already exists takes only the read
