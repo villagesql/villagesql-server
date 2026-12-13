@@ -243,6 +243,13 @@ class Custom_column {
   // @param upd The update vector for the clustered index.
   static bool primary_key_changed(const dict_table_t *table, const upd_t *upd);
 
+  // Sets upd->update_extended if the update vector changes an extended
+  // column, so that its undo record gets TRX_UNDO_UPD_EXTERN and purge frees
+  // the old values.
+  // @param table The table.
+  // @param upd The update vector for the clustered index.
+  static void set_update_extended(const dict_table_t *table, upd_t *upd);
+
   // Marks or unmarks extended column data as deleted.
   // Used during delete operations (mark) and rollbacks (unmark).
   // @param table The table.

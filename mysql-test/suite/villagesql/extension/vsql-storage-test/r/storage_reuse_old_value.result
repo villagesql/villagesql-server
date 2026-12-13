@@ -1,0 +1,55 @@
+INSTALL EXTENSION vsql_storage_test;
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) ENGINE=InnoDB;
+INSERT INTO t1 VALUES (1, '0');
+CREATE PROCEDURE upd(n INT)
+BEGIN
+DECLARE i INT DEFAULT 0;
+WHILE i < n DO
+UPDATE t1 SET n = STORED_INT::from_string(CAST(i AS CHAR)) WHERE id = 1;
+SET i = i + 1;
+END WHILE;
+END|
+CREATE PROCEDURE delins(n INT)
+BEGIN
+DECLARE i INT DEFAULT 0;
+WHILE i < n DO
+START TRANSACTION;
+DELETE FROM t1 WHERE id = 1;
+INSERT INTO t1 VALUES (1, STORED_INT::from_string(CAST(i AS CHAR)));
+COMMIT;
+SET i = i + 1;
+END WHILE;
+END|
+# Control: UPDATE frees each old value
+SET GLOBAL innodb_purge_stop_now = ON;
+CALL upd(500);
+SET GLOBAL innodb_purge_run_now = ON;
+SELECT FILE_SIZE INTO @before FROM information_schema.INNODB_TABLESPACES
+WHERE NAME = 'test/t1';
+SET GLOBAL innodb_purge_stop_now = ON;
+CALL upd(500);
+SET GLOBAL innodb_purge_run_now = ON;
+SELECT FILE_SIZE - @before < 1048576 AS no_growth
+FROM information_schema.INNODB_TABLESPACES WHERE NAME = 'test/t1';
+no_growth
+1
+# DELETE and INSERT of the same key in one transaction
+SET GLOBAL innodb_purge_stop_now = ON;
+CALL delins(500);
+SET GLOBAL innodb_purge_run_now = ON;
+SELECT FILE_SIZE INTO @before FROM information_schema.INNODB_TABLESPACES
+WHERE NAME = 'test/t1';
+SET GLOBAL innodb_purge_stop_now = ON;
+CALL delins(500);
+SET GLOBAL innodb_purge_run_now = ON;
+SELECT FILE_SIZE - @before < 1048576 AS no_growth
+FROM information_schema.INNODB_TABLESPACES WHERE NAME = 'test/t1';
+no_growth
+1
+SELECT id, n FROM t1;
+id	n
+1	499
+DROP PROCEDURE upd;
+DROP PROCEDURE delins;
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_storage_test;

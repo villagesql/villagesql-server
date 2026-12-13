@@ -353,6 +353,9 @@ void ins_node_set_new_row(
   if (err != DB_SUCCESS) {
     return err;
   }
+  // VillageSQL: let purge free the old extended column values.
+  villagesql::innodb::Custom_column::set_update_extended(cursor->index->table,
+                                                         update);
   if (mode != BTR_MODIFY_TREE) {
     ut_ad((mode & ~BTR_ALREADY_S_LATCHED) == BTR_MODIFY_LEAF);
     ut_ad(update);

@@ -847,6 +847,22 @@ bool Custom_column::primary_key_changed(const dict_table_t *table,
   return false;
 }
 
+void Custom_column::set_update_extended(const dict_table_t *table,
+                                        upd_t *upd) {
+  if (!table->has_extended_storage) {
+    return;
+  }
+
+  const dict_index_t *index = table->first_index();
+  for (ulint i = 0; i < upd_get_n_fields(upd); i++) {
+    const ulint field_no = upd_get_nth_field(upd, i)->field_no;
+    if (index->get_field(field_no)->col->stored_by_extn()) {
+      upd->update_extended = true;
+      return;
+    }
+  }
+}
+
 dberr_t Custom_column::mark_delete(const dict_table_t *table, trx_id_t trx_id,
                                    const upd_t *upd, const dtuple_t *row_entry,
                                    bool del_mark) {

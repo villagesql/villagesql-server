@@ -1,0 +1,83 @@
+# A transaction that deletes a row and inserts its primary key again leaves
+# the old value of the extended column for purge, which must free it.
+#
+# The insert turns the delete-marked record into the new row with an update
+# (row_ins_clust_index_entry_by_modify). That update vector does not have
+# update_extended set, so its undo record has no TRX_UNDO_UPD_EXTERN, and
+# trx_purge_get_next_rec skips it. The purge of the DELETE does not free the
+# old value either.
+#
+# vsql_storage_test puts each freed value page on a free list and reuses it.
+# Purge is stopped during each batch and then run to the end, so a second
+# batch of the same size fits in the pages the first one freed and the file
+# does not grow. A leaked value is one new page (16 KB), so 500
+# leaked values grow the file by about 8 MB.
+#
+# Found by pstress (vsql_reuse workload): the ru tables grew about one page
+# per write.
+#
+# Expected: no_growth is 1 in both parts.
+
+--source include/have_debug.inc
+
+INSTALL EXTENSION vsql_storage_test;
+
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) ENGINE=InnoDB;
+INSERT INTO t1 VALUES (1, '0');
+
+DELIMITER |;
+CREATE PROCEDURE upd(n INT)
+BEGIN
+  DECLARE i INT DEFAULT 0;
+  WHILE i < n DO
+    UPDATE t1 SET n = STORED_INT::from_string(CAST(i AS CHAR)) WHERE id = 1;
+    SET i = i + 1;
+  END WHILE;
+END|
+CREATE PROCEDURE delins(n INT)
+BEGIN
+  DECLARE i INT DEFAULT 0;
+  WHILE i < n DO
+    START TRANSACTION;
+    DELETE FROM t1 WHERE id = 1;
+    INSERT INTO t1 VALUES (1, STORED_INT::from_string(CAST(i AS CHAR)));
+    COMMIT;
+    SET i = i + 1;
+  END WHILE;
+END|
+DELIMITER ;|
+
+--echo # Control: UPDATE frees each old value
+SET GLOBAL innodb_purge_stop_now = ON;
+CALL upd(500);
+SET GLOBAL innodb_purge_run_now = ON;
+--source include/wait_innodb_all_purged.inc
+SELECT FILE_SIZE INTO @before FROM information_schema.INNODB_TABLESPACES
+  WHERE NAME = 'test/t1';
+SET GLOBAL innodb_purge_stop_now = ON;
+CALL upd(500);
+SET GLOBAL innodb_purge_run_now = ON;
+--source include/wait_innodb_all_purged.inc
+SELECT FILE_SIZE - @before < 1048576 AS no_growth
+  FROM information_schema.INNODB_TABLESPACES WHERE NAME = 'test/t1';
+
+--echo # DELETE and INSERT of the same key in one transaction
+SET GLOBAL innodb_purge_stop_now = ON;
+CALL delins(500);
+SET GLOBAL innodb_purge_run_now = ON;
+--source include/wait_innodb_all_purged.inc
+SELECT FILE_SIZE INTO @before FROM information_schema.INNODB_TABLESPACES
+  WHERE NAME = 'test/t1';
+SET GLOBAL innodb_purge_stop_now = ON;
+CALL delins(500);
+SET GLOBAL innodb_purge_run_now = ON;
+--source include/wait_innodb_all_purged.inc
+SELECT FILE_SIZE - @before < 1048576 AS no_growth
+  FROM information_schema.INNODB_TABLESPACES WHERE NAME = 'test/t1';
+
+SELECT id, n FROM t1;
+
+DROP PROCEDURE upd;
+DROP PROCEDURE delins;
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_storage_test;
