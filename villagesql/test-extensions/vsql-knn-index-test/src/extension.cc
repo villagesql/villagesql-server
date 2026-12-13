@@ -160,13 +160,27 @@ static double cosine_distance_floats(const unsigned char *a,
 //   HEADER_SIZE + 0          [kVecBytes]  float payload (col_data)
 //   HEADER_SIZE + kVecBytes  [8]          last-writer trx_ref (6 bytes used)
 //   HEADER_SIZE + ...        [6]          deleting trx_ref (0 if not deleted)
+//   HEADER_SIZE + ...        [1]          1 if the page is on the free list
+//   HEADER_SIZE + ...        [4]          next page on the free list (0 = last)
 // The store holds only the vector; the index owns the row identity, so no rowid
 // is persisted here.
+//
+// Purge puts a value's page on a free list, and insert takes the first page of
+// the list before it allocates a new one. The root page holds the first free
+// page (0 = empty list) after the segment header. Page 0 is the tablespace
+// header, never a data page.
 // ============================================================================
 
 constexpr storage::Page::Offset kColOff = storage::Page::HEADER_SIZE;
 constexpr storage::Page::Offset kTrxOff = kColOff + kVecBytes;
 constexpr storage::Page::Offset kDelTrxOff = kTrxOff + 8;
+constexpr storage::Page::Offset kFreeOff = kDelTrxOff + 8;
+constexpr storage::Page::Offset kNextFreeOff = kFreeOff + 1;
+
+// Offset of the first free page within the DATA area of the root page.
+constexpr storage::Page::Offset kFreeHeadOff =
+    storage::Page::HEADER_SIZE + storage::Segment::NUM_SEGMENTS_SIZE +
+    storage::Segment::HEADER_SIZE + storage::Segment::MARKER_SIZE;
 
 struct KVecColCtx {
   storage::Space::Ref space = 0;
@@ -240,7 +254,26 @@ static bool kvec_col_insert(ColCtx *ctx, storage::MtrCtx::Ref mctx,
     return true;
   }
   storage::Page data_page;
-  if (data_page.load_new(seg, mctx) != storage::Error::SUCCESS) {
+  const storage::Segment::PageRef free_page = root.read_integer_4(kFreeHeadOff);
+  if (free_page != 0) {
+    if (data_page.load(ctx->user()->space, free_page,
+                       storage::Page::Latch::EXCLUSIVE,
+                       mctx) != storage::Error::SUCCESS) {
+      snprintf(err, err_len, "kvector insert: free page load failed: %s",
+               storage::last_error().data());
+      return true;
+    }
+    if (data_page.read_integer_1(kFreeOff) != 1) {
+      snprintf(err, err_len,
+               "kvector insert: page %u on the free list is not free",
+               free_page);
+      return true;
+    }
+    root.write_integer_4(kFreeHeadOff, data_page.read_integer_4(kNextFreeOff),
+                         mctx);
+    data_page.write_integer_1(kFreeOff, 0, mctx);
+    data_page.write_integer_4(kNextFreeOff, 0, mctx);
+  } else if (data_page.load_new(seg, mctx) != storage::Error::SUCCESS) {
     snprintf(err, err_len, "kvector insert: page alloc failed: %s",
              storage::last_error().data());
     return true;
@@ -268,6 +301,10 @@ static bool kvec_col_select(ColCtx *ctx, storage::MtrCtx::Ref mctx,
              storage::last_error().data());
     return true;
   }
+  if (page.read_integer_1(kFreeOff) != 0) {
+    snprintf(err, err_len, "kvector select: page %u is free", page_num);
+    return true;
+  }
   const unsigned char *base = page.get_data();
   col_data->data = base + kColOff;
   col_data->length = kVecBytes;
@@ -290,6 +327,10 @@ static bool kvec_col_mark_delete(ColCtx *ctx, storage::MtrCtx::Ref mctx,
              storage::last_error().data());
     return true;
   }
+  if (page.read_integer_1(kFreeOff) != 0) {
+    snprintf(err, err_len, "kvector mark_delete: page %u is free", page_num);
+    return true;
+  }
   if (delete_mark) {
     page.write_trx_id(kDelTrxOff, static_cast<uint64_t>(trx), mctx);
   } else {
@@ -299,10 +340,45 @@ static bool kvec_col_mark_delete(ColCtx *ctx, storage::MtrCtx::Ref mctx,
   return false;
 }
 
-static bool kvec_col_purge(ColCtx * /*ctx*/, storage::MtrCtx::Ref /*mctx*/,
-                           storage::Segment::TrxRef /*trx*/,
-                           storage::Column::Ref /*col_ref*/, char * /*err*/,
-                           uint32_t /*err_len*/) {
+static bool kvec_col_purge(ColCtx *ctx, storage::MtrCtx::Ref mctx,
+                           storage::Segment::TrxRef trx,
+                           storage::Column::Ref col_ref, char *err,
+                           uint32_t err_len) {
+  auto page_num = static_cast<storage::Segment::PageRef>(col_ref);
+
+  // Root before data page, as in insert.
+  storage::Page root;
+  if (root.load(ctx->user()->space, ctx->user()->root_page,
+                storage::Page::Latch::EXCLUSIVE,
+                mctx) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "kvector purge: root load failed: %s",
+             storage::last_error().data());
+    return true;
+  }
+  storage::Page page;
+  if (page.load(ctx->user()->space, page_num, storage::Page::Latch::EXCLUSIVE,
+                mctx) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "kvector purge: page load failed: %s",
+             storage::last_error().data());
+    return true;
+  }
+
+  // A purge repeated after a restart finds the page free.
+  if (page.read_integer_1(kFreeOff) != 0) return false;
+
+  // A delete-marked value is purged by its deleting transaction, an unmarked
+  // one (a rolled back insert) by its inserting transaction. A page another
+  // transaction has written since is not this purge's.
+  const uint64_t owner = page.is_trx_id_empty(kDelTrxOff)
+                             ? page.read_trx_id(kTrxOff)
+                             : page.read_trx_id(kDelTrxOff);
+  if (owner != static_cast<uint64_t>(trx)) return false;
+
+  page.clear_trx_id(kTrxOff, mctx);
+  page.clear_trx_id(kDelTrxOff, mctx);
+  page.write_integer_1(kFreeOff, 1, mctx);
+  page.write_integer_4(kNextFreeOff, root.read_integer_4(kFreeHeadOff), mctx);
+  root.write_integer_4(kFreeHeadOff, page_num, mctx);
   return false;
 }
 

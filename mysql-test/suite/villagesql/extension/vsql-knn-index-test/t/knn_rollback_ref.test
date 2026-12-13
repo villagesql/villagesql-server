@@ -10,7 +10,8 @@
 # The last part injects a failure between the extension insert and the mapping
 # B-tree insert. The statement rolls back, but it cannot find the extension
 # entry, as there is no mapping record to give its reference. The entry is left
-# behind and no scan returns it.
+# behind, and rollback frees the column value it refers to. A scan reads the
+# vector of every entry, so each scan after that fails on the freed value.
 
 --source include/have_debug.inc
 
@@ -143,6 +144,7 @@ SET SESSION debug = '+d,villagesql_fail_mapping_insert';
 INSERT INTO t (id, v) VALUES (11, '[0,0,0,5]');
 SET SESSION debug = '-d,villagesql_fail_mapping_insert';
 SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+--error ER_VILLAGESQL_GENERIC_ERROR
 SELECT id FROM t
 ORDER BY vsql_knn_index_test.kvec_l2_ref_distance(v, '[0,0,0,0]') LIMIT 10;
 
@@ -153,6 +155,7 @@ SET SESSION debug = '+d,villagesql_fail_mapping_insert';
 UPDATE t SET v = '[40,0,0,0]' WHERE id = 3;
 SET SESSION debug = '-d,villagesql_fail_mapping_insert';
 SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+--error ER_VILLAGESQL_GENERIC_ERROR
 SELECT id FROM t
 ORDER BY vsql_knn_index_test.kvec_l2_ref_distance(v, '[0,0,0,0]') LIMIT 10;
 
