@@ -1,0 +1,195 @@
+# A custom column whose type rejects its stored parameters.
+#
+# A type's resolve_params can stop accepting parameters an existing column was
+# created with, for example after an extension update. The column is then
+# opened as its VARBINARY backing field, without the type, and the table is
+# read-only: a write could store bytes the type rejects, and an index on the
+# column is ordered by the type's compare, so such an index is disabled. When
+# the primary key covers the column, every index is disabled and a search by
+# the primary key is refused, because InnoDB stores the rows in the type's
+# order. The column can be read as raw bytes, dropped, or converted to
+# VARBINARY (always with ALGORITHM=COPY), and the table can be dropped. No
+# other ALTER is allowed, because a rebuild would order the column's indexes
+# by bytes. Once the type accepts the parameters again, the column has its
+# type back and nothing on disk has changed.
+#
+# vsql_test_only's FICKLE types reject all parameters while the marker file
+# $MYSQL_TMP_DIR/vsql_test_only_reject_params exists. A restart is needed to
+# make them take effect, because the server caches type contexts.
+
+--let $marker = $MYSQL_TMP_DIR/vsql_test_only_reject_params
+--error 0,1
+--remove_file $marker
+
+call mtr.add_suppression("rejects its stored parameters");
+call mtr.add_suppression("is disabled: it covers a column opened without its type");
+call mtr.add_suppression("is not used for lookups: it covers a column opened");
+
+INSTALL EXTENSION vsql_test_only;
+
+CREATE TABLE t_fix (id INT PRIMARY KEY, c FICKLE_PARAM_TYPE(8));
+CREATE TABLE t_var (id INT PRIMARY KEY, c FICKLE_VAR_PARAM_TYPE(8));
+INSERT INTO t_fix VALUES (1, 'abc'), (2, 'hello');
+INSERT INTO t_var VALUES (1, 'abc'), (2, 'hello');
+CREATE TABLE t_add LIKE t_fix;
+CREATE TABLE t_dropcol LIKE t_fix;
+CREATE TABLE t_modify LIKE t_fix;
+CREATE TABLE t_drop LIKE t_fix;
+CREATE TABLE t_trunc LIKE t_fix;
+INSERT INTO t_add SELECT * FROM t_fix;
+INSERT INTO t_dropcol SELECT * FROM t_fix;
+INSERT INTO t_modify SELECT * FROM t_fix;
+INSERT INTO t_drop SELECT * FROM t_fix;
+INSERT INTO t_trunc SELECT * FROM t_fix;
+CREATE TABLE t_part (id INT PRIMARY KEY, c FICKLE_PARAM_TYPE(8))
+  PARTITION BY HASH(id) PARTITIONS 2;
+INSERT INTO t_part VALUES (1, 'abc'), (2, 'hello');
+CREATE DATABASE db1;
+CREATE TABLE db1.t (id INT PRIMARY KEY, c FICKLE_VAR_PARAM_TYPE(8));
+INSERT INTO db1.t VALUES (1, 'abc');
+
+--echo # An index ordered by the type's compare, which is the reverse of byte
+--echo # order for FICKLE_REV_PARAM_TYPE.
+CREATE TABLE t_idx (id INT PRIMARY KEY, c FICKLE_REV_PARAM_TYPE(8), KEY k (c));
+INSERT INTO t_idx VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e');
+SELECT id, c FROM t_idx FORCE INDEX (k) ORDER BY c;
+
+--echo # The same order as the primary key, so InnoDB stores the rows in it.
+--echo # The large column makes a sort keep row positions and fetch the rows
+--echo # again by primary key.
+CREATE TABLE t_pk (c FICKLE_REV_PARAM_TYPE(8) PRIMARY KEY, id INT, other INT,
+                   big LONGBLOB, KEY ko (other));
+INSERT INTO t_pk VALUES ('a', 1, 10, REPEAT('x', 100000)),
+                        ('b', 2, 20, REPEAT('y', 100000)),
+                        ('c', 3, 30, REPEAT('z', 100000)),
+                        ('d', 4, 40, REPEAT('w', 100000));
+CREATE TABLE t_pk_kept LIKE t_pk;
+INSERT INTO t_pk_kept SELECT * FROM t_pk;
+SELECT id, c FROM t_pk ORDER BY c;
+
+--echo #
+--echo # The parameters stop resolving.
+--echo #
+--write_file $marker
+reject
+EOF
+--source include/restart_mysqld.inc
+
+--echo # A new column with these parameters is rejected.
+--error ER_PARSE_ERROR
+CREATE TABLE t_new (c FICKLE_PARAM_TYPE(8));
+
+--echo # The column is VARBINARY without the type. INFORMATION_SCHEMA still
+--echo # shows the type, because the column is still recorded as custom.
+SHOW CREATE TABLE t_fix;
+SHOW CREATE TABLE t_var;
+SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+  WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME IN ('t_fix', 't_var')
+  ORDER BY TABLE_NAME, ORDINAL_POSITION;
+
+--echo # Reads return the stored bytes.
+SELECT id, HEX(c), LENGTH(c) FROM t_fix ORDER BY id;
+SELECT id, HEX(c), LENGTH(c) FROM t_var ORDER BY id;
+
+--echo # The table is read-only.
+--error ER_OPEN_AS_READONLY
+INSERT INTO t_fix VALUES (3, 'x');
+--error ER_OPEN_AS_READONLY
+INSERT INTO t_var VALUES (3, 'x');
+--error ER_OPEN_AS_READONLY
+UPDATE t_fix SET c = 'zz' WHERE id = 2;
+--error ER_OPEN_AS_READONLY
+DELETE FROM t_fix WHERE id = 1;
+--error ER_OPEN_AS_READONLY
+REPLACE INTO t_fix VALUES (2, 'q');
+--error ER_OPEN_AS_READONLY
+SELECT id FROM t_fix FOR UPDATE;
+
+--echo # The index is disabled, so lookups scan the table and stay correct.
+--replace_column 10 # 11 #
+EXPLAIN SELECT id FROM t_idx WHERE c = X'6200000000000000';
+SELECT id FROM t_idx WHERE c = X'6200000000000000';
+SELECT id FROM t_idx FORCE INDEX (k) WHERE c = X'6200000000000000';
+--error ER_OPEN_AS_READONLY
+INSERT INTO t_idx VALUES (6, 'f');
+
+--echo # With the column in the primary key, every index is disabled, and reads
+--echo # scan the table.
+--replace_column 10 # 11 #
+EXPLAIN SELECT id FROM t_pk WHERE c = X'6200000000000000';
+SELECT id FROM t_pk WHERE c = X'6200000000000000';
+SELECT id FROM t_pk FORCE INDEX (PRIMARY) WHERE c = X'6200000000000000';
+SELECT id FROM t_pk FORCE INDEX (ko) WHERE other = 20;
+SELECT a.id, b.id FROM t_pk a JOIN t_pk_kept b ON a.c = b.c ORDER BY a.id;
+--echo # A read that has to search the primary key is refused, not answered
+--echo # wrongly.
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT id, LENGTH(big) FROM t_pk ORDER BY other DESC;
+SET optimizer_switch = 'use_invisible_indexes=on';
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT id FROM t_pk WHERE c = X'6200000000000000';
+SET optimizer_switch = 'use_invisible_indexes=off';
+
+--echo # The column cannot be converted to another custom type.
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t_add MODIFY c vsql_test_only.FAULT_BLOB;
+
+--echo # An ALTER that keeps the column is refused: it would rebuild the
+--echo # column's indexes in byte order.
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t_add ADD COLUMN x INT;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t_idx FORCE;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t_add RENAME COLUMN c TO c2;
+
+--echo # Dropping or converting the column works, always as a copy.
+--error ER_ALTER_OPERATION_NOT_SUPPORTED
+ALTER TABLE t_modify MODIFY c VARBINARY(8), ALGORITHM=INPLACE;
+--error ER_ALTER_OPERATION_NOT_SUPPORTED
+ALTER TABLE t_dropcol DROP COLUMN c, ALGORITHM=INSTANT;
+ALTER TABLE t_dropcol DROP COLUMN c;
+SELECT * FROM t_dropcol ORDER BY id;
+ALTER TABLE t_modify MODIFY c VARBINARY(8);
+SHOW CREATE TABLE t_modify;
+SELECT id, HEX(c) FROM t_modify ORDER BY id;
+INSERT INTO t_modify VALUES (3, 'x');
+ALTER TABLE t_pk MODIFY c VARBINARY(8);
+CHECK TABLE t_pk;
+SELECT id FROM t_pk WHERE c = X'6200000000000000';
+SELECT id, LENGTH(big) FROM t_pk ORDER BY other DESC;
+TRUNCATE TABLE t_trunc;
+DROP TABLE t_drop;
+DROP TABLE t_part;
+DROP DATABASE db1;
+
+--echo #
+--echo # The parameters resolve again.
+--echo #
+--remove_file $marker
+--source include/restart_mysqld.inc
+
+--echo # The columns have their types back, with the data unchanged.
+SHOW CREATE TABLE t_fix;
+SELECT id, c FROM t_fix ORDER BY id;
+SELECT id, c FROM t_var ORDER BY id;
+SELECT * FROM t_add ORDER BY id;
+INSERT INTO t_fix VALUES (3, 'x');
+SELECT id, c FROM t_fix ORDER BY id;
+
+--echo # The indexes were never written in byte order, so they are intact.
+CHECK TABLE t_idx;
+SELECT id FROM t_idx FORCE INDEX (k) WHERE c = 'b';
+CHECK TABLE t_pk_kept;
+SELECT id FROM t_pk_kept WHERE c = 'b';
+SELECT id, LENGTH(big) FROM t_pk_kept ORDER BY other DESC;
+
+--echo # Converted and dropped columns stay that way.
+SHOW CREATE TABLE t_modify;
+SELECT id, HEX(c) FROM t_modify ORDER BY id;
+SHOW CREATE TABLE t_dropcol;
+SELECT COUNT(*) FROM t_trunc;
+
+DROP TABLE t_fix, t_var, t_add, t_dropcol, t_modify, t_trunc, t_idx, t_pk,
+  t_pk_kept;
+UNINSTALL EXTENSION vsql_test_only;

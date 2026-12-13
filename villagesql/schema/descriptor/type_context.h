@@ -402,6 +402,10 @@ class TypeContext {
   int64_t persisted_length_{0};
   int64_t max_decode_buffer_length_{0};
 
+  // Set by resolve_cached_values() when resolve_params rejects the parameters.
+  // A context with this set is never stored or handed out.
+  std::string resolve_error_;
+
   // Bound type operations (constructed from TypeFunctions + TypeParameters).
   // Optional because key-only TypeDescriptors (used in tests) may lack
   // functions.
@@ -428,8 +432,13 @@ struct TableTraits<TypeContext> {
   // TypeDescriptor, which must come from the victionary under lock).
   // Called by SystemTableMap::acquire_or_create() when the entry doesn't exist.
   // Returns a shared_ptr to the new entry, or nullptr on error.
-  static std::shared_ptr<TypeContext> create(const TypeContextKey &key,
-                                             const TypeDescriptor *descriptor) {
+  //
+  // When resolve_params rejects the parameters, the error is raised unless
+  // params_error is given; then it is stored there instead and nothing is
+  // raised, so a caller can handle stored parameters that no longer resolve.
+  static std::shared_ptr<TypeContext> create(
+      const TypeContextKey &key, const TypeDescriptor *descriptor,
+      std::string *params_error = nullptr) {
     if (!descriptor) return std::shared_ptr<TypeContext>();
     const std::string validation_error = key.parameters().validation_error();
     if (!validation_error.empty()) {
@@ -440,6 +449,17 @@ struct TableTraits<TypeContext> {
     // Use new directly: make_shared constructs via the allocator which doesn't
     // have friend access to the private constructor.
     std::shared_ptr<TypeContext> tc(new TypeContext(key, descriptor));
+    if (!tc->resolve_error_.empty()) {
+      if (params_error != nullptr) {
+        *params_error = tc->resolve_error_;
+      } else {
+        villagesql_error("Type '%s' rejects parameters '%s': %s", MYF(0),
+                         tc->qualified_base_name().c_str(),
+                         key.parameters().str().c_str(),
+                         tc->resolve_error_.c_str());
+      }
+      return {};
+    }
     std::string error;
     if (tc->init_intrinsic_default(error)) {
       if (!error.empty()) {

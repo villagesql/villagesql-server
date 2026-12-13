@@ -72,6 +72,16 @@
 //                where the output size scales with the input column's
 //                max_decode_buffer_length.
 //
+//   FICKLE_PARAM_TYPE(N), FICKLE_VAR_PARAM_TYPE(N)
+//              - Fixed- and variable-length parameterized types whose
+//                resolve_params rejects all parameters while a marker file
+//                exists. Lets a test make the stored parameters of existing
+//                columns stop resolving (see block comment further down).
+//
+//   FICKLE_REV_PARAM_TYPE(N)
+//              - FICKLE_PARAM_TYPE with its compare reversed, so an index on
+//                the column is not in byte order.
+//
 //   Parameter-validation edge-case types (see block comment further down):
 //     BAD_LEN_PARAM_TYPE(N), EMPTY_PARAMS_TYPE(N), LENIENT_PARAM_TYPE(N),
 //     STRICT_PARAM_TYPE(N), EXTRA_KEY_PARAM_TYPE(N).
@@ -370,6 +380,150 @@ int no_default_param_compare(vsql::CustomArgWith<NoDefaultParams>,
   return 0;
 }
 
+// FICKLE_PARAM_TYPE(N) / FICKLE_VAR_PARAM_TYPE(N): parameterized types whose
+// resolve_params rejects every parameter set while the marker file
+// $MYSQL_TMP_DIR/vsql_test_only_reject_params exists. A test creates columns
+// with the marker absent, then writes it and restarts the server, so the
+// stored parameters of existing columns no longer resolve. A file is used
+// because the rejection must survive the restart that clears the cached
+// TypeContexts. The value is the input string, zero-padded to N bytes for the
+// fixed-length type and stored with one trailing zero byte for the
+// variable-length one.
+constexpr int64_t kFickleMaxLen = 64;
+
+struct FickleParams {
+  int64_t length;
+
+  static FickleParams parse(const std::map<std::string, std::string> &params) {
+    auto it = params.find("length");
+    return FickleParams{std::strtoll(it->second.c_str(), nullptr, 0)};
+  }
+
+  static void to_strings(const FickleParams &p,
+                         std::map<std::string, std::string> &out) {
+    out["length"] = std::to_string(p.length);
+  }
+};
+
+bool fickle_int_to_params(int64_t value,
+                          std::map<std::string, std::string> &params,
+                          char *error_msg) {
+  if (value <= 0 || value > kFickleMaxLen) {
+    snprintf(error_msg, VEF_MAX_ERROR_LEN,
+             "FICKLE length must be between 1 and %" PRId64, kFickleMaxLen);
+    return true;
+  }
+  params["length"] = std::to_string(value);
+  return false;
+}
+
+// Shared checks for both FICKLE types. Returns true (error) when the marker
+// file exists or the length is missing or out of range.
+bool fickle_check_params(const std::map<std::string, std::string> &params,
+                         int64_t *length, char *error_msg) {
+  const char *dir = getenv("MYSQL_TMP_DIR");
+  const std::string marker = std::string(dir != nullptr ? dir : "/tmp") +
+                             "/vsql_test_only_reject_params";
+  FILE *f = fopen(marker.c_str(), "r");
+  if (f != nullptr) {
+    fclose(f);
+    snprintf(error_msg, VEF_MAX_ERROR_LEN,
+             "FICKLE params rejected by marker file");
+    return true;
+  }
+  auto it = params.find("length");
+  if (it == params.end()) {
+    snprintf(error_msg, VEF_MAX_ERROR_LEN, "FICKLE length is required");
+    return true;
+  }
+  *length = std::strtoll(it->second.c_str(), nullptr, 0);
+  if (*length <= 0 || *length > kFickleMaxLen) {
+    snprintf(error_msg, VEF_MAX_ERROR_LEN,
+             "FICKLE length must be between 1 and %" PRId64, kFickleMaxLen);
+    return true;
+  }
+  return false;
+}
+
+bool fickle_resolve_params(const std::map<std::string, std::string> &params,
+                           vsql::ResolvedTypeParams *result, char *error_msg) {
+  int64_t length = 0;
+  if (fickle_check_params(params, &length, error_msg)) return true;
+  result->persisted_length = length;
+  result->max_decode_buffer_length = kFickleMaxLen;
+  return false;
+}
+
+bool fickle_var_resolve_params(const std::map<std::string, std::string> &params,
+                               vsql::ResolvedTypeParams *result,
+                               char *error_msg) {
+  int64_t length = 0;
+  if (fickle_check_params(params, &length, error_msg)) return true;
+  assert(result->persisted_length <= 0);
+  result->max_decode_buffer_length = kFickleMaxLen;
+  return false;
+}
+
+// The output buffer is sized by the server: N bytes for the fixed-length type,
+// kFickleMaxLen for the variable-length one. Empty input is accepted so both
+// types have an intrinsic default.
+void fickle_encode(vsql::MaybeParams<FickleParams> &params,
+                   std::string_view from, vsql::CustomResult out) {
+  if (!params.is_known()) params.set(FickleParams{kFickleMaxLen});
+  auto buf = out.buffer();
+  if (from.size() > buf.size()) {
+    out.error("FICKLE value is too long");
+    return;
+  }
+  memset(buf.data(), 0, buf.size());
+  memcpy(buf.data(), from.data(), from.size());
+  out.set_length(buf.size());
+}
+
+void fickle_var_encode(vsql::MaybeParams<FickleParams> &params,
+                       std::string_view from, vsql::CustomResult out) {
+  if (!params.is_known()) params.set(FickleParams{kFickleMaxLen});
+  // A trailing zero byte keeps the encoding non-empty (an empty value would be
+  // rejected as an intrinsic default); decode strips it.
+  auto buf = out.buffer();
+  if (from.size() + 1 > buf.size()) {
+    out.error("FICKLE value is too long");
+    return;
+  }
+  memcpy(buf.data(), from.data(), from.size());
+  buf[from.size()] = 0;
+  out.set_length(from.size() + 1);
+}
+
+// Trailing zero bytes are padding, so they are stripped.
+void fickle_decode(vsql::CustomArgWith<FickleParams> in,
+                   vsql::StringResult out) {
+  auto value = in.value();
+  size_t len = value.size();
+  while (len > 0 && value[len - 1] == 0) len--;
+  auto buf = out.buffer();
+  if (len > buf.size()) return;
+  memcpy(buf.data(), value.data(), len);
+  out.set_length(len);
+}
+
+int fickle_compare(vsql::CustomArgWith<FickleParams> a,
+                   vsql::CustomArgWith<FickleParams> b) {
+  auto va = a.value();
+  auto vb = b.value();
+  const size_t n = va.size() < vb.size() ? va.size() : vb.size();
+  const int c = n == 0 ? 0 : memcmp(va.data(), vb.data(), n);
+  if (c != 0) return c;
+  return va.size() < vb.size() ? -1 : (va.size() > vb.size() ? 1 : 0);
+}
+
+// Reverse of fickle_compare, so an index on a FICKLE_REV_PARAM_TYPE column is
+// stored in the opposite of byte order.
+int fickle_rev_compare(vsql::CustomArgWith<FickleParams> a,
+                       vsql::CustomArgWith<FickleParams> b) {
+  return -fickle_compare(a, b);
+}
+
 // LARGE_DECODE_TYPE(length): parameterized 8-byte type whose decoded string
 // is `length` copies of 'X'.  The persisted value is opaque; only the type
 // parameter controls the decoded size.  Used to exercise the server's
@@ -492,6 +646,9 @@ static constexpr const char kNoDefaultParamTypeName[] = "NO_DEFAULT_PARAM_TYPE";
 static constexpr const char kNoDefaultVarParamTypeName[] =
     "NO_DEFAULT_VAR_PARAM_TYPE";
 static constexpr const char kLargeDecodeTypeName[] = "LARGE_DECODE_TYPE";
+static constexpr const char kFickleParamTypeName[] = "FICKLE_PARAM_TYPE";
+static constexpr const char kFickleVarParamTypeName[] = "FICKLE_VAR_PARAM_TYPE";
+static constexpr const char kFickleRevParamTypeName[] = "FICKLE_REV_PARAM_TYPE";
 
 constexpr auto FAULT_BLOB = vsql::make_type<kFaultBlobTypeName>()
                                 .persisted_length(kFaultBlobSize)
@@ -565,6 +722,45 @@ constexpr auto NO_DEFAULT_VAR_PARAM_TYPE =
         .from_string<&no_default_param_encode>()
         .to_string<&no_default_param_decode>()
         .compare<&no_default_param_compare>()
+        .build();
+
+constexpr auto FICKLE_PARAM_TYPE =
+    vsql::make_type<kFickleParamTypeName>()
+        .persisted_length(-1)
+        .max_decode_buffer_length(kFickleMaxLen)
+        .max_persisted_length(kFickleMaxLen)
+        .params<FickleParams, &FickleParams::parse, &FickleParams::to_strings>()
+        .int_to_params<&fickle_int_to_params>()
+        .resolve_params<&fickle_resolve_params>()
+        .from_string<&fickle_encode>()
+        .to_string<&fickle_decode>()
+        .compare<&fickle_compare>()
+        .build();
+
+constexpr auto FICKLE_VAR_PARAM_TYPE =
+    vsql::make_type<kFickleVarParamTypeName>()
+        .variable_length_type()
+        .max_decode_buffer_length(kFickleMaxLen)
+        .max_persisted_length(kFickleMaxLen)
+        .params<FickleParams, &FickleParams::parse, &FickleParams::to_strings>()
+        .int_to_params<&fickle_int_to_params>()
+        .resolve_params<&fickle_var_resolve_params>()
+        .from_string<&fickle_var_encode>()
+        .to_string<&fickle_decode>()
+        .compare<&fickle_compare>()
+        .build();
+
+constexpr auto FICKLE_REV_PARAM_TYPE =
+    vsql::make_type<kFickleRevParamTypeName>()
+        .persisted_length(-1)
+        .max_decode_buffer_length(kFickleMaxLen)
+        .max_persisted_length(kFickleMaxLen)
+        .params<FickleParams, &FickleParams::parse, &FickleParams::to_strings>()
+        .int_to_params<&fickle_int_to_params>()
+        .resolve_params<&fickle_resolve_params>()
+        .from_string<&fickle_encode>()
+        .to_string<&fickle_decode>()
+        .compare<&fickle_rev_compare>()
         .build();
 
 constexpr auto LARGE_DECODE_TYPE =
@@ -1646,6 +1842,9 @@ VEF_GENERATE_ENTRY_POINTS(
         .type(NO_DEFAULT_PARAM_TYPE)
         .type(NO_DEFAULT_VAR_PARAM_TYPE)
         .type(LARGE_DECODE_TYPE)
+        .type(FICKLE_PARAM_TYPE)
+        .type(FICKLE_VAR_PARAM_TYPE)
+        .type(FICKLE_REV_PARAM_TYPE)
         .type(PVEC)
         // Parameter-validation edge-case types
         .type(BAD_LEN_PARAM_TYPE)

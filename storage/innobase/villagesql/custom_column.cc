@@ -84,6 +84,27 @@ bool Custom_column::alter_add_drop_with_extended_storage(
   return false;
 }
 
+bool Custom_column::reject_search(const TABLE *table, const dict_index_t *index,
+                                  uint key_len) {
+  if (table == nullptr || key_len == 0 || !index->is_clustered()) return false;
+  // MaybeInjectCustomType marks the TABLE_SHARE read-only when it opens a
+  // column without its type, and MaybeInjectCustomIndex hides the primary key
+  // when it covers such a column. MySQL does not otherwise allow an invisible
+  // primary key.
+  const TABLE_SHARE *share = table->s;
+  if (!(share->db_options_in_use & HA_OPTION_READ_ONLY_DATA) ||
+      share->primary_key >= MAX_KEY ||
+      share->visible_indexes.is_set(share->primary_key)) {
+    return false;
+  }
+  villagesql_error(
+      "Cannot read table '%s' by its primary key: the key covers a column "
+      "whose type rejects its stored parameters. Convert the column to "
+      "VARBINARY or drop it, or repair the extension",
+      MYF(0), share->table_name.str);
+  return true;
+}
+
 Custom_column::Info Custom_column::get_from_field(const dict_field_t *field) {
   bool ascending = true;
   Custom_column *custom_column = nullptr;

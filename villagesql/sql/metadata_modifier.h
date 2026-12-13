@@ -111,9 +111,11 @@ class Metadata_modifier {
   // system tables appended to the query-tables list, so the caller can keep an
   // Alter_table_ctx::tables_opened count in sync with the grown next_global
   // chain that lock_tables() will walk.
+  // When the table has a custom column opened without its type, the ALTER
+  // is switched to ALGORITHM=COPY (see process_alter()).
   // Returns false on success, true on error.
   static bool process_alter(THD *thd, const HA_CREATE_INFO *create_info,
-                            Table_ref *table_list, const Alter_info *alter_info,
+                            Table_ref *table_list, Alter_info *alter_info,
                             uint *tables_opened = nullptr);
 
   // Process custom columns for RENAME TABLE operations.
@@ -198,6 +200,14 @@ class Metadata_modifier {
   bool remove_indexes(THD *thd, const char *db, const char *table_name,
                       const Alter_info *alter_info);
 
+  // Refuse converting a custom column to a non-custom type while a custom
+  // index that this ALTER keeps covers it: the index would stay on the
+  // converted column, and its profile functions need the custom type.
+  // Call after alter_columns() and remove_indexes().
+  // Returns false on success, true on error.
+  bool check_converted_columns_not_custom_indexed(const char *db,
+                                                  const char *table_name);
+
   // Stage removal of all custom indexes for a table (DROP TABLE path).
   // Returns false on success, true on error.
   bool remove_all_indexes(THD *thd, const char *db, const char *table_name);
@@ -264,6 +274,11 @@ class Metadata_modifier {
   std::vector<ColumnEntry> to_add_;
   std::vector<ColumnEntry> to_remove_;
   size_t existing_custom_count_ = 0;
+  // Set by alter_columns() when the table has a custom column opened without
+  // its type because the type rejects its stored parameters.
+  bool has_column_without_type_ = false;
+  // Canonical names of custom columns this ALTER converts to non-custom types.
+  std::unordered_set<std::string> converted_to_builtin_;
   // Pair of (new_entry, old_key) where old_key is the key of the old entry
   std::vector<std::pair<ColumnEntry, ColumnKey>> to_rename_;
   // Custom functions to be called (not staged in the victionary; see

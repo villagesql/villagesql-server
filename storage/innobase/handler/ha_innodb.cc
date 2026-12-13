@@ -202,6 +202,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "villagesql/custom_index.h"
 #include "villagesql/include/error.h"
 #include "villagesql/schema/util.h"
+#include "villagesql/search_guard.h"
 #else
 #include <typelib.h>
 #include "buf0types.h"
@@ -10555,6 +10556,12 @@ int ha_innobase::index_read(
 
   ut_a(m_prebuilt->trx == thd_to_trx(m_user_thd));
   ut_ad(key_len != 0 || find_flag != HA_READ_KEY_EXACT);
+
+  // VillageSQL: refuse a primary key search that cannot compare correctly.
+  if (villagesql::innodb::MaybeRejectSearch(table, m_prebuilt->index,
+                                            key_len)) {
+    return HA_ERR_GENERIC;
+  }
 
   ha_statistic_increment(&System_status_var::ha_read_key_count);
 

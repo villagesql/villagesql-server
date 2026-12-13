@@ -1,0 +1,79 @@
+call mtr.add_suppression("rejects its stored parameters");
+call mtr.add_suppression("is disabled: it covers a column opened without its type");
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_index_test;
+CREATE TABLE t (id INT PRIMARY KEY, c dummy_type_fickle(8));
+CREATE INDEX ci ON t (c) USING EXTENDED(vsql_index_test.dummy_index_helper);
+INSERT INTO t VALUES (1, 'abc'), (2, 'hello');
+CREATE TABLE t2 LIKE t;
+INSERT INTO t2 SELECT * FROM t;
+CREATE TABLE t3 LIKE t;
+INSERT INTO t3 SELECT * FROM t;
+# With the type working, a conversion must drop the custom index too.
+CREATE TABLE t_ok LIKE t;
+INSERT INTO t_ok SELECT * FROM t;
+ALTER TABLE t_ok MODIFY c VARBINARY(8), ALGORITHM=COPY;
+ERROR HY000: Cannot convert column 'c' to a non-custom type: custom index 'ci' uses it. Drop the index in the same statement
+ALTER TABLE t_ok MODIFY c VARBINARY(8);
+ERROR HY000: Cannot convert column 'c' to a non-custom type: custom index 'ci' uses it. Drop the index in the same statement
+ALTER TABLE t_ok MODIFY c VARBINARY(8), DROP INDEX ci, ALGORITHM=COPY;
+SHOW CREATE TABLE t_ok;
+Table	Create Table
+t_ok	CREATE TABLE `t_ok` (
+  `id` int NOT NULL,
+  `c` varbinary(8) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+DROP TABLE t_ok;
+#
+# The parameters stop resolving.
+#
+# restart
+SELECT id, HEX(c) FROM t ORDER BY id;
+id	HEX(c)
+1	6162630000000000
+2	68656C6C6F000000
+INSERT INTO t VALUES (3, 'xyz');
+ERROR HY000: Table 't' is read only
+# An ALTER that keeps the column is refused, so the index cannot be
+# dropped on its own, and the column cannot be converted while it keeps
+# the index.
+ALTER TABLE t2 DROP INDEX ci;
+ERROR HY000: Cannot alter table 't2': the type of column 'c' rejects its stored parameters. Drop the column or convert it to VARBINARY, or repair the extension
+ALTER TABLE t2 MODIFY c VARBINARY(8);
+ERROR HY000: Cannot convert column 'c' to a non-custom type: custom index 'ci' uses it. Drop the index in the same statement
+ALTER TABLE t2 MODIFY c VARBINARY(8), DROP INDEX ci;
+SHOW CREATE TABLE t2;
+Table	Create Table
+t2	CREATE TABLE `t2` (
+  `id` int NOT NULL,
+  `c` varbinary(8) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, HEX(c) FROM t2 ORDER BY id;
+id	HEX(c)
+1	6162630000000000
+2	68656C6C6F000000
+DROP TABLE t2;
+ALTER TABLE t3 DROP COLUMN c;
+SHOW CREATE TABLE t3;
+Table	Create Table
+t3	CREATE TABLE `t3` (
+  `id` int NOT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+DROP TABLE t3;
+#
+# The parameters resolve again.
+#
+# restart
+INSERT INTO t VALUES (3, 'xyz');
+SELECT id, c FROM t ORDER BY id;
+id	c
+1	abc
+2	hello
+3	xyz
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_index_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
