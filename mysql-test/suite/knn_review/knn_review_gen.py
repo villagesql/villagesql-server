@@ -41,6 +41,7 @@ KNOWN_ISSUES = {
     "delete/hnsw_purge_then_restart": "KNN-27 With HNSW, after purge a KNN query can return wrong rows or too few rows",
     "delete/hnsw_purge_locking_stress": "KNN-27 With HNSW, after purge a KNN query can return wrong rows or too few rows",
     "delete/hnsw_purge_again_after_restart": "KNN-31 Purge run again after a restart asserts on the custom index entry of a row that reused the slot",
+    "delete/purge_again_after_restart": "KNN-45 Purge run again after a restart asserts on the mapping B-tree record of a row that reused the column reference",
     "locking/hnsw_pk_update_lock_wait_rollback": "KNN-32 A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice",
     "delete/purge_reuse_primary_key": "KNN-35 Purge of a deleted row removes a new row that reused its primary key",
     "delete/hnsw_purge_after_rollback_reuse": "KNN-39 Rollback frees the vector of a deleted row whose delete purge has not processed",
@@ -2970,6 +2971,47 @@ t.sql("SET GLOBAL innodb_monitor_disable = 'purge_del_mark_records'")
 t.sql("SET GLOBAL innodb_monitor_reset = 'purge_del_mark_records'")
 MONITOR_DEFAULT = ["Warning\t1230\tDefault value is not defined for this set "
                    "option. Please specify correct counter or module name."]
+for var in ("enable", "disable", "reset"):
+    t.sql(f"SET GLOBAL innodb_monitor_{var} = default", warnings=MONITOR_DEFAULT)
+tests.append(t)
+
+t = T("delete", "purge_again_after_restart", """
+A row of a table with a custom index (vsql_knn_index_test kvec_l2) is deleted
+and purged, and a row inserted after it reuses its column store page. The
+server is killed before the purged undo log is truncated, so after the
+restart purge processes the delete again. It must leave the new row's mapping
+B-tree record alone: the restarted server keeps running, and the new row
+keeps its vector.""")
+t.raw(["--source include/have_debug.inc", ""])
+t.sql("SET GLOBAL innodb_monitor_enable = 'purge_del_mark_records'")
+t.sql("INSTALL EXTENSION vsql_knn_index_test")
+t.sql("CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR)")
+t.sql("CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2)")
+t.sql("INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[0,1,0,0]'), "
+      "(3, '[0,0,2,0]'), (4, '[1,1,0,0]'), (5, '[2.5,0,0,0]'), "
+      "(6, '[4,0,0,0]'), (7, '[0,0,0,3]'), (8, '[1,0,1.2,0]')")
+t.echo("Purge everything else first, so that the wait below sees row 4")
+t.raw(["--source include/villagesql/wait_innodb_history_purged.inc",
+       "--let $purged = `SELECT count FROM information_schema.innodb_metrics WHERE name = 'purge_del_mark_records'`"])
+t.sql("DELETE FROM t WHERE id = 4")
+t.sql("SET GLOBAL innodb_purge_run_now = ON")
+t.raw(["--let $wait_condition = SELECT count > $purged FROM information_schema.innodb_metrics WHERE name = 'purge_del_mark_records'",
+       "--source include/wait_condition.inc"])
+t.sql("SET GLOBAL innodb_purge_stop_now = ON")
+t.echo("Row 9 gets the page that purge freed for row 4")
+t.sql("INSERT INTO t VALUES (9, '[1,0,0,0.1]')")
+t.raw(*KILL_RESTART)
+t.echo("After the restart")
+t.raw(["--source include/villagesql/wait_innodb_history_purged.inc"])
+t.echo("Purged")
+t.sql("SELECT id, v FROM t ORDER BY id", header="id\tv",
+      rows=["1\t[1,0,0,0]", "2\t[0,1,0,0]", "3\t[0,0,2,0]",
+            "5\t[2.5,0,0,0]", "6\t[4,0,0,0]", "7\t[0,0,0,3]",
+            "8\t[1,0,1.2,0]", "9\t[1,0,0,0.1]"])
+t.sql("DROP TABLE t")
+t.sql("UNINSTALL EXTENSION vsql_knn_index_test")
+t.sql("SET GLOBAL innodb_monitor_disable = 'purge_del_mark_records'")
+t.sql("SET GLOBAL innodb_monitor_reset = 'purge_del_mark_records'")
 for var in ("enable", "disable", "reset"):
     t.sql(f"SET GLOBAL innodb_monitor_{var} = default", warnings=MONITOR_DEFAULT)
 tests.append(t)

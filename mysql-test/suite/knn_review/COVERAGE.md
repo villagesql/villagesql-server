@@ -48,6 +48,7 @@ whether it restarts the server, and the known issue it skips for.
 | hnsw_purge_then_restart | delete/hnsw_purge_restart with purge before the restart instead of after it. | HNSW | yes | yes | KNN-27 |
 | hnsw_stale_link | With an HNSW index (vsql-vector), no link in the graph points at a node slot or a vector slot that purge has freed, or that a later insert has reused for another node. | HNSW | yes |  |  |
 | multi_table_delete | A multi-table DELETE removes the rows it matched from KNN results. | test ext |  |  |  |
+| purge_again_after_restart | A row of a table with a custom index (vsql_knn_index_test kvec_l2) is deleted and purged, and a row inserted after it reuses its column store page. | test ext | yes | yes | KNN-45 |
 | purge_entries | After a committed DELETE or vector UPDATE is purged, the index holds one entry per row again: purge removes the entries of deleted rows and the old entries of updated vectors. | test ext |  |  |  |
 | purge_reuse_primary_key | Purge of a deleted row must not touch a new row with the same primary key, whether the insert commits or rolls back (column store, vsql_storage_test). | test ext | yes |  | KNN-35 |
 | purge_same_vector | Purge removes only the entries it should when a row is back at a vector it had before: a vector moved away and back, and a row deleted and inserted again with the same key and vector, each in separate transactions. | test ext |  |  |  |

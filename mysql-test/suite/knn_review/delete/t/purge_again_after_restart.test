@@ -34,8 +34,6 @@ DROP TABLE t;
 UNINSTALL EXTENSION vsql_knn_index_test;
 SET GLOBAL innodb_monitor_disable = 'purge_del_mark_records';
 SET GLOBAL innodb_monitor_reset = 'purge_del_mark_records';
---disable_warnings
 SET GLOBAL innodb_monitor_enable = default;
 SET GLOBAL innodb_monitor_disable = default;
 SET GLOBAL innodb_monitor_reset = default;
---enable_warnings
