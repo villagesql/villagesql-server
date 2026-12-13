@@ -54,7 +54,7 @@ not specific to them. Scope says where an issue is:
 | KNN-28 | Rollback at recovery of a prepared transaction that changed an HNSW index fails | Custom index | 🟢 fixed by #1656 | rollback/hnsw_recovery_prepared_rollback, hnsw_recovery_prepared_rollback_insert, hnsw_recovery_prepared_rollback_delete |
 | KNN-29 | After a restart, purge of HNSW entries deleted before it makes other rows unreachable | HNSW | 🟢 fixed on vsql-vector main | delete/hnsw_purge_restart |
 | KNN-30 | A KNN scan crashes on a prepared statement parameter that is not a valid SVECTOR | KNN scan | 🔴 open, fix in #1675 | select_correctness/hnsw_bad_query_param |
-| KNN-31 | Purge run again after a restart asserts on the custom index entry of a row that reused the slot | Custom index | 🔴 open | delete/hnsw_purge_again_after_restart |
+| KNN-31 | Purge run again after a restart asserts on the custom index entry of a row that reused the slot | Custom index | 🔴 open, fix in #1781 (indexes with an entry reference; the rest is KNN-45) | delete/hnsw_purge_again_after_restart |
 | KNN-32 | A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice | Column store | 🔴 open | locking/hnsw_pk_update_lock_wait_rollback, hnsw_pk_update_lock_wait_commit |
 | KNN-33 | A READ UNCOMMITTED read of a row being inserted fetches its column store value from an unset reference | Column store | 🔴 open | select_correctness/svector_read_uncommitted_insert |
 | KNN-34 | With an HNSW index, DISTINCT under a KNN ORDER BY ... LIMIT returns too few rows | HNSW | 🔴 open | select_correctness/hnsw_distinct_under_knn_limit |
@@ -66,6 +66,8 @@ not specific to them. Scope says where an issue is:
 | KNN-40 | A locking read of a record delete-marked by a committing transaction asserts in row_vers_find_matching (debug only) | Upstream InnoDB | 🔴 open | (villagesql/extension/vsql-knn-index-test innodb_commit_missing_history, on tomas/knn40-repro) |
 | KNN-41 | Recovery cannot roll back an insert killed before its column store write (row0undo.cc:437) | Custom index | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_recovery_rollback_empty_ref, on tomas/knn-review-on-deb23-main) |
 | KNN-42 | A READ UNCOMMITTED scan into the record buffer asserts on a row whose column store value is not written yet | Column store | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_read_uncommitted_record_buffer, on tomas/knn-review-on-deb23-main) |
+| KNN-44 | An insert that reuses a delete-marked record never frees the old column store value | Column store | 🔴 open, fix on tomas/knn-review-on-deb23-main | (villagesql/extension/vsql-storage-test storage_reuse_old_value, on tomas/knn-review-on-deb23-main) |
+| KNN-45 | Purge run again after a restart asserts on the mapping B-tree record of a row that reused the column reference (index without an entry reference) | Custom index | 🔴 open, fix on tomas/knn-review-on-deb23-main | (delete/purge_again_after_restart, on tomas/knn-review-on-deb23-main) |
 
 ## Not implemented yet
 
@@ -855,6 +857,15 @@ still not implemented on /40.
 
 ## KNN-31: Purge run again after a restart asserts on the custom index entry of a row that reused the slot
 
+- Fix in #1781 (Custom Index: Fix mapping B-tree purge): the lookup of the
+  mapping B-tree record in purge and rollback compares the primary key, and
+  skips a record of another row or one that is not delete-marked ("Skipped a
+  custom index entry ... belongs to another row"). With it,
+  delete/hnsw_purge_again_after_restart passes (tomas/knn-review-on-deb23-main,
+  debug build, 4 of 4 runs, also with a wait for all pending purge before the
+  DELETE so that the slot is surely reused). The test extension's kvec_l2_ref
+  index passes the same steps. The lookup runs only for an index with an entry
+  reference (REF_LOOKUP), so an index without one still asserts: KNN-45.
 - Still seen on main 589e7e43088 with vsql-vector main (eed4503): the same
   assertion in 5 of 6 runs of delete/hnsw_purge_again_after_restart.
 - Seen on: tomas/stress-knn-20261125 (main 4de59d0e772 with the /43 stack)
@@ -1311,3 +1322,69 @@ still not implemented on /40.
   UNCOMMITTED, `SELECT n, v FROM ru.r2 FORCE INDEX (k_g) WHERE g = 3`
   (index_next_same).
 - Expected: the scan returns every row but 6.
+
+## KNN-44: An insert that reuses a delete-marked record never frees the old column store value
+
+- Seen on: tomas/knn-review-on-deb23-main, release build, with the test
+  extensions' column store free list. Found by pstress (reuse workload): the
+  ru tables grew by GB per server life with purge caught up. A transaction
+  that deletes a row and inserts the same primary key again leaks about one
+  column store page per round.
+- Cause: the insert reuses the delete-marked clustered record
+  (row_ins_clust_index_entry_by_modify). It builds the update with
+  row_upd_build_difference_binary, which leaves upd_t::update_extended false;
+  only calc_row_difference in ha_innodb.cc sets it. The undo record then has
+  no TRX_UNDO_UPD_EXTERN, trx_purge_get_next_rec skips it, and
+  Custom_column::purge_updated never runs for the old value. The purge of the
+  DELETE does not free it either.
+- Not seen when the DELETE and the INSERT are in two transactions: the first
+  record of an undo log is always parsed, so purge_updated runs.
+- Repro: villagesql/extension/vsql-storage-test storage_reuse_old_value
+  (STORED_INT), and vector_reuse_old_value in vsql-vector (SVECTOR(1024), on
+  deb/hnsw_index/12, uncommitted). Each runs two batches of 500 rounds with
+  purge stopped, then purge, and checks that the tablespace does not grow in
+  the second batch. Both fail without a fix. pstress/run/cs-reuse-leak has a
+  script.
+- Expected: purge frees the old value; the tablespace stops growing.
+- Fix (on tomas/knn-review-on-deb23-main): set update_extended in
+  row_ins_clust_index_entry_by_modify when the update changes a column stored
+  by an extension. Purge already handles TRX_UNDO_UPD_DEL_REC. With that, both
+  tests pass, and in the pstress reuse workload (release, 23 trials) the
+  tables level off at 30 to 90 MB per server life.
+
+## KNN-45: Purge run again after a restart asserts on the mapping B-tree record of a row that reused the column reference (index without an entry reference)
+
+- Seen on: tomas/knn-review-on-deb23-main (with #1781's fix), debug and
+  release builds, vsql_knn_index_test kvec_l2 index (HAS_ROW_REF, no
+  REF_LOOKUP). Found by pstress (reuse workload, kill -9 restarts) on ru.r3
+  index iv: debug asserted at row0purge.cc:552 in 2 of 8 trials; release
+  logged `tried to purge non-delete-marked record in index iv` 110 times in
+  55 trials and skipped the entry.
+- The test extension hits it only since its column store reuses freed pages
+  (a free list, also on tomas/knn-review-on-deb23-main).
+- Cause: the rest of KNN-31. #1781 compares the primary key in the mapping
+  B-tree lookup of Custom_index::purge, which runs only when the index has an
+  entry reference (needs_mapping_key). An index without one has a mapping
+  B-tree of (column reference, primary key). Purge removes its record through
+  row_purge_remove_sec_if_poss, which searches on the column reference alone
+  (n_cmp=1). After a restart, purge processes a delete again whose column
+  reference now belongs to a new row, finds the new row's record, which is
+  not delete-marked, and asserts.
+- Repro: delete/purge_again_after_restart. kvec_l2 index on 8 rows; wait
+  until all pending purge is done; DELETE row 4 and run purge until it has
+  processed the delete (row 4's page goes on the free list); stop purge;
+  INSERT row 9 (gets row 4's page); kill and restart. Asserts every run (8 of
+  8): tuple (0x0a, pk 4), record (0x0a, pk 9). The same steps with
+  kvec_l2_ref pass.
+- Expected: purge leaves the new row's record alone, as it does for an index
+  with an entry reference.
+- Fix (on tomas/knn-review-on-deb23-main, on top of #1781): in
+  Custom_index::purge, run the mapping B-tree lookup for every index with a
+  mapping B-tree (has_mapping_btree), not only one with an entry reference,
+  and read the entry reference in lookup_key_ref only when the index has one.
+  Rollback (Custom_index::rollback) has the same needs_mapping_key guard; not
+  changed or tested.
+- With the fix: the repro passes, and the pstress reuse workload with DDL ran
+  40 trials on release and 40 on debug with no assert and no
+  non-delete-marked errors. Those runs never logged the skip, so they did not
+  reach this case.
