@@ -199,6 +199,16 @@ static bool row_purge_reposition_pcur(
     if (err != DB_SUCCESS) {
       return false;
     }
+
+    // VillageSQL: Stop purge after it freed the extended values of the record
+    // and before it latches the record again to remove it.
+    DBUG_EXECUTE_IF("villagesql_purge_clust_after_free", {
+      const char act[] =
+          "now SIGNAL purge_clust_freed WAIT_FOR purge_clust_freed_go";
+      assert(opt_debug_sync_timeout > 0);
+      assert(!debug_sync_set_action(current_thd, STRING_WITH_LEN(act)));
+    });
+
     mtr_start(&mtr);
 
     if (!row_purge_reposition_pcur(mode, node, &mtr)) {
@@ -1169,8 +1179,9 @@ try_again:
                                 : node->trx_id;
     // Remove old version, if updated extended columns.
     using villagesql::innodb::Custom_column;
-    dberr_t error =
-        Custom_column::purge_updated(node->table, purge_trx_id, node->update);
+    dberr_t error = Custom_column::purge_updated(
+        node->table, purge_trx_id, node->update,
+        node->rec_type == TRX_UNDO_UPD_DEL_REC);
     ut_ad(error == DB_SUCCESS);
     // We don't assert purge failure in extended storage. Error is already
     // logged.

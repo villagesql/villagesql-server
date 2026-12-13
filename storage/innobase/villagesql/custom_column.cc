@@ -1052,7 +1052,8 @@ static bool purge_skip_indexed(const dict_table_t *table, const dict_col_t *col,
 }
 
 dberr_t Custom_column::purge_updated(const dict_table_t *table, trx_id_t trx_id,
-                                     const upd_t *upd) {
+                                     const upd_t *upd,
+                                     bool reused_del_marked) {
   if (!table->has_extended_storage) {
     return DB_SUCCESS;
   }
@@ -1075,9 +1076,11 @@ dberr_t Custom_column::purge_updated(const dict_table_t *table, trx_id_t trx_id,
 
     Custom_column::Ref ref_val = data_field->get_extended_ref();
     // Extended reference is empty. The extended column data is not inserted
-    // yet or is already freed. This is not expected in purge flow but we
-    // ignore in release mode.
-    ut_ad(ref_val != Custom_column::EMPTY_REF);
+    // yet or is already freed. A reused delete marked record has an empty
+    // reference if purge of its delete freed the data before the record was
+    // reused. Otherwise this is not expected in purge flow but we ignore in
+    // release mode.
+    ut_ad(reused_del_marked || ref_val != Custom_column::EMPTY_REF);
     if (ref_val == Custom_column::EMPTY_REF) {
       continue;
     }

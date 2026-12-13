@@ -1,0 +1,44 @@
+# An update of the primary key moves a row onto a delete-marked record after
+# purge freed the record's extended value and before purge removed the record.
+#
+# Purge of the DELETE frees the value, writes an empty reference into the
+# record, and commits. It then latches the record again to remove it. The
+# update inserts the moved row by turning the delete-marked record into it, so
+# the old value in its undo record is the empty reference. Purge of that undo
+# record must skip the empty reference.
+#
+# An INSERT in the same window does not put the column in its undo record: the
+# new reference is still empty when the update vector is built, so it is equal
+# to the old one.
+#
+# Found by pstress (vsql_reuse workload): the debug server asserted
+# ref_val != EMPTY_REF in Custom_column::purge_updated.
+#
+# Expected: purge finishes, and row 1 has the value of row 2.
+
+--source include/have_debug.inc
+--source include/have_debug_sync.inc
+
+INSTALL EXTENSION vsql_storage_test;
+
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) ENGINE=InnoDB;
+INSERT INTO t1 VALUES (1, '5'), (2, '6');
+--source include/wait_innodb_all_purged.inc
+
+SET GLOBAL innodb_purge_stop_now = ON;
+DELETE FROM t1 WHERE id = 1;
+--echo # Purge frees the value of row 1 and stops before it removes the record
+SET GLOBAL debug = '+d,villagesql_purge_clust_after_free';
+SET GLOBAL innodb_purge_run_now = ON;
+SET DEBUG_SYNC = 'now WAIT_FOR purge_clust_freed';
+SET GLOBAL debug = '-d,villagesql_purge_clust_after_free';
+--echo # Row 2 moves onto the delete-marked record of row 1
+UPDATE t1 SET id = 1 WHERE id = 2;
+SET DEBUG_SYNC = 'now SIGNAL purge_clust_freed_go';
+--source include/wait_innodb_all_purged.inc
+SET DEBUG_SYNC = 'RESET';
+
+SELECT id, n FROM t1 ORDER BY id;
+
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_storage_test;

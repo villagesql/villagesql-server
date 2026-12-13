@@ -304,9 +304,10 @@ class Custom_column {
   // @param table The table.
   // @param trx_id The transaction ID that created the new version.
   // @param upd The update vector containing the old data references.
+  // @param reused_del_marked True if the update reused a delete marked record.
   // @return DB_SUCCESS or an error code.
   static dberr_t purge_updated(const dict_table_t *table, trx_id_t trx_id,
-                               const upd_t *upd);
+                               const upd_t *upd, bool reused_del_marked);
 
   // Fetches the data for a single extended column.
   // @param table The table.
