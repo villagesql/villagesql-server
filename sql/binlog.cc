@@ -1,4 +1,5 @@
 /* Copyright (c) 2009, 2026, Oracle and/or its affiliates.
+   Copyright (c) 2026 VillageSQL Contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -147,6 +148,7 @@
 #include "sql_partition.h"
 #include "string_with_len.h"
 #include "thr_lock.h"
+#include "villagesql/sql/util.h"
 
 class Item;
 
@@ -10409,6 +10411,11 @@ int THD::decide_logging_format(Table_ref *tables) {
     if (is_write &&
         !get_transaction()->xid_state()->has_state(XID_STATE::XA_NOTR))
       lex->set_stmt_unsafe(LEX::BINLOG_STMT_UNSAFE_XA);
+
+    // VillageSQL: a write that uses custom type columns is logged as rows.
+    if (is_write && villagesql::RequireRowBinlogForCustomColumns(
+                        this, tables, &flags_write_all_set))
+      return -1;
 
     DBUG_EXECUTE_IF("make_stmt_only_engines",
                     { flags_write_all_set = HA_BINLOG_STMT_CAPABLE; };);

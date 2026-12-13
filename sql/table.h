@@ -842,6 +842,10 @@ struct TABLE_SHARE {
   // columns live only in the session-local metadata map.
   bool is_user_tmp_table{false};
 
+  // VillageSQL: true when at least one column has a custom type. Set while the
+  // columns are filled, in MaybeInjectCustomType.
+  bool has_custom_columns{false};
+
   /**
     Only for internal temporary tables.
     Count of TABLEs (having this TABLE_SHARE) which have a "handler"
