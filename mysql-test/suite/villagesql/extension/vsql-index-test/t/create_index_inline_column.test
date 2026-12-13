@@ -14,7 +14,6 @@
 call mtr.add_suppression("requires column storage for key column");
 --enable_query_log
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 
 CREATE TABLE t_empty (id INT PRIMARY KEY, a dummy_type_inline);
@@ -51,5 +50,3 @@ SHOW CREATE TABLE t_stored;
 
 DROP TABLE t_empty, t_full, t_stored;
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

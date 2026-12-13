@@ -6,7 +6,6 @@
 # forces it). Keys on such a value are refused; see
 # storage_unsupported_keys.test.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 
 INSTALL EXTENSION vsql_storage_test;
 
@@ -67,5 +66,3 @@ DROP TABLE t1, t2;
 
 UNINSTALL EXTENSION vsql_storage_test;
 
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

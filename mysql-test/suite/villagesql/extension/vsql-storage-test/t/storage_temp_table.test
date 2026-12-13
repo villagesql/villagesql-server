@@ -5,7 +5,6 @@
 # DROP, and implicit drop at disconnect. The column store lives in the
 # session temporary tablespace, so its pages are written without redo.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 
 INSTALL EXTENSION vsql_storage_test;
 
@@ -102,5 +101,3 @@ DROP TABLE base;
 
 UNINSTALL EXTENSION vsql_storage_test;
 
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

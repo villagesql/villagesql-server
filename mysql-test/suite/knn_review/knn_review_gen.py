@@ -3130,7 +3130,6 @@ PURGE_REUSE_TEST = """
 --source include/have_debug.inc
 --source include/have_debug_sync.inc
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_storage_test;
 
 --let $rollback = 0
@@ -3180,11 +3179,8 @@ while ($rollback < 2) {
 }
 
 UNINSTALL EXTENSION vsql_storage_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
 """
 PURGE_REUSE_RESULT = """
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_storage_test;
 #
 # Insert committed: 0, rolled back: 1. Now 0
@@ -3268,8 +3264,6 @@ Table\tOp\tMsg_type\tMsg_text
 test.t1\tcheck\tstatus\tOK
 DROP TABLE t1;
 UNINSTALL EXTENSION vsql_storage_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
 """
 
 t = T("delete", "purge_reuse_primary_key", """

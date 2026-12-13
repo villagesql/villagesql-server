@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_storage_test;
 #
 # DML on a temporary table with one column-store column
@@ -123,5 +122,3 @@ id	n
 2	2
 DROP TABLE base;
 UNINSTALL EXTENSION vsql_storage_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

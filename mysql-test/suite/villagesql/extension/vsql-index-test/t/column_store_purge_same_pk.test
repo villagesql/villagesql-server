@@ -9,7 +9,6 @@
 --source include/have_debug.inc
 --source include/have_debug_sync.inc
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_storage_test;
 
 --let $rollback = 0
@@ -111,5 +110,3 @@ CHECK TABLE t1;
 DROP TABLE t1;
 
 UNINSTALL EXTENSION vsql_storage_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

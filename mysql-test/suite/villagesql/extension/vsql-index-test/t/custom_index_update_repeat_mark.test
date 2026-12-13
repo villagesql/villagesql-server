@@ -11,7 +11,6 @@
 #
 # Needs kvec_repeat_mark_count() in the vsql_knn_index_test extension.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 
 INSTALL EXTENSION vsql_knn_index_test;
 
@@ -79,5 +78,3 @@ while ($kind < 2) {
 }
 
 UNINSTALL EXTENSION vsql_knn_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

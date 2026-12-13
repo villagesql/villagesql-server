@@ -6,7 +6,6 @@
 # as at READ COMMITTED, but READ UNCOMMITTED reads each row at its newest
 # version. The result must not mix the two.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 
 INSTALL EXTENSION vsql_knn_index_test;
 CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
@@ -75,5 +74,3 @@ ROLLBACK;
 SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_knn_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -4,7 +4,6 @@
 # operations) in memory and on disk (big_tables=ON), and ordinary indexes on
 # base and temporary tables.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 
 INSTALL EXTENSION vsql_storage_test;
 
@@ -65,5 +64,3 @@ DROP TABLE t1, t2;
 
 UNINSTALL EXTENSION vsql_storage_test;
 
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

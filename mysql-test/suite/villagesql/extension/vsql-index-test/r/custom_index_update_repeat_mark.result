@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_knn_index_test;
 #
 # Index kvec_l2
@@ -107,5 +106,3 @@ id
 2
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_knn_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

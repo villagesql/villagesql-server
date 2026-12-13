@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_storage_test;
 CREATE TABLE t1 (id INT PRIMARY KEY, grp INT, n STORED_INT);
 INSERT INTO t1 VALUES
@@ -47,5 +46,3 @@ CREATE TEMPORARY TABLE t3 (id INT PRIMARY KEY, n STORED_INT, KEY (n));
 ERROR HY000: InnoDB: Indexing for types with column storage is supported only with custom index.
 DROP TABLE t1, t2;
 UNINSTALL EXTENSION vsql_storage_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

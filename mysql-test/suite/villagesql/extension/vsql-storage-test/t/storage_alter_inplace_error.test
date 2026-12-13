@@ -8,7 +8,6 @@
 # only InnoDB can stop it. Each failed ALTER must leave the table definition and
 # the data unchanged.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 
 --echo # Install extension
 INSTALL EXTENSION vsql_storage_test;
@@ -65,5 +64,3 @@ DROP TABLE t1, t2;
 --echo # Uninstall extension
 UNINSTALL EXTENSION vsql_storage_test;
 
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

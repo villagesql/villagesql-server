@@ -1,5 +1,4 @@
 # restart
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_storage_test;
 CREATE TABLESPACE ts1 ADD DATAFILE 'ts1.ibd';
 # The DDL log is empty
@@ -104,5 +103,3 @@ test.t1	check	status	OK
 DROP TABLE t1;
 DROP TABLESPACE ts1;
 UNINSTALL EXTENSION vsql_storage_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

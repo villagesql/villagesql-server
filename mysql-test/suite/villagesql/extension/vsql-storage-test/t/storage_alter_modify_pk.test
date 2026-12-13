@@ -3,7 +3,6 @@
 # column store of the new table is filled while no bulk B-tree loader is active
 # on its tablespace.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_storage_test;
 
 CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT, k INT) ENGINE=InnoDB;
@@ -30,5 +29,3 @@ SELECT id, n, k FROM t1 ORDER BY k;
 DROP TABLE t1;
 
 UNINSTALL EXTENSION vsql_storage_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
