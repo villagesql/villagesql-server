@@ -1,0 +1,31 @@
+SET GLOBAL innodb_monitor_enable = 'purge_del_mark_records';
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[0,1,0,0]'), (3, '[0,0,2,0]'), (4, '[1,1,0,0]'), (5, '[2.5,0,0,0]'), (6, '[4,0,0,0]'), (7, '[0,0,0,3]'), (8, '[1,0,1.2,0]');
+# Purge everything else first, so that the wait below sees row 4
+DELETE FROM t WHERE id = 4;
+SET GLOBAL innodb_purge_run_now = ON;
+SET GLOBAL innodb_purge_stop_now = ON;
+# Row 9 gets the page that purge freed for row 4
+INSERT INTO t VALUES (9, '[1,0,0,0.1]');
+# Kill and restart
+# After the restart
+# Purged
+SELECT id, v FROM t ORDER BY id;
+id	v
+1	[1,0,0,0]
+2	[0,1,0,0]
+3	[0,0,2,0]
+5	[2.5,0,0,0]
+6	[4,0,0,0]
+7	[0,0,0,3]
+8	[1,0,1.2,0]
+9	[1,0,0,0.1]
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
+SET GLOBAL innodb_monitor_disable = 'purge_del_mark_records';
+SET GLOBAL innodb_monitor_reset = 'purge_del_mark_records';
+SET GLOBAL innodb_monitor_enable = default;
+SET GLOBAL innodb_monitor_disable = default;
+SET GLOBAL innodb_monitor_reset = default;

@@ -1252,7 +1252,8 @@ dberr_t Custom_index::mark_delete(dict_index_t *index, trx_id_t trx_id,
 // Looks up the entry reference of an index entry in the mapping B-tree. The
 // record is searched by the key columns only. It is considered found only if
 // the primary key fields that follow the key columns are equal to the entry's.
-// The caller decides what to do with the delete mark of the record.
+// The caller decides what to do with the delete mark of the record. key_ref is
+// left unchanged for an index without an entry reference.
 // @param[out] found false if the mapping B-tree has no matching record
 // @param[out] delete_marked the delete mark of the found record
 static void lookup_key_ref(dict_index_t *index, const dtuple_t *entry,
@@ -1303,7 +1304,9 @@ static void lookup_key_ref(dict_index_t *index, const dtuple_t *entry,
         break;
       }
     }
-    if (*found) *key_ref = read_key_ref(index, rec, offsets);
+    if (*found && Custom_index::needs_mapping_key(index)) {
+      *key_ref = read_key_ref(index, rec, offsets);
+    }
     if (heap != nullptr) mem_heap_free(heap);
   }
   pcur.close();
@@ -1406,7 +1409,7 @@ dberr_t Custom_index::purge(dict_index_t *index, purge_node_t *node,
   }
 
   KeyRef key_ref = EMPTY_KEY_REF;
-  if (needs_mapping_key(index)) {
+  if (index->has_mapping_btree()) {
     // No matching mapping record means the entry was already purged, or the
     // record belongs to another entry. Either way the mapping B-tree record
     // must not be purged. No page latch of the mapping B-tree is held after

@@ -1,0 +1,41 @@
+# A row of a table with a custom index (vsql_knn_index_test kvec_l2) is deleted
+# and purged, and a row inserted after it reuses its column store page. The
+# server is killed before the purged undo log is truncated, so after the
+# restart purge processes the delete again. It must leave the new row's mapping
+# B-tree record alone: the restarted server keeps running, and the new row
+# keeps its vector.
+
+--let $knn_issue = KNN-45 Purge run again after a restart asserts on the mapping B-tree record of a row that reused the column reference
+--source suite/knn_review/include/known_issue.inc
+
+--source include/have_debug.inc
+
+SET GLOBAL innodb_monitor_enable = 'purge_del_mark_records';
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[0,1,0,0]'), (3, '[0,0,2,0]'), (4, '[1,1,0,0]'), (5, '[2.5,0,0,0]'), (6, '[4,0,0,0]'), (7, '[0,0,0,3]'), (8, '[1,0,1.2,0]');
+--echo # Purge everything else first, so that the wait below sees row 4
+--source include/villagesql/wait_innodb_history_purged.inc
+--let $purged = `SELECT count FROM information_schema.innodb_metrics WHERE name = 'purge_del_mark_records'`
+DELETE FROM t WHERE id = 4;
+SET GLOBAL innodb_purge_run_now = ON;
+--let $wait_condition = SELECT count > $purged FROM information_schema.innodb_metrics WHERE name = 'purge_del_mark_records'
+--source include/wait_condition.inc
+SET GLOBAL innodb_purge_stop_now = ON;
+--echo # Row 9 gets the page that purge freed for row 4
+INSERT INTO t VALUES (9, '[1,0,0,0.1]');
+--source include/kill_and_restart_mysqld.inc
+--echo # After the restart
+--source include/villagesql/wait_innodb_history_purged.inc
+--echo # Purged
+SELECT id, v FROM t ORDER BY id;
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
+SET GLOBAL innodb_monitor_disable = 'purge_del_mark_records';
+SET GLOBAL innodb_monitor_reset = 'purge_del_mark_records';
+--disable_warnings
+SET GLOBAL innodb_monitor_enable = default;
+SET GLOBAL innodb_monitor_disable = default;
+SET GLOBAL innodb_monitor_reset = default;
+--enable_warnings
