@@ -3325,6 +3325,75 @@ t.sql("DROP TABLE t")
 t.sql("UNINSTALL EXTENSION vsql_vector")
 tests.append(t)
 
+# The failed build and the page reuse are as in
+# villagesql/extension/vsql-knn-index-test knn_create_index_failed_purge, with
+# a REF_LOOKUP index type.
+REF_D = "vsql_knn_index_test.kvec_l2_ref_distance"
+GENERIC_ERR = ("ER_VILLAGESQL_GENERIC_ERROR",
+               "ERROR HY000: InnoDB: Custom type operation failed. "
+               "See server error log for details.")
+t = T("ddl", "failed_build_ref_rollback", """
+Rollback of an insert and of a delete leaves alone a REF_LOOKUP custom index
+whose CREATE INDEX failed while another connection had the table open. Such an
+index stays in the dictionary cache until it can be dropped, and its mapping
+B-tree pages are already free and reused by new rows. Rollback must not
+search that mapping B-tree for the entry reference.""")
+t.raw(["--source include/have_debug.inc",
+       "--source include/have_debug_sync.inc", ""])
+t.sql("INSTALL EXTENSION vsql_knn_index_test")
+t.sql("CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR)")
+t.sql("INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), "
+      "(3, '[4,0,0,0]')")
+t.raw(["--connect (con1, localhost, root,,)", "--connection default"])
+t.echo("The build fails on the third row, with a reader on the table")
+t.sql("SET SESSION debug = '+d,custom_index_build_insert_fail'")
+t.sql("SET DEBUG_SYNC = 'innodb_inplace_alter_table_enter "
+      "SIGNAL alter_started WAIT_FOR resume_alter'")
+t.sql("SET DEBUG_SYNC = 'merge_drop_index_after_abort SIGNAL lazy_drop'")
+create = ("CREATE INDEX idx_v ON t (v kvec_profile_l2_ref) "
+          "USING EXTENDED(vsql_knn_index_test.kvec_l2_ref)")
+t.raw([f"--send {create}"], [create + ";"])
+t.raw(["", "--connection con1"])
+t.sql("SET DEBUG_SYNC = 'now WAIT_FOR alter_started'")
+t.sql("SELECT COUNT(*) FROM t", rows=["3"], header="COUNT(*)")
+t.sql("SET DEBUG_SYNC = 'now SIGNAL resume_alter'")
+t.raw(["", "--connection default", f"--error {GENERIC_ERR[0]}", "--reap"],
+      [GENERIC_ERR[1]])
+t.sql("SET SESSION debug = '-d,custom_index_build_insert_fail'")
+t.echo("The failed index was left in the cache to be dropped later")
+t.sql("SET DEBUG_SYNC = 'now WAIT_FOR lazy_drop TIMEOUT 1'")
+t.sql("SET DEBUG_SYNC = 'RESET'")
+t.echo("New rows reuse the pages of the failed index")
+t.raw(["--let $off= 10",
+       "while ($off <= 5120)",
+       "{",
+       "  --disable_query_log",
+       "  --eval INSERT INTO t SELECT id + $off, v FROM t",
+       "  --enable_query_log",
+       "  --let $off= `SELECT $off * 2`",
+       "}"])
+t.sql("SELECT COUNT(*) FROM t", rows=["3072"], header="COUNT(*)")
+t.echo("Rollback of an insert")
+t.sql("START TRANSACTION")
+t.sql("INSERT INTO t VALUES (20000, '[5,0,0,0]')")
+t.sql("ROLLBACK")
+t.echo("Rollback of a delete")
+t.sql("START TRANSACTION")
+t.sql("DELETE FROM t WHERE id = 1")
+t.sql("ROLLBACK")
+t.sql("SELECT COUNT(*) FROM t", rows=["3072"], header="COUNT(*)")
+t.raw(["--disconnect con1"])
+t.sql("CHECK TABLE t", rows=["test.t\tcheck\tstatus\tOK"],
+      header="Table\tOp\tMsg_type\tMsg_text")
+t.echo("Retry succeeds")
+t.sql("DELETE FROM t WHERE id > 3")
+t.sql(create)
+t.sql(f"SELECT id FROM t ORDER BY {REF_D}(v, '[0,0,0,0]') LIMIT 10",
+      rows=["1", "2", "3"])
+t.sql("DROP TABLE t")
+t.sql("UNINSTALL EXTENSION vsql_knn_index_test")
+tests.append(t)
+
 
 for t in tests:
     t.write()

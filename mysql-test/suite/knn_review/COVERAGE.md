@@ -15,6 +15,7 @@ whether it restarts the server, and the known issue it skips for.
 | drop_index | After DROP INDEX the same KNN query still answers, sorted. | test ext |  |  |  |
 | drop_index_entries | DROP INDEX releases the entries of the KNN index: the extension's entry count returns to what it was before the index was built. | test ext |  |  |  |
 | drop_table_entries | DROP TABLE releases the entries of the table's KNN index, including entries of deleted and updated rows not purged yet: the extension's entry count is the same before CREATE TABLE and after DROP TABLE. | test ext |  |  | KNN-20 |
+| failed_build_ref_rollback | Rollback of an insert and of a delete leaves alone a REF_LOOKUP custom index whose CREATE INDEX failed while another connection had the table open. | test ext | yes |  |  |
 | instant_ddl | ALTER TABLE operations that do not rebuild the table (instant ADD and DROP COLUMN, RENAME COLUMN, an in-place secondary index) leave the KNN index working, also for rows written after them. | test ext |  |  |  |
 | primary_key_change | Changing the primary key of a table with a custom index is refused, and the index keeps working. | test ext |  |  | NYI-4 |
 | recreate_index | An index dropped and created again on the populated table is complete and usable. | test ext |  |  | NYI-4 |

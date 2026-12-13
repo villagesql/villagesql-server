@@ -1,0 +1,46 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[4,0,0,0]');
+# The build fails on the third row, with a reader on the table
+SET SESSION debug = '+d,custom_index_build_insert_fail';
+SET DEBUG_SYNC = 'innodb_inplace_alter_table_enter SIGNAL alter_started WAIT_FOR resume_alter';
+SET DEBUG_SYNC = 'merge_drop_index_after_abort SIGNAL lazy_drop';
+CREATE INDEX idx_v ON t (v kvec_profile_l2_ref) USING EXTENDED(vsql_knn_index_test.kvec_l2_ref);
+SET DEBUG_SYNC = 'now WAIT_FOR alter_started';
+SELECT COUNT(*) FROM t;
+COUNT(*)
+3
+SET DEBUG_SYNC = 'now SIGNAL resume_alter';
+ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+SET SESSION debug = '-d,custom_index_build_insert_fail';
+# The failed index was left in the cache to be dropped later
+SET DEBUG_SYNC = 'now WAIT_FOR lazy_drop TIMEOUT 1';
+SET DEBUG_SYNC = 'RESET';
+# New rows reuse the pages of the failed index
+SELECT COUNT(*) FROM t;
+COUNT(*)
+3072
+# Rollback of an insert
+START TRANSACTION;
+INSERT INTO t VALUES (20000, '[5,0,0,0]');
+ROLLBACK;
+# Rollback of a delete
+START TRANSACTION;
+DELETE FROM t WHERE id = 1;
+ROLLBACK;
+SELECT COUNT(*) FROM t;
+COUNT(*)
+3072
+CHECK TABLE t;
+Table	Op	Msg_type	Msg_text
+test.t	check	status	OK
+# Retry succeeds
+DELETE FROM t WHERE id > 3;
+CREATE INDEX idx_v ON t (v kvec_profile_l2_ref) USING EXTENDED(vsql_knn_index_test.kvec_l2_ref);
+SELECT id FROM t ORDER BY vsql_knn_index_test.kvec_l2_ref_distance(v, '[0,0,0,0]') LIMIT 10;
+id
+1
+2
+3
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
