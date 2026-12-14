@@ -45,9 +45,9 @@ bool LookupTypeForInference(std::string_view extension_name,
   TypeDescriptorKeyPrefix prefix{std::string(type_name),
                                  std::string(extension_name)};
 
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
   std::vector<const TypeDescriptor *> results =
-      vclient.type_descriptors().get_prefix_committed(prefix);
+      guard.type_descriptors().get_prefix_committed(prefix);
   if (results.size() != 1) return true;
   out->is_parameterized = results[0]->is_parameterized();
   out->max_persisted_length = results[0]->max_persisted_length();

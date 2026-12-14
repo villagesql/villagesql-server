@@ -1007,10 +1007,10 @@ static bool extension_matches_on_disk(THD *thd, const std::string &name,
 
 std::string serialize_installed_extensions() {
   VictionaryClient &victionary = VictionaryClient::instance();
-  auto lock_guard = victionary.get_read_lock();
+  auto guard = victionary.get_read_guard();
 
   std::vector<const ExtensionEntry *> all =
-      victionary.extensions().get_all_committed();
+      guard.extensions().get_all_committed();
   if (all.empty()) return "";
 
   const std::string server_version = GetBuildVersion().to_string();
@@ -1101,12 +1101,11 @@ bool validate_cloned_extensions(THD *thd, const std::string &payload,
   return false;
 }
 
-static bool load_one_extension(THD *thd, const std::string &extension_name,
+static bool load_one_extension(const VictionaryWriteGuard &guard, THD *thd,
+                               const std::string &extension_name,
                                const std::string &expected_version,
                                const std::string &sha256,
                                ExtensionRegistration *registration) {
-  VictionaryClient &victionary = VictionaryClient::instance();
-
   // Validate extension: load manifest and check version matches.
   // Prefer {name}-{version}.veb if present; fall back to {name}.veb.
   std::string veb_version =
@@ -1180,11 +1179,10 @@ static bool load_one_extension(THD *thd, const std::string &extension_name,
   // and a failure part way leaves some of those marks uncommitted. Discard
   // them before unloading. Every extension loads in the same startup
   // transaction, so only the marks made after this savepoint are discarded.
-  const VictionaryClient::Savepoint savepoint =
-      victionary.savepoint_all_tables(thd);
-  auto unload_guard = create_scope_guard([thd, registration, &victionary,
+  const VictionaryClient::Savepoint savepoint = guard.savepoint_all_tables(thd);
+  auto unload_guard = create_scope_guard([thd, registration, &guard,
                                           &savepoint]() {
-    victionary.rollback_all_tables_to(thd, savepoint);
+    guard.rollback_all_tables_to(thd, savepoint);
     unload_vef_extension(
         {.reason = villagesql::services::UnloadReason::kShutdown, .thd = thd},
         *registration);
@@ -1209,9 +1207,10 @@ static bool load_one_extension(THD *thd, const std::string &extension_name,
     return true;
   }
 
-  if (register_preview_capabilities(*thd, std::move(*preview), *validated,
-                                    reg_error) ||
-      register_validated_extension(*thd, std::move(*validated), reg_error)) {
+  if (register_preview_capabilities(guard, *thd, std::move(*preview),
+                                    *validated, reg_error) ||
+      register_validated_extension(guard, *thd, std::move(*validated),
+                                   reg_error)) {
     LogVSQL(ERROR_LEVEL, "Failed to register extension '%s': %s",
             extension_name.c_str(), reg_error.c_str());
     return true;
@@ -1220,7 +1219,7 @@ static bool load_one_extension(THD *thd, const std::string &extension_name,
   // Build the descriptor's registration by copy: `*registration` keeps its own
   // copy so it is unloaded by the caller on success or unload_guard on failure.
   ExtensionRegistration desc_reg = *registration;
-  if (victionary.extension_descriptors().MarkForInsertion(
+  if (guard.extension_descriptors().MarkForInsertion(
           *thd, ExtensionDescriptor(
                     ExtensionDescriptorKey(extension_name, expected_version),
                     std::move(desc_reg)))) {
@@ -1283,11 +1282,11 @@ bool load_installed_extensions(THD *thd) {
   std::vector<PendingApplyToPersist> pending_applies_to_persist;
 
   {
-    auto lock_guard = victionary.get_write_lock();
+    auto guard = victionary.get_write_guard();
 
     // Get all committed extensions from cache
     std::vector<const ExtensionEntry *> all_extensions =
-        victionary.extensions().get_all_committed();
+        guard.extensions().get_all_committed();
 
     row_count = all_extensions.size();
 
@@ -1393,7 +1392,7 @@ bool load_installed_extensions(THD *thd) {
           // which is stronger than the read lock the helper requires.
           villagesql::veb::UpdatePreCheckInput input;
           villagesql::veb::BuildUpdatePreCheckSnapshot(
-              victionary, extension_name, expected_version, target_version,
+              guard, extension_name, expected_version, target_version,
               std::move(target_so_path), &input);
           const villagesql::veb::UpdatePreCheckResult result =
               villagesql::veb::RunUpdatePreCheck(input);
@@ -1431,8 +1430,8 @@ bool load_installed_extensions(THD *thd) {
       }
 
       ExtensionRegistration registration;
-      if (load_one_extension(thd, extension_name, version_to_load, sha_to_load,
-                             &registration)) {
+      if (load_one_extension(guard, thd, extension_name, version_to_load,
+                             sha_to_load, &registration)) {
         // If we were trying to apply a pending update and the target .so
         // failed to load, roll back to the current version: pop the apply
         // record, add a failure record with the load-failure reason, and
@@ -1456,8 +1455,8 @@ bool load_installed_extensions(THD *thd) {
           updated.MarkFailed("Target .so failed to load at restart");
           pending_failures_to_persist.push_back(
               {entry->key(), std::move(updated), expected_version, sha256});
-          if (load_one_extension(thd, extension_name, expected_version, sha256,
-                                 &registration)) {
+          if (load_one_extension(guard, thd, extension_name, expected_version,
+                                 sha256, &registration)) {
             return true;
           }
         } else {
@@ -1552,7 +1551,7 @@ bool load_installed_extensions(THD *thd) {
         // Hold the victionary write lock only for the in-memory mark step;
         // write_all_uncommitted_entries below takes a read lock internally
         // and the rwlock is not reentrant.
-        auto write_lock = victionary.get_write_lock();
+        auto guard = victionary.get_write_guard();
 
         // Failures: rewrite the extensions row with a MarkFailed pending
         // action. Version + sha stay at the current values.
@@ -1561,8 +1560,8 @@ bool load_installed_extensions(THD *thd) {
                                  std::move(pending.original_extension_version),
                                  std::move(pending.original_veb_sha256));
           updated.pending_action = std::move(pending.updated);
-          if (victionary.extensions().MarkForUpdate(*thd, std::move(updated),
-                                                    pending.key)) {
+          if (guard.extensions().MarkForUpdate(*thd, std::move(updated),
+                                               pending.key)) {
             LogVSQL(ERROR_LEVEL,
                     "Failed to mark pending-update failure for extension '%s'",
                     pending.key.extension_name().c_str());
@@ -1579,8 +1578,8 @@ bool load_installed_extensions(THD *thd) {
           ExtensionEntry updated(pending.key, pending.target_version,
                                  pending.target_veb_sha256);
           // pending_action left std::nullopt: the swap is done.
-          if (victionary.extensions().MarkForUpdate(*thd, std::move(updated),
-                                                    pending.key)) {
+          if (guard.extensions().MarkForUpdate(*thd, std::move(updated),
+                                               pending.key)) {
             LogVSQL(ERROR_LEVEL, "Failed to stage extension-row apply for '%s'",
                     pending.key.extension_name().c_str());
             return true;
@@ -1608,15 +1607,15 @@ bool load_installed_extensions(THD *thd) {
           // Snapshot the committed dependent rows before mutating, then
           // rewrite each one to the new extension_version.
           std::vector<const ColumnEntry *> dep_cols =
-              victionary.columns().get_all_committed();
+              guard.columns().get_all_committed();
           for (const auto *col : dep_cols) {
             if (col == nullptr || col->extension_name != ext_name ||
                 col->extension_version != from_version)
               continue;
             ColumnEntry new_col(col->key(), col->extension_name, to_version,
                                 col->type_name, col->type_parameters);
-            if (victionary.columns().MarkForUpdate(*thd, std::move(new_col),
-                                                   col->key())) {
+            if (guard.columns().MarkForUpdate(*thd, std::move(new_col),
+                                              col->key())) {
               LogVSQL(ERROR_LEVEL,
                       "Failed to stage custom_columns rewrite for '%s' "
                       "column '%s.%s.%s'",
@@ -1627,15 +1626,15 @@ bool load_installed_extensions(THD *thd) {
           }
 
           std::vector<const SpParamEntry *> dep_sps =
-              victionary.sp_params().get_all_committed();
+              guard.sp_params().get_all_committed();
           for (const auto *sp : dep_sps) {
             if (sp == nullptr || sp->extension_name != ext_name ||
                 sp->extension_version != from_version)
               continue;
             SpParamEntry new_sp(sp->key(), sp->extension_name, to_version,
                                 sp->type_name, sp->type_parameters);
-            if (victionary.sp_params().MarkForUpdate(*thd, std::move(new_sp),
-                                                     sp->key())) {
+            if (guard.sp_params().MarkForUpdate(*thd, std::move(new_sp),
+                                                sp->key())) {
               LogVSQL(ERROR_LEVEL,
                       "Failed to stage custom_sp_params rewrite for '%s' "
                       "param '%s.%s.%s'",
@@ -1646,7 +1645,7 @@ bool load_installed_extensions(THD *thd) {
           }
 
           std::vector<const IndexEntry *> dep_indexes =
-              victionary.custom_indexes().get_all_committed();
+              guard.custom_indexes().get_all_committed();
           for (const auto *idx : dep_indexes) {
             if (idx == nullptr || idx->extension_name != ext_name ||
                 idx->extension_version != from_version)
@@ -1654,8 +1653,8 @@ bool load_installed_extensions(THD *thd) {
             IndexEntry new_idx(idx->key(), idx->index_id, idx->extension_name,
                                to_version, idx->index_type_name,
                                idx->index_type_parameters);
-            if (victionary.custom_indexes().MarkForUpdate(
-                    *thd, std::move(new_idx), idx->key())) {
+            if (guard.custom_indexes().MarkForUpdate(*thd, std::move(new_idx),
+                                                     idx->key())) {
               LogVSQL(ERROR_LEVEL,
                       "Failed to stage custom_indexes rewrite for '%s' "
                       "index '%s.%s.%s'",
@@ -1669,7 +1668,7 @@ bool load_installed_extensions(THD *thd) {
           // profile resolves only against the version installed after the
           // restart.
           std::vector<const IndexColumnEntry *> dep_key_parts =
-              victionary.custom_index_columns().get_all_committed();
+              guard.custom_index_columns().get_all_committed();
           for (const auto *kp : dep_key_parts) {
             if (kp == nullptr || kp->profile_extension_name != ext_name ||
                 kp->profile_extension_version != from_version)
@@ -1677,7 +1676,7 @@ bool load_installed_extensions(THD *thd) {
             IndexColumnEntry new_kp(kp->key(), kp->column_name,
                                     kp->profile_extension_name, to_version,
                                     kp->profile_name);
-            if (victionary.custom_index_columns().MarkForUpdate(
+            if (guard.custom_index_columns().MarkForUpdate(
                     *thd, std::move(new_kp), kp->key())) {
               LogVSQL(ERROR_LEVEL,
                       "Failed to stage custom_index_columns rewrite for '%s' "

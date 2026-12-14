@@ -83,6 +83,12 @@ inline void BumpVictionaryGeneration() {
 template <typename EntryType>
 struct TableTraits;
 
+// The only way to reach the victionary's maps; defined after
+// VictionaryClient, below.
+class VictionaryReadView;
+class VictionaryReadGuard;
+class VictionaryWriteGuard;
+
 // Operation types for pending changes to system tables or extension objects
 enum class OperationType {
   INSERT,  // Insert a new row
@@ -152,9 +158,8 @@ class SystemTableMap {
   SystemTableMap &operator=(const SystemTableMap &) = delete;
 
   // ===== Core lookup operations =====
-  // Note: Caller must hold VictionaryClient lock
-  // See acquire_read_lock(), acquire_write_lock(), and release_lock() in
-  // VictionaryClient, below.
+  // Note: Caller must hold VictionaryClient lock. Callers reach a map only
+  // through a VictionaryReadGuard or a VictionaryWriteGuard, which holds it.
 
   // Get entry considering uncommitted operations for this THD.
   // Returns the most recent version of the entry (uncommitted if exists, else
@@ -226,12 +231,12 @@ class SystemTableMap {
   // REQUIRES: Caller must hold at least read lock.
   // Returns: Pointer to the entry, or nullptr if not found or on error.
   const EntryType *acquire(const typename EntryType::key_type &key,
-                           MEM_ROOT &cleanup_scope) {
+                           MEM_ROOT &cleanup_scope) const {
     return acquire(key.str(), cleanup_scope);
   }
 
   const EntryType *acquire(const std::string &key_str,
-                           MEM_ROOT &cleanup_scope) {
+                           MEM_ROOT &cleanup_scope) const {
     assert_read_or_write_lock_held();
 
     auto it = m_committed.find(key_str);
@@ -258,7 +263,7 @@ class SystemTableMap {
   // REQUIRES: Caller must hold at least read lock.
   // Returns: shared_ptr to the entry, or empty shared_ptr if not found.
   std::shared_ptr<const EntryType> acquire_client_managed(
-      const typename EntryType::key_type &key) {
+      const typename EntryType::key_type &key) const {
     assert_read_or_write_lock_held();
 
     auto it = m_committed.find(key.str());
@@ -837,102 +842,6 @@ class VictionaryClient {
   // Destroy the client (called during server shutdown)
   void destroy();
 
-  // ===== Access to specific table maps =====
-
-  SystemTableMap<PropertyEntry> &properties() { return m_properties; }
-  SystemTableMap<ColumnEntry> &columns() { return m_columns; }
-  SystemTableMap<SpParamEntry> &sp_params() { return m_sp_params; }
-  SystemTableMap<ExtensionEntry> &extensions() { return m_extensions; }
-  ExtensionObjectMap<TypeDescriptor> &type_descriptors() {
-    return m_type_descriptors;
-  }
-  ExtensionObjectMap<ExtensionDescriptor> &extension_descriptors() {
-    return m_extension_descriptors;
-  }
-  ExtensionObjectMap<TypeContext> &type_contexts() { return m_type_contexts; }
-  ExtensionObjectMap<IndexContext> &index_contexts() {
-    return m_index_contexts;
-  }
-  ExtensionObjectMap<FuncDescriptor> &funcs() { return m_funcs; }
-  ExtensionObjectMap<IndexTypeDescriptor> &index_type_descriptors() {
-    return m_index_type_descriptors;
-  }
-  ExtensionObjectMap<IndexProfileDescriptor> &index_profile_descriptors() {
-    return m_index_profile_descriptors;
-  }
-  SystemTableMap<IndexEntry> &custom_indexes() { return m_custom_indexes; }
-  SystemTableMap<IndexColumnEntry> &custom_index_columns() {
-    return m_custom_index_columns;
-  }
-
-  const SystemTableMap<PropertyEntry> &properties() const {
-    return m_properties;
-  }
-  const SystemTableMap<ColumnEntry> &columns() const { return m_columns; }
-  const SystemTableMap<SpParamEntry> &sp_params() const { return m_sp_params; }
-  const SystemTableMap<ExtensionEntry> &extensions() const {
-    return m_extensions;
-  }
-  const ExtensionObjectMap<TypeDescriptor> &type_descriptors() const {
-    return m_type_descriptors;
-  }
-  const ExtensionObjectMap<ExtensionDescriptor> &extension_descriptors() const {
-    return m_extension_descriptors;
-  }
-  const ExtensionObjectMap<TypeContext> &type_contexts() const {
-    return m_type_contexts;
-  }
-  const ExtensionObjectMap<IndexContext> &index_contexts() const {
-    return m_index_contexts;
-  }
-  const ExtensionObjectMap<FuncDescriptor> &funcs() const { return m_funcs; }
-  const ExtensionObjectMap<IndexTypeDescriptor> &index_type_descriptors()
-      const {
-    return m_index_type_descriptors;
-  }
-  const ExtensionObjectMap<IndexProfileDescriptor> &index_profile_descriptors()
-      const {
-    return m_index_profile_descriptors;
-  }
-  const SystemTableMap<IndexEntry> &custom_indexes() const {
-    return m_custom_indexes;
-  }
-  const SystemTableMap<IndexColumnEntry> &custom_index_columns() const {
-    return m_custom_index_columns;
-  }
-
-  // ===== Convenience query methods =====
-
-  // Get all custom columns for a table
-  // Caller must hold at least read lock
-  // Returns vector of pointers to ColumnEntry (valid while lock is held)
-  std::vector<const ColumnEntry *> GetCustomColumnsForTable(
-      const std::string &db_name, const std::string &table_name) const;
-
-  // Get all custom SP params for a stored procedure/function
-  // Caller must hold at least read lock
-  // Returns vector of pointers to SpParamEntry (valid while lock is held)
-  std::vector<const SpParamEntry *> GetCustomSpParamsForSP(
-      const std::string &db_name, const std::string &sp_name) const;
-
-  // Get all custom indexes for a table.
-  // Caller must hold at least read lock.
-  // Returns vector of pointers (valid while lock is held).
-  std::vector<const IndexEntry *> GetCustomIndexesForTable(
-      const std::string &db_name, const std::string &table_name) const;
-
-  // Get all per-column profile bindings for a custom index.
-  // Caller must hold at least read lock.
-  // Returns vector of pointers (valid while lock is held).
-  std::vector<const IndexColumnEntry *> GetColumnsForIndex(
-      uint64_t index_id) const;
-
-  // Same, but also sees the rows staged (uncommitted) by this THD. Use this on
-  // DDL paths, where the index and its column bindings are staged together and
-  // are not yet committed.
-  std::vector<const IndexColumnEntry *> GetColumnsForIndex(
-      THD *thd, uint64_t index_id) const;
-
   // Allocate a unique index_id for a new custom index. The counter is
   // initialized at startup from MAX(index_id) in custom_indexes so the
   // returned value is safe to use as the physical primary key before
@@ -949,10 +858,11 @@ class VictionaryClient {
   // Takes the write lock; the caller must not hold the lock.
   void rollback_all_tables(THD *thd);
 
-  // A position in this THD's uncommitted entries across all tables.
-  // rollback_all_tables_to() discards the entries marked after it and keeps
-  // the earlier ones, so a failed step can be undone without discarding the
-  // rest of the transaction.
+  // A position in this THD's uncommitted entries across all tables, taken
+  // with VictionaryReadView::savepoint_all_tables().
+  // VictionaryWriteGuard::rollback_all_tables_to() discards the entries marked
+  // after it and keeps the earlier ones, so a failed step can be undone
+  // without discarding the rest of the transaction.
   struct Savepoint {
     SystemTableMap<PropertyEntry>::SavepointPosition properties;
     SystemTableMap<ColumnEntry>::SavepointPosition columns;
@@ -972,11 +882,6 @@ class VictionaryClient {
         index_profile_descriptors;
   };
 
-  // savepoint_all_tables() requires at least the read lock;
-  // rollback_all_tables_to() requires the write lock.
-  Savepoint savepoint_all_tables(THD *thd) const;
-  void rollback_all_tables_to(THD *thd, const Savepoint &savepoint);
-
   // Write all uncommitted entries to their backing system tables
   // Must be called BEFORE transaction commits so writes are part of txn
   // Returns false on success, true on error
@@ -987,49 +892,12 @@ class VictionaryClient {
   // Clear all tables (mostly for testing)
   void clear_all_tables();
 
-  // ===== Locking helpers (public RAII interface only) =====
-
-  // RAII lock guard for read locks
-  class ReadLockGuard {
-   public:
-    explicit ReadLockGuard(const VictionaryClient *client) : client_(client) {
-      client_->acquire_read_lock();
-    }
-
-    ~ReadLockGuard() { client_->release_lock(); }
-
-    // Disable copy and move
-    ReadLockGuard(const ReadLockGuard &) = delete;
-    ReadLockGuard &operator=(const ReadLockGuard &) = delete;
-    ReadLockGuard(ReadLockGuard &&) = delete;
-    ReadLockGuard &operator=(ReadLockGuard &&) = delete;
-
-   private:
-    const VictionaryClient *client_;
-  };
-
-  // RAII lock guard for write locks
-  class WriteLockGuard {
-   public:
-    explicit WriteLockGuard(VictionaryClient *client) : client_(client) {
-      client_->acquire_write_lock();
-    }
-
-    ~WriteLockGuard() { client_->release_lock(); }
-
-    // Disable copy and move
-    WriteLockGuard(const WriteLockGuard &) = delete;
-    WriteLockGuard &operator=(const WriteLockGuard &) = delete;
-    WriteLockGuard(WriteLockGuard &&) = delete;
-    WriteLockGuard &operator=(WriteLockGuard &&) = delete;
-
-   private:
-    VictionaryClient *client_;
-  };
-
-  // Factory methods for lock guards (allows auto type deduction)
-  ReadLockGuard get_read_lock() const { return ReadLockGuard(this); }
-  WriteLockGuard get_write_lock() { return WriteLockGuard(this); }
+  // ===== Access to the maps =====
+  // The maps are reached only through one of these guards, which holds the
+  // lock for as long as it lives. See VictionaryReadGuard and
+  // VictionaryWriteGuard, below.
+  VictionaryReadGuard get_read_guard() const;
+  VictionaryWriteGuard get_write_guard();
 
   // Check if initialized
   bool is_initialized() const { return m_initialized.load(); }
@@ -1125,6 +993,25 @@ class VictionaryClient {
     fn(self.m_index_profile_descriptors);
   }
 
+  // ===== Queries behind VictionaryReadView and VictionaryWriteGuard =====
+  // Callers use the guard methods of the same names, documented there.
+
+  // Requires at least the read lock.
+  std::vector<const ColumnEntry *> GetCustomColumnsForTable(
+      const std::string &db_name, const std::string &table_name) const;
+  std::vector<const SpParamEntry *> GetCustomSpParamsForSP(
+      const std::string &db_name, const std::string &sp_name) const;
+  std::vector<const IndexEntry *> GetCustomIndexesForTable(
+      const std::string &db_name, const std::string &table_name) const;
+  std::vector<const IndexColumnEntry *> GetColumnsForIndex(
+      uint64_t index_id) const;
+  std::vector<const IndexColumnEntry *> GetColumnsForIndex(
+      THD *thd, uint64_t index_id) const;
+  Savepoint savepoint_all_tables(THD *thd) const;
+
+  // Requires the write lock.
+  void rollback_all_tables_to(THD *thd, const Savepoint &savepoint);
+
   // Reload all tables from their backing system tables, which happens during
   // init(). Returns false on success, true on error.
   bool reload_all_tables(THD *thd);
@@ -1154,10 +1041,11 @@ class VictionaryClient {
   // Friend classes
   friend class villagesql_unittest::VictionaryClientTest;
   friend class villagesql_unittest::CustomIndexesVictionaryTest;
-  friend class ReadLockGuard;
-  friend class WriteLockGuard;
+  friend class VictionaryReadView;
+  friend class VictionaryReadGuard;
+  friend class VictionaryWriteGuard;
 
-  // ===== Private locking methods (use public RAII guards instead) =====
+  // ===== Private locking methods (use the public guards instead) =====
   // Neither acquire method allows the lock to be already held by this thread:
   // see the comment on m_lock.
   void acquire_read_lock() const {
@@ -1243,6 +1131,213 @@ class VictionaryClient {
   // allocation after startup yields max+1).
   std::atomic<uint64_t> m_next_index_id{0};
 };
+
+// Read access to the victionary: const views of every map, and the queries
+// built on them. It is the base of VictionaryReadGuard and
+// VictionaryWriteGuard and cannot be created on its own, so having one proves
+// that the lock is held. A function that reads the victionary under a lock its
+// caller holds takes a const VictionaryReadView &, which accepts either guard.
+//
+// Pointers returned through a view are valid only while the guard it belongs
+// to is alive. To keep an entry longer, pin it with acquire() or
+// acquire_client_managed() on its map.
+class VictionaryReadView {
+ public:
+  const SystemTableMap<PropertyEntry> &properties() const {
+    return m_client.m_properties;
+  }
+  const SystemTableMap<ColumnEntry> &columns() const {
+    return m_client.m_columns;
+  }
+  const SystemTableMap<SpParamEntry> &sp_params() const {
+    return m_client.m_sp_params;
+  }
+  const SystemTableMap<ExtensionEntry> &extensions() const {
+    return m_client.m_extensions;
+  }
+  const ExtensionObjectMap<TypeDescriptor> &type_descriptors() const {
+    return m_client.m_type_descriptors;
+  }
+  const ExtensionObjectMap<ExtensionDescriptor> &extension_descriptors() const {
+    return m_client.m_extension_descriptors;
+  }
+  const ExtensionObjectMap<TypeContext> &type_contexts() const {
+    return m_client.m_type_contexts;
+  }
+  const ExtensionObjectMap<IndexContext> &index_contexts() const {
+    return m_client.m_index_contexts;
+  }
+  const ExtensionObjectMap<FuncDescriptor> &funcs() const {
+    return m_client.m_funcs;
+  }
+  const ExtensionObjectMap<IndexTypeDescriptor> &index_type_descriptors()
+      const {
+    return m_client.m_index_type_descriptors;
+  }
+  const ExtensionObjectMap<IndexProfileDescriptor> &index_profile_descriptors()
+      const {
+    return m_client.m_index_profile_descriptors;
+  }
+  const SystemTableMap<IndexEntry> &custom_indexes() const {
+    return m_client.m_custom_indexes;
+  }
+  const SystemTableMap<IndexColumnEntry> &custom_index_columns() const {
+    return m_client.m_custom_index_columns;
+  }
+
+  // ===== Convenience query methods =====
+
+  // Get all custom columns for a table.
+  std::vector<const ColumnEntry *> GetCustomColumnsForTable(
+      const std::string &db_name, const std::string &table_name) const {
+    return m_client.GetCustomColumnsForTable(db_name, table_name);
+  }
+
+  // Get all custom SP params for a stored procedure/function.
+  std::vector<const SpParamEntry *> GetCustomSpParamsForSP(
+      const std::string &db_name, const std::string &sp_name) const {
+    return m_client.GetCustomSpParamsForSP(db_name, sp_name);
+  }
+
+  // Get all custom indexes for a table.
+  std::vector<const IndexEntry *> GetCustomIndexesForTable(
+      const std::string &db_name, const std::string &table_name) const {
+    return m_client.GetCustomIndexesForTable(db_name, table_name);
+  }
+
+  // Get all per-column profile bindings for a custom index.
+  std::vector<const IndexColumnEntry *> GetColumnsForIndex(
+      uint64_t index_id) const {
+    return m_client.GetColumnsForIndex(index_id);
+  }
+
+  // Same, but also sees the rows staged (uncommitted) by this THD. Use this on
+  // DDL paths, where the index and its column bindings are staged together and
+  // are not yet committed.
+  std::vector<const IndexColumnEntry *> GetColumnsForIndex(
+      THD *thd, uint64_t index_id) const {
+    return m_client.GetColumnsForIndex(thd, index_id);
+  }
+
+  // The current position in this THD's uncommitted entries across all tables.
+  // See VictionaryClient::Savepoint.
+  VictionaryClient::Savepoint savepoint_all_tables(THD *thd) const {
+    return m_client.savepoint_all_tables(thd);
+  }
+
+  // Disable copy and move
+  VictionaryReadView(const VictionaryReadView &) = delete;
+  VictionaryReadView &operator=(const VictionaryReadView &) = delete;
+  VictionaryReadView(VictionaryReadView &&) = delete;
+  VictionaryReadView &operator=(VictionaryReadView &&) = delete;
+
+ protected:
+  explicit VictionaryReadView(const VictionaryClient &client)
+      : m_client(client) {}
+  ~VictionaryReadView() = default;
+
+  const VictionaryClient &m_client;
+};
+
+// Holds the victionary read lock for as long as it lives. Get one from
+// VictionaryClient::get_read_guard(); a thread may hold only one guard at a
+// time (see VictionaryClient::m_lock).
+class VictionaryReadGuard : public VictionaryReadView {
+ public:
+  ~VictionaryReadGuard() { m_client.release_lock(); }
+
+ private:
+  explicit VictionaryReadGuard(const VictionaryClient &client)
+      : VictionaryReadView(client) {
+    m_client.acquire_read_lock();
+  }
+
+  friend class VictionaryClient;
+};
+
+// Holds the victionary write lock for as long as it lives. Get one from
+// VictionaryClient::get_write_guard(); a thread may hold only one guard at a
+// time (see VictionaryClient::m_lock).
+//
+// Adds write access to what VictionaryReadView offers: the map accessors here
+// hide the const ones of the view and return the maps themselves. They are
+// const members because the guard is a handle: a function that changes the
+// victionary under a lock its caller holds takes a
+// const VictionaryWriteGuard &.
+class VictionaryWriteGuard : public VictionaryReadView {
+ public:
+  ~VictionaryWriteGuard() { m_mutable_client.release_lock(); }
+
+  SystemTableMap<PropertyEntry> &properties() const {
+    return m_mutable_client.m_properties;
+  }
+  SystemTableMap<ColumnEntry> &columns() const {
+    return m_mutable_client.m_columns;
+  }
+  SystemTableMap<SpParamEntry> &sp_params() const {
+    return m_mutable_client.m_sp_params;
+  }
+  SystemTableMap<ExtensionEntry> &extensions() const {
+    return m_mutable_client.m_extensions;
+  }
+  ExtensionObjectMap<TypeDescriptor> &type_descriptors() const {
+    return m_mutable_client.m_type_descriptors;
+  }
+  ExtensionObjectMap<ExtensionDescriptor> &extension_descriptors() const {
+    return m_mutable_client.m_extension_descriptors;
+  }
+  ExtensionObjectMap<TypeContext> &type_contexts() const {
+    return m_mutable_client.m_type_contexts;
+  }
+  ExtensionObjectMap<IndexContext> &index_contexts() const {
+    return m_mutable_client.m_index_contexts;
+  }
+  ExtensionObjectMap<FuncDescriptor> &funcs() const {
+    return m_mutable_client.m_funcs;
+  }
+  ExtensionObjectMap<IndexTypeDescriptor> &index_type_descriptors() const {
+    return m_mutable_client.m_index_type_descriptors;
+  }
+  ExtensionObjectMap<IndexProfileDescriptor> &index_profile_descriptors()
+      const {
+    return m_mutable_client.m_index_profile_descriptors;
+  }
+  SystemTableMap<IndexEntry> &custom_indexes() const {
+    return m_mutable_client.m_custom_indexes;
+  }
+  SystemTableMap<IndexColumnEntry> &custom_index_columns() const {
+    return m_mutable_client.m_custom_index_columns;
+  }
+
+  // Discards the entries this THD marked after savepoint and keeps the
+  // earlier ones. See VictionaryClient::Savepoint.
+  void rollback_all_tables_to(
+      THD *thd, const VictionaryClient::Savepoint &savepoint) const {
+    m_mutable_client.rollback_all_tables_to(thd, savepoint);
+  }
+
+ private:
+  explicit VictionaryWriteGuard(VictionaryClient &client)
+      : VictionaryReadView(client), m_mutable_client(client) {
+    m_mutable_client.acquire_write_lock();
+  }
+
+  // The same client as the view's m_client, for write access.
+  VictionaryClient &m_mutable_client;
+
+  friend class VictionaryClient;
+};
+
+// The guards are neither copyable nor movable; returning one by value relies
+// on guaranteed copy elision, so callers can write
+// `auto guard = client.get_read_guard();`.
+inline VictionaryReadGuard VictionaryClient::get_read_guard() const {
+  return VictionaryReadGuard(*this);
+}
+
+inline VictionaryWriteGuard VictionaryClient::get_write_guard() {
+  return VictionaryWriteGuard(*this);
+}
 
 // ===== Helper functions =====
 

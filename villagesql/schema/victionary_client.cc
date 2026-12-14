@@ -153,14 +153,14 @@ void VictionaryClient::commit_all_tables(THD *thd) {
   // there is nothing to apply, so do not take the global write lock.
   if (!has_uncommitted_operations()) {
 #ifndef NDEBUG
-    auto guard = get_read_lock();
+    auto guard = get_read_guard();
     for_each_table(
         [&](const auto &table) { assert(!table.has_uncommitted(thd)); });
 #endif
     return;
   }
 
-  auto guard = get_write_lock();
+  auto guard = get_write_guard();
 
   const bool changes_type_descriptors = m_type_descriptors.has_uncommitted(thd);
   const bool changes_index_type_descriptors =
@@ -194,14 +194,14 @@ void VictionaryClient::rollback_all_tables(THD *thd) {
   // See commit_all_tables(): nothing pending means nothing to discard.
   if (!has_uncommitted_operations()) {
 #ifndef NDEBUG
-    auto guard = get_read_lock();
+    auto guard = get_read_guard();
     for_each_table(
         [&](const auto &table) { assert(!table.has_uncommitted(thd)); });
 #endif
     return;
   }
 
-  auto guard = get_write_lock();
+  auto guard = get_write_guard();
 
   for_each_table([&](auto &table) { table.rollback(thd); });
 }
@@ -265,7 +265,7 @@ bool VictionaryClient::write_all_uncommitted_entries(THD *thd) {
   const Disable_binlog_guard binlog_guard(thd);
 
   // Acquire read lock to access uncommitted entries
-  auto guard = get_read_lock();
+  auto guard = get_read_guard();
 
   bool error = false;
 
@@ -319,7 +319,7 @@ bool VictionaryClient::reload_all_tables(THD *thd) {
   LogVSQL(INFORMATION_LEVEL, "Reloading all system table metadata");
 
   // Acquire write lock for reloading
-  auto guard = get_write_lock();
+  auto guard = get_write_guard();
 
   bool error = false;
 
@@ -349,7 +349,7 @@ bool VictionaryClient::reload_ddl_tables(THD *thd) {
 
   LogVSQL(INFORMATION_LEVEL, "Reloading DDL system table metadata");
 
-  auto guard = get_write_lock();
+  auto guard = get_write_guard();
   return reload_ddl_tables_locked(thd);
 }
 
@@ -418,7 +418,7 @@ void VictionaryClient::clear_all_tables() {
     return;
   }
 
-  auto guard = get_write_lock();
+  auto guard = get_write_guard();
 
   for_each_table([&](auto &table) { table.clear(); });
 

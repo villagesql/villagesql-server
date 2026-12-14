@@ -144,15 +144,30 @@ your table
 class VictionaryClient {
  private:
   SystemTableMap<YourTableEntry> m_your_table;
-
- public:
-  // Add accessor methods (follow pattern from extensions())
-  SystemTableMap<YourTableEntry> &your_table() { return m_your_table; }
-  const SystemTableMap<YourTableEntry> &your_table() const { return m_your_table; }
 };
 ```
 
 And in the constructor initializer list, add: `m_your_table(&m_lock)`
+
+The maps are private to `VictionaryClient`. Callers reach them only through a
+guard, from `get_read_guard()` or `get_write_guard()`, so add the accessors to
+the guard classes in the same header (follow the pattern from `extensions()`):
+
+```cpp
+class VictionaryReadView {
+ public:
+  const SystemTableMap<YourTableEntry> &your_table() const {
+    return m_client.m_your_table;
+  }
+};
+
+class VictionaryWriteGuard : public VictionaryReadView {
+ public:
+  SystemTableMap<YourTableEntry> &your_table() const {
+    return m_mutable_client.m_your_table;
+  }
+};
+```
 
 ### 5. Add clear() Call (villagesql/schema/victionary_client.cc)
 
