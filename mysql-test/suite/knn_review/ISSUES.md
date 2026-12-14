@@ -52,7 +52,7 @@ not specific to them. Scope says where an issue is:
 | KNN-26 | With an HNSW index and most rows deleted, a KNN query returns too few rows | HNSW | 🟢 fixed by vsql-vector #101 | delete/hnsw_many_deleted |
 | KNN-27 | With an HNSW index, after purge a KNN query can return wrong rows or too few rows | HNSW | 🟡 known purge behaviour, tuning planned | delete/hnsw_purge_scattered, hnsw_purge_locking, hnsw_purge_locking_stress, hnsw_purge_then_restart |
 | KNN-28 | Rollback at recovery of a prepared transaction that changed an HNSW index fails | Custom index | 🟢 fixed by #1656 | rollback/hnsw_recovery_prepared_rollback, hnsw_recovery_prepared_rollback_insert, hnsw_recovery_prepared_rollback_delete |
-| KNN-29 | After a restart, purge of HNSW entries deleted before it makes other rows unreachable | HNSW | 🟢 fixed on vsql-vector main | delete/hnsw_purge_restart |
+| KNN-29 | Purge of an HNSW node that links parts of the graph makes other rows unreachable | HNSW | 🔴 open (reopened; the restart part is fixed by #1693) | delete/hnsw_purge_restart (fails about 1 run in 20) |
 | KNN-30 | A KNN scan crashes on a prepared statement parameter that is not a valid SVECTOR | KNN scan | 🔴 open, fix in #1675 | select_correctness/hnsw_bad_query_param |
 | KNN-31 | Purge run again after a restart asserts on the custom index entry of a row that reused the slot | Custom index | 🔴 open, fix in #1781 (indexes with an entry reference; the rest is KNN-45) | delete/hnsw_purge_again_after_restart |
 | KNN-32 | A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice | Column store | 🔴 open | locking/hnsw_pk_update_lock_wait_rollback, hnsw_pk_update_lock_wait_commit |
@@ -786,10 +786,42 @@ still not implemented on /40.
 - Expected: the server recovers and rolls the transaction back.
 - UPDATE and DELETE: the server cannot start. INSERT: wrong results.
 
-## KNN-29: After a restart, purge of HNSW entries deleted before it makes other rows unreachable
+## KNN-29: Purge of an HNSW node that links parts of the graph makes other rows unreachable
 
-- Fixed on main 589e7e43088 with vsql-vector main (eed4503).
-  delete/hnsw_purge_restart passes (6 of 6 runs).
+- Reopened. delete/hnsw_purge_restart still fails about 1 run in 20 on
+  tomas/knn-review-on-deb23-main (debug) with vsql-vector deb/hnsw_index/12
+  (b104980), which has both fixes below: 1 of 20 runs with and 1 of 20
+  without the #1685 port. A failing run reads `2 3` (or `9 7`) after purge.
+- It does not need a restart. Repro, every run: HNSW index on the standard
+  8 rows, `DELETE FROM t WHERE id = 1`, wait until purge has finished
+  (include/villagesql/wait_innodb_history_purged.inc). The table has 7 rows,
+  but `SELECT id FROM t ORDER BY vsql_vector.l2_distance(v, '[1,0,0,0]')
+  LIMIT 7` returns `4 2 7` (expected `4 8 2 5 3 6 7`), and a read from
+  `[0,0,0,3]` returns `7 2 4`. Rows 3, 5, 6 and 8 are unreachable.
+- Cause, in vsql-vector: `GraphOperations::remove`
+  (src/index/hnsw/graph_ops_impl.h) severs the node's links and reconnects
+  only the neighbours left with no outgoing link (`orphan = outgoing == 0`
+  in `IndexGraph::unlink_neighbour`). A neighbour that keeps another link is
+  not reconnected, so removing a node that links parts of the graph splits
+  it. On the 8 rows, level 0 is a star around row 1 (by a simulation of the
+  build: 2-4, 3-8 and 5-6 are linked in pairs, 7 only to 1). Without row 1 it
+  falls apart into {2,4}, {3,8}, {5,6} and {7}. Only 7 is orphaned, and its
+  repair links it to {2,4}, which has the new entry point. That is the 2, 4,
+  7 the server returns.
+- Why hnsw_purge_restart fails only sometimes: HNSW draws each node's level
+  at random (`IndexGraph::get_insert_level`, seeded from
+  `std::random_device`), and row 9 (`[1,0,0,0.1]`), inserted before purge,
+  usually takes over row 1's links. Run on 300 tables at once, the test
+  breaks 15 to 19 of them, and 21 to 23 without the restart. Deleting or
+  updating row 1 alone breaks 300 and 286 of 300; deleting rows 4 and 8
+  breaks none.
+- Repros and the ruled-out variants (purge before the reads, reads between
+  purge steps, reads during purge, checkpoint or no flushing before the kill)
+  are in ~/githome/pstress/run/knn29-sharpen.
+- The restart part was fixed on main 589e7e43088 (#1693, indexes without a
+  mapping B-tree are opened at restart) with vsql-vector main (eed4503).
+  Before that the test failed every run. delete/hnsw_purge_restart then
+  passed 6 of 6 runs.
 - Seen on: tomas/knn-review-stack-40 (deb/custom-index/42 b9315d6) with
   vsql-vector deb/hnsw_index/33 (ce25b42), debug build. Still seen with
   deb/custom-index/43 (851f84b) and deb/hnsw_index/37 (c91f417), which has
@@ -813,8 +845,8 @@ still not implemented on /40.
   return before purge has run (pointed out by Deb). They read before purge
   and saw only the locking reads short, by one row per old entry. With purge
   really finished the plain reads are short too.
-- Expected: purge after the restart removes the old entries and leaves the
-  other rows reachable, as it does without the restart.
+- Expected: purge removes the old entries and leaves the other rows
+  reachable.
 - Wrong results (too few rows) for every KNN read, silently and permanently.
 
 ## KNN-30: A KNN scan crashes on a prepared statement parameter that is not a valid SVECTOR
