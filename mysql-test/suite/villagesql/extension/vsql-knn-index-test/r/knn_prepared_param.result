@@ -74,13 +74,27 @@ PREPARE pi FROM 'SELECT id FROM t IGNORE INDEX (idx_v) ORDER BY vsql_knn_index_t
 SET @q = '[1,2,3]';
 EXECUTE pi USING @q;
 ERROR HY000: Incorrect vsql_knn_index_test.kvector value: '[1,2,3]' for parameter '?'
+SHOW ERRORS;
+Level	Code	Message
+Error	3219	Incorrect vsql_knn_index_test.kvector value: '[1,2,3]' for parameter '?'
+Error	3200	VDF error in function 'kvec_l2_distance': kvec_l2_distance: operand must not be NULL
 EXECUTE p USING @q;
 ERROR HY000: Incorrect vsql_knn_index_test.kvector value: '[1,2,3]' for parameter '?'
+SHOW ERRORS;
+Level	Code	Message
+Error	3219	Incorrect vsql_knn_index_test.kvector value: '[1,2,3]' for parameter '?'
 SET @q = '[1,x,0,0]';
 EXECUTE pi USING @q;
 ERROR HY000: Incorrect vsql_knn_index_test.kvector value: '[1,x,0,0]' for parameter '?'
+SHOW ERRORS;
+Level	Code	Message
+Error	3219	Incorrect vsql_knn_index_test.kvector value: '[1,x,0,0]' for parameter '?'
+Error	3200	VDF error in function 'kvec_l2_distance': kvec_l2_distance: operand must not be NULL
 EXECUTE p USING @q;
 ERROR HY000: kvector: expected a number
+SHOW ERRORS;
+Level	Code	Message
+Error	3219	kvector: expected a number
 DEALLOCATE PREPARE pi;
 #
 # The statement still routes and answers correctly after the errors.
