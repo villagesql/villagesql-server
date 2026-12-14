@@ -355,8 +355,9 @@ typedef struct {
 // protocol number cannot do that, and a dev change can rewire a slot.
 
 // Identifies a sub-struct. Each sub-struct type has its own value, assigned
-// once and never reused, so a slot that points at the wrong sub-struct (a
-// mismatched dev layout, a wiring bug, or a reused slot) fails the check
+// once and never reused. A dev extension built with a different SDK can
+// disagree with the server about which sub-struct a slot points to, and a
+// wiring bug can point a slot at the wrong one. Either then fails the check
 // instead of being misread.
 typedef enum : uint32_t {
   VEF_SLOT_TAG_NONE = 0,

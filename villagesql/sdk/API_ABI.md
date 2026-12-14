@@ -190,8 +190,9 @@ applies to every protocol. The PR should still say which protocols it affects.
 A slot is a pointer field appended to `vef_register_arg_t` or
 `vef_registration_t`, guarded like any other entry. It points to a feature's
 sub-struct, which starts with `vef_slot_header_t`. The header's tag identifies
-the sub-struct, so a slot that points at the wrong one fails the check instead
-of being misread.
+the sub-struct. A dev extension built with a different SDK can disagree with
+the server about which sub-struct a slot points to, and the tag turns that into
+a load error instead of a misread.
 
 - A **service slot** in `vef_register_arg_t` carries a server vtable to the
   extension. The SDK hands it to the extension's wrapper only at the end of a
