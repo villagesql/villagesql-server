@@ -118,10 +118,12 @@ const VictionarySnapshot *VictionaryReaderRegistry::begin_read(
   }
 }
 
-void VictionaryReaderRegistry::end_read() {
+bool VictionaryReaderRegistry::end_read() {
   ReaderRecord &record = ThisThreadReaderRecord();
   assert(record.depth > 0);
-  if (--record.depth == 0) record.reading.store(nullptr);
+  if (--record.depth > 0) return false;
+  record.reading.store(nullptr);
+  return true;
 }
 
 bool VictionaryReaderRegistry::is_reading() {
@@ -205,11 +207,11 @@ class VictionarySnapshotWriter {
     m_client.m_snapshot = std::move(m_next);
     m_client.m_published.store(m_client.m_snapshot.get());
 
-    // A reader may still be on the replaced snapshot. It is freed here if
-    // not, and otherwise by a later writer.
+    // A reader may still be on the replaced snapshot. It is freed when this
+    // writer releases the mutex if not, and otherwise when its last reader
+    // leaves.
     m_client.m_retired.push_back(
         {++m_client.m_retired_count, std::move(replaced)});
-    m_client.reclaim_retired_snapshots();
   }
 
  private:
@@ -335,6 +337,37 @@ static void PauseForReaders(unsigned attempt) {
   } else {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
+}
+
+void VictionaryClient::unlock_writer() {
+  assert(t_writer_held && "Releasing a writer mutex this thread does not hold");
+  for (;;) {
+    m_reclaim_wanted.store(false);
+    reclaim_retired_snapshots();
+    t_writer_held = false;
+    m_writer_mutex.unlock();
+
+    // A reader that left a replaced snapshot while this thread held the
+    // mutex could not free it, and may have left after the reclaim above.
+    // It set the flag before it tried the mutex, so it is seen here.
+    if (!m_reclaim_wanted.load() || !m_writer_mutex.try_lock()) return;
+    t_writer_held = true;
+  }
+}
+
+void VictionaryClient::reclaim_after_read() {
+  // This thread holds the mutex itself, as a writer or through a write
+  // guard: releasing it reclaims.
+  if (t_writer_held) return;
+
+  // The reader has already stopped reading. Ask for a reclaim before trying
+  // the mutex: if another thread holds it, that thread sees the request when
+  // it releases the mutex, however the two interleave. If the mutex is free,
+  // do the reclaim here.
+  m_reclaim_wanted.store(true);
+  if (!m_writer_mutex.try_lock()) return;
+  t_writer_held = true;
+  unlock_writer();
 }
 
 void VictionaryClient::lock_writer_alone() {

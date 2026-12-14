@@ -70,13 +70,18 @@ class VictionaryClientTest : public ::testing::Test {
     return snapshot;
   }
 
-  // The number of replaced snapshots that are still kept for readers.
+  // The number of replaced snapshots that are still kept, as found: nothing
+  // is freed before they are counted.
   size_t retired_snapshot_count() {
     client_->lock_writer();
-    client_->reclaim_retired_snapshots();
     const size_t count = client_->m_retired.size();
     client_->unlock_writer();
     return count;
+  }
+
+  // Same, for a test that holds a write guard.
+  size_t retired_snapshot_count_under_write_guard() {
+    return client_->m_retired.size();
   }
 
   VictionaryClient *client_;
@@ -2836,6 +2841,67 @@ TEST_F(VictionaryClientTest, ReadGuardReadsOneSnapshot) {
 
   auto guard = client_->get_read_guard();
   EXPECT_NE(guard.columns().get_committed(key), nullptr);
+}
+
+// A replaced snapshot is kept for the readers that are on it, and freed as
+// soon as the last of them leaves: no write is needed for that.
+TEST_F(VictionaryClientTest, ReplacedSnapshotFreedWhenLastReaderLeaves) {
+  villagesql::VictionarySession session;
+
+  std::promise<void> reading;
+  std::promise<void> stop;
+  std::thread reader([&] {
+    auto guard = client_->get_read_guard();
+    reading.set_value();
+    stop.get_future().wait();
+  });
+  reading.get_future().wait();
+
+  {
+    auto guard = client_->get_read_guard();
+    guard.columns().MarkForInsertion(
+        session, ColumnEntry(ColumnKey("guarddb", "t5", "col1")));
+  }
+  client_->commit_all_tables(session);
+  EXPECT_EQ(retired_snapshot_count(), 1u);
+
+  stop.set_value();
+  reader.join();
+  EXPECT_EQ(retired_snapshot_count(), 0u);
+}
+
+// A reader never waits for a writer. If its replaced snapshot's last reader
+// leaves while another thread holds a write guard, the snapshot is freed
+// when that guard ends.
+TEST_F(VictionaryClientTest, ReplacedSnapshotFreedWhenWriteGuardEnds) {
+  villagesql::VictionarySession session;
+
+  std::promise<void> reading;
+  std::promise<void> stop;
+  std::thread reader([&] {
+    auto guard = client_->get_read_guard();
+    reading.set_value();
+    stop.get_future().wait();
+  });
+  reading.get_future().wait();
+
+  {
+    auto guard = client_->get_read_guard();
+    guard.columns().MarkForInsertion(
+        session, ColumnEntry(ColumnKey("guarddb", "t6", "col1")));
+  }
+  client_->commit_all_tables(session);
+
+  {
+    auto guard = client_->get_write_guard();
+    EXPECT_EQ(retired_snapshot_count_under_write_guard(), 1u);
+
+    // The reader leaves without waiting for the write guard.
+    stop.set_value();
+    reader.join();
+    EXPECT_EQ(retired_snapshot_count_under_write_guard(), 1u);
+  }
+  EXPECT_EQ(retired_snapshot_count(), 0u);
 }
 
 // A thread that reads through a guard while another thread commits keeps
