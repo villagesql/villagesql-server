@@ -28,6 +28,8 @@
 
 #include <stdint.h>
 
+#include "../types.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -59,6 +61,17 @@ typedef struct {
   // version >= 1
   vef_ping_fn ping;
 } vef_preview_ping_t;
+
+// Service slot form of ping, reached through vef_register_arg_t.ping. It
+// replaces the registry capability above for extensions that register at
+// VEF_PING_SLOT_PROTOCOL or later.
+typedef struct vef_ping_service_t {
+  // tag = VEF_SLOT_TAG_PING_SERVICE
+  vef_slot_header_t header;
+
+  // protocol >= VEF_PING_SLOT_PROTOCOL
+  vef_ping_fn ping;
+} vef_ping_service_t;
 
 #ifdef __cplusplus
 }

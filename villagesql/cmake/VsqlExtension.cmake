@@ -120,12 +120,14 @@ endfunction()
 macro(vsql_add_test_extension DIR_NAME VEB_NAME)
   cmake_parse_arguments(_ext "MYSQL_HEADERS" "ABI;VERSION" "" ${ARGN})
 
-  # v3 fixtures build against the frozen v3 ABI snapshot directly (its headers
-  # plus its frozen sdk_version.h), so they exercise the v3 ABI as a pinned
+  # v3 and v5 fixtures build against that frozen ABI snapshot directly (its
+  # headers plus its frozen sdk_version.h), so they exercise the ABI as a pinned
   # extension sees it. Everything else builds against the current dev ABI
   # (include-dev/ from the built SDK).
-  if(_ext_ABI STREQUAL "v3")
-    set(_vsql_test_ext_include "${CMAKE_SOURCE_DIR}/villagesql/stable_sdk/v3/include")
+  if(_ext_ABI STREQUAL "v3" OR _ext_ABI STREQUAL "v5")
+    set(_vsql_test_ext_include "${CMAKE_SOURCE_DIR}/villagesql/stable_sdk/${_ext_ABI}/include")
+  elseif(_ext_ABI)
+    message(FATAL_ERROR "vsql_add_test_extension: unknown ABI '${_ext_ABI}'")
   else()
     set(_vsql_test_ext_include "${SDK_STAGING_DIR}/include-dev")
   endif()

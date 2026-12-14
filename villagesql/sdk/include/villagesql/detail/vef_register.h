@@ -20,6 +20,7 @@
 // vsql/extension_builder.h. Not part of the public API.
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <tuple>
 #include <type_traits>
@@ -158,35 +159,131 @@ template <typename T>
 struct has_capability_config<T, std::void_t<typename T::CapabilityConfigType>>
     : std::true_type {};
 
-// Fill arr[I] with the wire entry for this Capability. The vtable_dest
-// points at the abi-pointer slot inside the extension's wrapper, as
-// determined by the trait specialization; the server writes the vtable
-// pointer there at registration time if the (vtable_hash,
-// capability_config_hash) tuple matches a registered capability version.
+// Append the wire entry for this Capability at arr[n], unless it is reached
+// through a slot, which needs no registry entry. The vtable_dest points at the
+// abi-pointer slot inside the extension's wrapper, as determined by the trait
+// specialization. The server writes the vtable pointer there at registration
+// time if the (vtable_hash, capability_config_hash) tuple matches a registered
+// capability version.
 template <size_t I, typename Ext>
-void vef_fill_one_capability_req(vef_required_capability_t *arr, const Ext &e) {
+void vef_fill_one_capability_req(vef_required_capability_t *arr, const Ext &e,
+                                 uint32_t &n) {
   auto *cap_ptr = e.template required_capability_at<I>();
   using Capability = std::remove_cv_t<std::remove_pointer_t<decltype(cap_ptr)>>;
   using Traits = ::vsql::detail::CapabilityTraits<Capability>;
 
-  arr[I].name = Traits::kName;
-  arr[I].vtable_dest =
-      static_cast<void **>(Traits::vtable_destination(cap_ptr));
-  arr[I].vtable_hash = Traits::kVtableHash;
-  if constexpr (has_capability_config<Traits>::value) {
-    arr[I].capability_config = Traits::capability_config(cap_ptr);
-    arr[I].capability_config_hash = Traits::kCapabilityConfigHash;
-  } else {
-    arr[I].capability_config = nullptr;
-    arr[I].capability_config_hash = nullptr;
+  if constexpr (!::vsql::detail::has_slot<Traits>::value) {
+    vef_required_capability_t &req = arr[n++];
+    req.name = Traits::kName;
+    req.vtable_dest = static_cast<void **>(Traits::vtable_destination(cap_ptr));
+    req.vtable_hash = Traits::kVtableHash;
+    if constexpr (has_capability_config<Traits>::value) {
+      req.capability_config = Traits::capability_config(cap_ptr);
+      req.capability_config_hash = Traits::kCapabilityConfigHash;
+    } else {
+      req.capability_config = nullptr;
+      req.capability_config_hash = nullptr;
+    }
+  }
+}
+
+// Fills the registry entries and returns how many there are.
+template <typename Ext, size_t... Is>
+uint32_t vef_fill_required_capability_reqs(vef_required_capability_t *arr,
+                                           const Ext &e,
+                                           std::index_sequence<Is...>) {
+  uint32_t n = 0;
+  (vef_fill_one_capability_req<Is>(arr, e, n), ...);
+  return n;
+}
+
+// Checks the service slot for this Capability, if it has one. Returns an
+// error message, or nullptr when the slot is usable or the capability does not
+// use one. Nothing is published here, so a registration that fails later
+// leaves every wrapper unpublished.
+template <size_t I, typename Ext>
+const char *vef_check_one_service_slot(const vef_register_arg_t *arg,
+                                       const Ext &e) {
+  auto *cap_ptr = e.template required_capability_at<I>();
+  using Capability = std::remove_cv_t<std::remove_pointer_t<decltype(cap_ptr)>>;
+  using Traits = ::vsql::detail::CapabilityTraits<Capability>;
+
+  if constexpr (::vsql::detail::has_service_slot<Traits>::value) {
+    static char error_buf[256];
+    // The minimum protocol check already covers this. Kept so the slot is
+    // never read past the end of an older vef_register_arg_t.
+    if (arg->protocol < Traits::kSlotProtocol) {
+      snprintf(error_buf, sizeof(error_buf),
+               "capability '%s' requires VEF protocol %u, server offered %u",
+               Traits::kCppTypeName,
+               static_cast<unsigned>(Traits::kSlotProtocol),
+               static_cast<unsigned>(arg->protocol));
+      return error_buf;
+    }
+    const typename Traits::ServiceType *svc = Traits::service_slot(arg);
+    if (svc == nullptr) {
+      snprintf(error_buf, sizeof(error_buf),
+               "capability '%s' is not provided by this server",
+               Traits::kCppTypeName);
+      return error_buf;
+    }
+    if (svc->header.tag != Traits::kServiceTag) {
+      snprintf(error_buf, sizeof(error_buf),
+               "capability '%s': the server's service has tag %u, expected "
+               "%u. The extension may have been built against a different "
+               "dev layout",
+               Traits::kCppTypeName, static_cast<unsigned>(svc->header.tag),
+               static_cast<unsigned>(Traits::kServiceTag));
+      return error_buf;
+    }
+  }
+  return nullptr;
+}
+
+template <typename Ext, size_t... Is>
+const char *vef_check_service_slots(const vef_register_arg_t *arg, const Ext &e,
+                                    std::index_sequence<Is...>) {
+  const char *err = nullptr;
+  (void)((err = vef_check_one_service_slot<Is>(arg, e), err != nullptr) || ...);
+  return err;
+}
+
+// Publishes the service slot to this Capability's wrapper, if it has one.
+// Called only after every check has passed.
+template <size_t I, typename Ext>
+void vef_publish_one_service_slot(const vef_register_arg_t *arg, const Ext &e) {
+  auto *cap_ptr = e.template required_capability_at<I>();
+  using Capability = std::remove_cv_t<std::remove_pointer_t<decltype(cap_ptr)>>;
+  using Traits = ::vsql::detail::CapabilityTraits<Capability>;
+
+  if constexpr (::vsql::detail::has_service_slot<Traits>::value) {
+    *Traits::service_destination(const_cast<Capability *>(cap_ptr)) =
+        Traits::service_slot(arg);
   }
 }
 
 template <typename Ext, size_t... Is>
-void vef_fill_required_capability_reqs(vef_required_capability_t *arr,
-                                       const Ext &e,
-                                       std::index_sequence<Is...>) {
-  (vef_fill_one_capability_req<Is>(arr, e), ...);
+void vef_publish_service_slots(const vef_register_arg_t *arg, const Ext &e,
+                               std::index_sequence<Is...>) {
+  (vef_publish_one_service_slot<Is>(arg, e), ...);
+}
+
+// Puts this Capability's request in its registration field, if it has one.
+template <size_t I, typename Ext>
+void vef_fill_one_request_slot(vef_registration_t &reg, const Ext &e) {
+  auto *cap_ptr = e.template required_capability_at<I>();
+  using Capability = std::remove_cv_t<std::remove_pointer_t<decltype(cap_ptr)>>;
+  using Traits = ::vsql::detail::CapabilityTraits<Capability>;
+
+  if constexpr (::vsql::detail::has_request_slot<Traits>::value) {
+    *Traits::request_slot(&reg) = Traits::request(cap_ptr);
+  }
+}
+
+template <typename Ext, size_t... Is>
+void vef_fill_request_slots(vef_registration_t &reg, const Ext &e,
+                            std::index_sequence<Is...>) {
+  (vef_fill_one_request_slot<Is>(reg, e), ...);
 }
 
 // Walk the builder's RequiredCapabilityTuple and consume the matching
@@ -369,8 +466,11 @@ vef_registration_t *vef_register_impl(
     vef_fill_type_ptrs(type_ptrs, ext, std::make_index_sequence<TypeCount>{});
     vef_init_type_params(ext, std::make_index_sequence<TypeCount>{});
   }
+  // Capabilities reached through slots take no registry entry, so the
+  // registry entries are packed at the front of the array.
+  uint32_t registry_capability_count = 0;
   if constexpr (RequiredCapabilityCount > 0) {
-    vef_fill_required_capability_reqs(
+    registry_capability_count = vef_fill_required_capability_reqs(
         required_capability_reqs, ext,
         std::make_index_sequence<RequiredCapabilityCount>{});
   }
@@ -400,6 +500,15 @@ vef_registration_t *vef_register_impl(
     reg.protocol = arg->protocol;
     reg.error_msg = unreg_error_buf;
     return &reg;
+  }
+
+  if constexpr (RequiredCapabilityCount > 0) {
+    if (const char *err = vef_check_service_slots(
+            arg, ext, std::make_index_sequence<RequiredCapabilityCount>{})) {
+      reg.protocol = arg->protocol;
+      reg.error_msg = const_cast<char *>(err);
+      return &reg;
+    }
   }
 
   if constexpr (FuncCount > 0) {
@@ -435,9 +544,13 @@ vef_registration_t *vef_register_impl(
   reg.funcs = FuncCount > 0 ? func_ptrs : nullptr;
   reg.type_count = TypeCount;
   reg.types = TypeCount > 0 ? type_ptrs : nullptr;
-  reg.required_capability_count = RequiredCapabilityCount;
+  reg.required_capability_count = registry_capability_count;
   reg.required_capabilities =
-      RequiredCapabilityCount > 0 ? required_capability_reqs : nullptr;
+      registry_capability_count > 0 ? required_capability_reqs : nullptr;
+  if constexpr (RequiredCapabilityCount > 0) {
+    vef_fill_request_slots(reg, ext,
+                           std::make_index_sequence<RequiredCapabilityCount>{});
+  }
 
   // Hand the extension-side init / deinit callbacks to the server rather than
   // running them here. The server calls on_init once every required capability
@@ -455,6 +568,16 @@ vef_registration_t *vef_register_impl(
                   "register the missing one, empty if it has no work to do");
     reg.on_init = Ext::kInitFn;
     reg.on_deinit = Ext::kDeinitFn;
+  }
+
+  // Service slots are published last, once nothing above can reject the
+  // registration. They are published here rather than in on_init because the
+  // server can call into the extension before on_init: at startup, on_init
+  // runs only after crash recovery, which may already use the extension
+  // (see run_extension_init_hooks()).
+  if constexpr (RequiredCapabilityCount > 0) {
+    vef_publish_service_slots(
+        arg, ext, std::make_index_sequence<RequiredCapabilityCount>{});
   }
 
   initialized = true;

@@ -31,6 +31,7 @@
 #include "villagesql/sdk/include/villagesql/abi/preview/storage.h"
 #include "villagesql/sdk/include/villagesql/abi/preview/sys_var.h"
 #include "villagesql/sdk/include/villagesql/abi/preview/thread_worker.h"
+#include "villagesql/services/active_slots.h"
 #include "villagesql/services/preview/auth.h"
 #include "villagesql/services/preview/column_store.h"
 #include "villagesql/services/preview/index_profile.h"
@@ -252,20 +253,13 @@ bool needs_preview_opt_in(const vef_registration_t *reg) {
          (uses_dev_protocol(reg) || requires_registry_capabilities(reg));
 }
 
+namespace {
+
 // TODO(villagesql-preview): Verify that the capabilities declared in
 // vef_registration_t match those listed in the extension's manifest.
-bool populate_capabilities(const PopulateContext &ctx,
-                           const vef_registration_t *reg,
-                           std::string &error_message) {
-  if (needs_preview_opt_in(reg) && !vsql_allow_preview_extensions) {
-    error_message = requires_registry_capabilities(reg)
-                        ? "extension requires preview capabilities but "
-                          "vsql_allow_preview_extensions is OFF"
-                        : "extension is built against the dev ABI but "
-                          "vsql_allow_preview_extensions is OFF";
-    return true;
-  }
-
+bool populate_registry_capabilities(const PopulateContext &ctx,
+                                    const vef_registration_t *reg,
+                                    std::string &error_message) {
   if (reg == nullptr || !requires_registry_capabilities(reg)) return false;
 
   for (uint32_t i = 0; i < reg->required_capability_count; ++i) {
@@ -315,8 +309,8 @@ bool populate_capabilities(const PopulateContext &ctx,
   return false;
 }
 
-bool depopulate_capabilities(const DepopulateContext &ctx,
-                             const vef_registration_t *reg) {
+bool depopulate_registry_capabilities(const DepopulateContext &ctx,
+                                      const vef_registration_t *reg) {
   if (reg == nullptr || reg->protocol < VEF_PROTOCOL_3 ||
       reg->required_capabilities == nullptr ||
       reg->required_capability_count == 0)
@@ -338,6 +332,33 @@ bool depopulate_capabilities(const DepopulateContext &ctx,
     if (entry->on_depopulate(cap_ctx)) unreleased = true;
   }
   return unreleased;
+}
+
+}  // namespace
+
+// The registry is populated first and the active slots after it, so unload
+// undoes them in the opposite order.
+bool populate_capabilities(const PopulateContext &ctx,
+                           const vef_registration_t *reg,
+                           std::string &error_message) {
+  if (needs_preview_opt_in(reg) && !vsql_allow_preview_extensions) {
+    error_message = requires_registry_capabilities(reg)
+                        ? "extension requires preview capabilities but "
+                          "vsql_allow_preview_extensions is OFF"
+                        : "extension is built against the dev ABI but "
+                          "vsql_allow_preview_extensions is OFF";
+    return true;
+  }
+  return populate_registry_capabilities(ctx, reg, error_message) ||
+         populate_active_slots(ctx, reg, error_message);
+}
+
+bool depopulate_capabilities(const DepopulateContext &ctx,
+                             const vef_registration_t *reg) {
+  // Both run even if the first reports something unreleased.
+  const bool slots_unreleased = depopulate_active_slots(ctx, reg);
+  const bool registry_unreleased = depopulate_registry_capabilities(ctx, reg);
+  return slots_unreleased || registry_unreleased;
 }
 
 }  // namespace villagesql::services

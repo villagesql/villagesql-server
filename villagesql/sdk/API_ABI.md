@@ -135,11 +135,12 @@ structs in `abi/types.h` and the headers under `abi/preview/`.
 
 ### Entries and their protocol check
 
-An entry is anything appended to an ABI struct or enum and guarded by a
-protocol check: a scalar field (`max_result_length`), a function pointer
-(`on_init`) or an enum value (`VEF_TYPE_BINARY`). The check names the protocol
-that adds the entry, for example `protocol >= VEF_PROTOCOL_6`. Never write
-`VEF_PROTOCOL_CURRENT` in a check, because its value moves at every roll.
+An entry is anything appended to an ABI struct or enum and guarded by a protocol
+check: a scalar field (`max_result_length`), a function pointer (`on_init`), an
+enum value (`VEF_TYPE_BINARY`) or a slot (see [Slots](#slots)). The check names
+the protocol that adds the entry, for example `protocol >= VEF_PROTOCOL_6`.
+Never write `VEF_PROTOCOL_CURRENT` in a check, because its value moves at every
+roll.
 
 ### Dev and released
 
@@ -159,8 +160,17 @@ A dev entry can be changed in place: retyped, reordered, renamed or removed.
 A released entry cannot. New behavior for a released struct is a new entry,
 appended and guarded by the protocol that releases it.
 
+The check also says whether the next roll releases a dev entry. An entry ready
+for release is written with the dev protocol's number, such as
+`protocol >= VEF_PROTOCOL_6`. An entry that will still be unfinished at the
+next release is written `protocol >= VEF_PROTOCOL_UNRELEASED`. That is an alias
+for the dev protocol, so the roll carries the entry into the next dev protocol
+instead of releasing it.
+
 There is only ever one dev protocol. A roll releases it and opens the next one,
-and the server then rejects extensions built against the old dev protocol.
+and the server then rejects extensions built against the old dev protocol. Any
+two binaries that load together at the dev protocol were therefore built with
+the same value of `VEF_PROTOCOL_UNRELEASED`.
 
 A dev entry that a roll does not release stays dev under the new dev protocol.
 Leave it out of the `stable_sdk/v{M+1}` snapshot, and retarget its check to
@@ -174,6 +184,34 @@ unavoidable, apply it only from the protocol that introduces it, and say so in
 the `vef_protocol_t` comment for that protocol. Rejecting input the ABI never
 allowed, such as a result shorter than its declared length, is a fix and
 applies to every protocol. The PR should still say which protocols it affects.
+
+### Slots
+
+A slot is a pointer field appended to `vef_register_arg_t` or
+`vef_registration_t`, guarded like any other entry. It points to a feature's
+sub-struct, which starts with `vef_slot_header_t`. The header's tag identifies
+the sub-struct, so a slot that points at the wrong one fails the check instead
+of being misread.
+
+- A **service slot** in `vef_register_arg_t` carries a server vtable to the
+  extension. The SDK hands it to the extension's wrapper only at the end of a
+  successful `vef_register()`.
+- A **request slot** in `vef_registration_t` carries what the extension asks
+  the server to act on at load, such as variables to register. The server
+  undoes it at unload. Each feature with a request slot has a row in
+  `kActiveSlots` (`villagesql/services/active_slots.cc`).
+
+A sub-struct has its parent's protocol. A field appended to it later carries
+its own protocol comment and is read only when the parent's protocol is at
+least that. Each slot feature has one `<FEATURE>_SLOT_PROTOCOL` line in the
+SLOTS section of `abi/types.h`, and releasing the feature is an edit to that
+line alone.
+
+Prefer an inline field. A slot fits a group of entries versioned together, such
+as a vtable or a config list, or a feature still being built when a release is
+cut: the release freezes only the pointer, and the sub-struct can keep changing
+in dev. Structs filled on every call, such as `vef_vdf_args_t`, take inline
+fields only, because a slot adds a pointer hop per call.
 
 ### Dev extensions are coupled to their server build
 

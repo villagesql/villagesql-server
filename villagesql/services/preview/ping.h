@@ -24,6 +24,9 @@ namespace villagesql::services {
 // capability.
 vef_preview_ping_t *preview_ping_vtable();
 
+// Returns the ping service the server places in vef_register_arg_t.ping.
+const vef_ping_service_t *ping_service();
+
 }  // namespace villagesql::services
 
 #endif  // VILLAGESQL_SERVICES_PREVIEW_PING_H
