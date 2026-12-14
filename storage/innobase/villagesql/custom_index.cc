@@ -42,6 +42,7 @@
 #include "storage/innobase/include/dict0mem.h"
 #include "storage/innobase/include/ha_prototypes.h"
 #include "storage/innobase/include/lock0lock.h"
+#include "storage/innobase/include/log0buf.h"
 #include "storage/innobase/include/log0chkp.h"
 #include "storage/innobase/include/mach0data.h"
 #include "storage/innobase/include/mem0mem.h"
@@ -1038,6 +1039,14 @@ dberr_t Custom_index::insert(dict_index_t *index, trx_id_t trx_id,
                    << error_msg;
     return DB_VILLAGESQL_ERROR;
   }
+
+  // VillageSQL: Crash after the extension stored the entry and before the
+  // mapping B-tree record is inserted. The redo of the entry is flushed first,
+  // so that recovery finds it.
+  DBUG_EXECUTE_IF("villagesql_crash_after_custom_index_insert", {
+    log_buffer_flush_to_disk();
+    DBUG_SUICIDE();
+  });
 
   // TODO(villagesql-indexing): Make the custom index insert and mapping B-tree
   // insert atomic. A crash between them would leave a stale entry in the

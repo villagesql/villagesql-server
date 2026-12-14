@@ -68,6 +68,7 @@ not specific to them. Scope says where an issue is:
 | KNN-42 | A READ UNCOMMITTED scan into the record buffer asserts on a row whose column store value is not written yet | Column store | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_read_uncommitted_record_buffer, on tomas/knn-review-on-deb23-main) |
 | KNN-44 | An insert that reuses a delete-marked record never frees the old column store value | Column store | 🔴 open, fix on tomas/knn-review-on-deb23-main | (villagesql/extension/vsql-storage-test storage_reuse_old_value, on tomas/knn-review-on-deb23-main) |
 | KNN-45 | Purge run again after a restart asserts on the mapping B-tree record of a row that reused the column reference (index without an entry reference) | Custom index | 🔴 open, fix on tomas/knn-review-on-deb23-main | (delete/purge_again_after_restart, on tomas/knn-review-on-deb23-main) |
+| KNN-46 | A crash between the custom index insert and its mapping B-tree insert leaves an entry whose value rollback frees | Custom index | 🔴 open | rollback/hnsw_crash_before_mapping_insert (needs the debug point villagesql_crash_after_custom_index_insert, uncommitted on tomas/knn-review-on-deb23-main) |
 
 ## Not implemented yet
 
@@ -1420,3 +1421,37 @@ still not implemented on /40.
   40 trials on release and 40 on debug with no assert and no
   non-delete-marked errors. Those runs never logged the skip, so they did not
   reach this case.
+
+## KNN-46: A crash between the custom index insert and its mapping B-tree insert leaves an entry whose value rollback frees
+
+- Seen on: tomas/knn-review-on-deb23-main, debug build, vsql-vector (b104980
+  and the KNN-29 fix branch). Found by pstress (vector workload, kill -9
+  restarts): the check after a restart failed with `SVECTOR: fetch: slot 62
+  is free`. With the KNN-29 fix, purge also asserted at row0purge.cc:648 on
+  `Failed to fetch column v from column storage` (6 of 19 runs of a kill
+  probe, 0 of 10 without the fix, which reads fewer vectors in purge).
+- Cause: the known gap in Custom_index::insert (custom_index.cc), marked by
+  `TODO(villagesql-indexing): Make the custom index insert and mapping B-tree
+  insert atomic. A crash between them would leave a stale entry in the custom
+  index.` The extension's entry (the HNSW node) is durable as soon as the
+  extension returns. If the server is killed before the mapping B-tree record
+  is written, recovery rolls back the insert: Custom_index::rollback finds no
+  mapping record, takes it as never inserted and skips the extension, and the
+  undo of the row frees the vector. The node stays in the graph, linked to
+  its neighbours, with a column reference to a free slot. KNN reads and
+  purge that reach it fail. Once a new row takes the freed slot, the node
+  reads that row's vector and its mapping lookup finds that row, so KNN reads
+  return the row twice. This matches the vector workload's "rows returned
+  twice" check failures (2026-11-25 vv2, 2026-12-14 vv1 and vv5w), each in the
+  checks after a crash.
+- Repro: rollback/hnsw_crash_before_mapping_insert. HNSW index on 8 rows;
+  INSERT row 9 with the debug point villagesql_crash_after_custom_index_insert
+  (in Custom_index::insert after the extension insert: flush the redo log,
+  then kill the server); restart and wait for rollback. The first KNN read
+  fails with `SVECTOR: fetch: slot 8 is free`. Fails every run (6 of 6, with
+  both vsql-vector builds).
+- Expected: 8 rows; KNN reads return rows 1 to 8, and after two more inserts
+  rows 1 to 8, 10 and 11.
+- Probe for the slot reuse (pstress run/knn46-dup): the same kill, then INSERT
+  row 10 before any read. KNN reads return 10 twice (from [1,0,0,0]: 1, 4, 8,
+  2, 5, 3, 6, 7, 10, 10), with both vsql-vector builds.
