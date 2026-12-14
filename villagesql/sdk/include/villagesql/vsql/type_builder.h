@@ -109,6 +109,17 @@ struct has_params_functions<
 template <auto V>
 inline constexpr bool always_false_value = false;
 
+// True when A and B are the same function. Function pointers of different
+// types cannot be compared with ==, so compare only when the types match.
+template <auto A, auto B>
+constexpr bool same_function() {
+  if constexpr (std::is_same_v<decltype(A), decltype(B)>) {
+    return A == B;
+  } else {
+    return false;
+  }
+}
+
 }  // namespace detail
 
 // =============================================================================
@@ -247,7 +258,7 @@ class TypeBuilder {
   // the same P. Types that read their parameters differently need different
   // params structs.
   //
-  // The older spelling .params<P, &P::parse, &P::to_strings>() is deprecated
+  // The older form .params<P, &P::parse, &P::to_strings>() is deprecated
   // but still accepted, so extensions written against earlier SDKs keep
   // compiling. Any other functions are rejected.
   template <typename P>
@@ -285,43 +296,24 @@ class TypeBuilder {
     }
   }
 
-  // The older spelling, kept so extensions written against earlier SDKs keep
+  // The older form, kept so extensions written against earlier SDKs keep
   // compiling. Only P's own functions are accepted.
   //
   // TODO(villagesql-general): remove once every supported stable SDK has
-  // .params<P>(), so no extension needs this spelling. Delete the
+  // .params<P>(), so no extension needs this form. Delete the
   // extension_params_deprecated_form test with it.
-  //
-  // static_assert needs its message as a string literal, so each message is a
-  // macro.
-#define VEF_DETAIL_PARAMS_PARSE_ERR_MSG                                 \
-  "params<P, &Parse, &ToStrings>(): Parse must be &P::parse. A type's " \
-  "parse function is always its params struct's P::parse. Prefer "      \
-  ".params<P>()."
-#define VEF_DETAIL_PARAMS_TO_STRINGS_ERR_MSG                              \
-  "params<P, &Parse, &ToStrings>(): ToStrings must be &P::to_strings. A " \
-  "type's to_strings function is always its params struct's "             \
-  "P::to_strings. Prefer .params<P>()."
   template <typename P, auto Parse, auto ToStrings>
   [[deprecated("use .params<P>(); it takes P::parse and P::to_strings from P")]]
   constexpr auto params() const {
     if constexpr (detail::has_params_functions<P>::value) {
-      // Function pointers of different types cannot be compared with ==, so
-      // check the type first and compare only when it matches.
-      constexpr bool parse_type_matches =
-          std::is_same_v<decltype(Parse), decltype(&P::parse)>;
-      static_assert(parse_type_matches, VEF_DETAIL_PARAMS_PARSE_ERR_MSG);
-      if constexpr (parse_type_matches) {
-        static_assert(Parse == &P::parse, VEF_DETAIL_PARAMS_PARSE_ERR_MSG);
-      }
-      constexpr bool to_strings_type_matches =
-          std::is_same_v<decltype(ToStrings), decltype(&P::to_strings)>;
-      static_assert(to_strings_type_matches,
-                    VEF_DETAIL_PARAMS_TO_STRINGS_ERR_MSG);
-      if constexpr (to_strings_type_matches) {
-        static_assert(ToStrings == &P::to_strings,
-                      VEF_DETAIL_PARAMS_TO_STRINGS_ERR_MSG);
-      }
+      static_assert(detail::same_function<Parse, &P::parse>(),
+                    "params<P, &Parse, &ToStrings>(): Parse must be &P::parse. "
+                    "A type's parse function is always its params struct's "
+                    "P::parse. Prefer .params<P>().");
+      static_assert(detail::same_function<ToStrings, &P::to_strings>(),
+                    "params<P, &Parse, &ToStrings>(): ToStrings must be "
+                    "&P::to_strings. A type's to_strings function is always "
+                    "its params struct's P::to_strings. Prefer .params<P>().");
     }
     return params<P>();
   }

@@ -1,7 +1,7 @@
 # .params<P>() uses P's own static members P::parse and P::to_strings. The
 # SDK keeps one cache of parsed parameters per params struct, so two types
 # that shared P but parsed it differently used to read each other's
-# parameters. The older spelling .params<P, &Parse, &ToStrings>() is still
+# parameters. The older form .params<P, &Parse, &ToStrings>() is still
 # accepted, but only with &P::parse and &P::to_strings. Each case below is a
 # build error.
 

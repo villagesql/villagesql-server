@@ -84,7 +84,7 @@ int dims_compare(vsql::CustomArgWith<DimsParams> a,
 
 static constexpr const char kDimsName[] = "DEPRECATED_DIMS";
 
-// The deprecated spelling, with its warning switched off.
+// The deprecated form, with its warning switched off.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 constexpr auto DEPRECATED_DIMS =
