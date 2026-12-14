@@ -132,8 +132,8 @@ bool SystemTableMap<EntryType, Mode>::write_uncommitted_to_table(
   }
 
   // Get uncommitted operations for this THD
-  auto thd_it = m_uncommitted.find(thd);
-  if (thd_it == m_uncommitted.end() || thd_it->second.empty()) {
+  UncommittedList *list = uncommitted_list(thd);
+  if (list == nullptr || list->empty()) {
     return false;  // No operations to write
   }
 
@@ -161,7 +161,7 @@ bool SystemTableMap<EntryType, Mode>::write_uncommitted_to_table(
   sys_table->use_all_columns();
 
   // Apply each pending operation to the table in order
-  for (PendingOperation<EntryType> &op : thd_it->second) {
+  for (PendingOperation<EntryType> &op : *list) {
     switch (op.op_type) {
       case OperationType::INSERT:
         // Prepare record for write (sets defaults)

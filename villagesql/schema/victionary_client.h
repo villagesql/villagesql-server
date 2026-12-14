@@ -23,6 +23,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <string>
@@ -54,6 +55,7 @@
 #include "villagesql/schema/systable/extensions.h"
 #include "villagesql/schema/systable/properties.h"
 #include "villagesql/schema/util.h"
+#include "villagesql/schema/victionary_session.h"
 
 // Forward declarations for friend classes
 namespace villagesql_unittest {
@@ -89,55 +91,69 @@ class VictionaryReadView;
 class VictionaryReadGuard;
 class VictionaryWriteGuard;
 
-// Operation types for pending changes to system tables or extension objects
-enum class OperationType {
-  INSERT,  // Insert a new row
-  UPDATE,  // Update an existing row
-  DELETE   // Delete an existing row
-};
-
 // Persistence mode for SystemTableMap
 // PERSISTENT: Default behavior - loads from and writes to backing system table
 // MEMORY_ONLY: Pure in-memory storage - no table I/O, just in-memory objects
 enum class PersistenceMode { PERSISTENT, MEMORY_ONLY };
 
-// Wrapper for a pending operation on a system table entry
+// Names the session an operation acts for, wherever the victionary takes
+// one. Server code passes its THD (`thd` or `*thd`), which converts to this
+// implicitly; the session's VictionarySession is then the one the THD owns.
+// Unit tests have no THD and pass a VictionarySession of their own instead.
 //
-// Uses shared_ptr<EntryType> to:
-// - Avoid requiring copy constructors on EntryType
-// - Allow cheap commit (just move the shared_ptr to m_committed)
-// - Unify DELETE handling (nullptr entry means delete by key)
-template <typename EntryType>
-struct PendingOperation {
-  using key_type = typename EntryType::key_type;
+// A null THD or session means no session: the operation sees only committed
+// entries.
+class VictionarySessionRef {
+ public:
+  // Implicit, so that callers pass a THD or a VictionarySession as is.
+  VictionarySessionRef(THD *thd) : m_thd(thd) {}
+  VictionarySessionRef(THD &thd) : m_thd(&thd) {}
+  VictionarySessionRef(VictionarySession *session) : m_session(session) {}
+  VictionarySessionRef(VictionarySession &session) : m_session(&session) {}
+  VictionarySessionRef(std::nullptr_t) {}
 
-  OperationType op_type;
-  std::shared_ptr<EntryType> entry;  // nullptr for DELETE-by-key
+  // The session's uncommitted changes. nullptr when there is no session, or
+  // when it is a THD that has never marked a change.
+  VictionarySession *get() const {
+    if (m_session != nullptr) return m_session;
+    if (m_thd != nullptr) return m_thd->villagesql_victionary_session.get();
+    return nullptr;
+  }
 
-  // For UPDATE operations: the old key if the key changes (e.g., rename)
-  // For DELETE operations: the key to delete (when entry is nullptr)
-  // TODO(villagesql): maybe adding a DELETE+INSERT would be simpler?
-  key_type key;
+  // The session's uncommitted changes, created on the THD if it has none
+  // yet. Requires a session.
+  VictionarySession &get_or_create() const {
+    if (m_session != nullptr) return *m_session;
+    assert(m_thd != nullptr);
+    if (m_thd->villagesql_victionary_session == nullptr) {
+      m_thd->villagesql_victionary_session =
+          std::make_unique<VictionarySession>();
+    }
+    return *m_thd->villagesql_victionary_session;
+  }
 
-  PendingOperation() = delete;
+  // True when the session has an uncommitted operation on any map. It reads
+  // only the session's own state, so it needs no victionary lock.
+  bool has_uncommitted() const {
+    const VictionarySession *session = get();
+    return session != nullptr && session->has_uncommitted();
+  }
 
-  // Constructor for INSERT (no key needed)
-  PendingOperation(OperationType type, std::shared_ptr<EntryType> e)
-      : op_type(type), entry(std::move(e)), key() {}
-
-  // Constructor for UPDATE (with old key) or DELETE (with key to delete)
-  PendingOperation(OperationType type, std::shared_ptr<EntryType> e, key_type k)
-      : op_type(type), entry(std::move(e)), key(std::move(k)) {}
+ private:
+  THD *m_thd{nullptr};
+  VictionarySession *m_session{nullptr};
 };
 
 // Generic map for any VillageSQL system object or table row. Each collection
 // (SystemTableMap) internally correspends to a systable (if in PERSISTENT mode)
 // or a keyed collection of similarly-typed extension objects (if MEMORY_ONLY
 // mode). Maps the key of the system object/table row to an entry representing
-// the contents of the row or the object itself. Provides thread-safe storage of
-// committed and uncommitted entries (uncommitted entries are internally keyed
-// also by THD).
-// Note: All methods assume caller holds VictionaryClient's lock
+// the contents of the row or the object itself. Holds the committed entries.
+// A session's uncommitted operations on the map live in that session's
+// VictionarySession; the methods here that take a VictionarySessionRef read or
+// change them.
+// Note: All methods assume caller holds VictionaryClient's lock, including
+// those that only touch the session's own operations.
 //
 // Template parameters:
 //   EntryType - The entry type (e.g., ColumnEntry)
@@ -161,38 +177,36 @@ class SystemTableMap {
   // Note: Caller must hold VictionaryClient lock. Callers reach a map only
   // through a VictionaryReadGuard or a VictionaryWriteGuard, which holds it.
 
-  // Get entry considering uncommitted operations for this THD.
+  // Get entry considering uncommitted operations for this session.
   // Returns the most recent version of the entry (uncommitted if exists, else
   // committed). If the entry is marked for deletion, returns nullptr
   // Requires >=read lock
-  const EntryType *get(THD *thd, const std::string &key_str) const {
+  const EntryType *get(VictionarySessionRef session,
+                       const std::string &key_str) const {
     assert_read_or_write_lock_held();
-    // Check if this is in the context of a THD and has uncommitted operations
-    if (thd) {
-      auto thd_it = m_uncommitted.find(thd);
-      if (thd_it != m_uncommitted.end()) {
-        // Search through the list of pending operations recording the most
-        // recent operation on this key
-        const PendingOperation<EntryType> *most_recent_op = nullptr;
-        for (const PendingOperation<EntryType> &op : thd_it->second) {
-          // Get the key for this operation
-          // For ops with entry, use entry's key; otherwise use stored key
-          const std::string &op_key =
-              op.entry ? op.entry->key().str() : op.key.str();
-          if (op_key == key_str || (op.op_type == OperationType::UPDATE &&
-                                    op.key.str() == key_str)) {
-            most_recent_op = &op;
-          }
+    // Check if the session has uncommitted operations
+    if (const UncommittedList *list = uncommitted_list(session)) {
+      // Search through the list of pending operations recording the most
+      // recent operation on this key
+      const PendingOperation<EntryType> *most_recent_op = nullptr;
+      for (const PendingOperation<EntryType> &op : *list) {
+        // Get the key for this operation
+        // For ops with entry, use entry's key; otherwise use stored key
+        const std::string &op_key =
+            op.entry ? op.entry->key().str() : op.key.str();
+        if (op_key == key_str ||
+            (op.op_type == OperationType::UPDATE && op.key.str() == key_str)) {
+          most_recent_op = &op;
         }
+      }
 
-        // If we found an operation on this key, use it
-        if (most_recent_op) {
-          if (most_recent_op->op_type == OperationType::DELETE) {
-            return nullptr;  // Entry is marked for deletion
-          }
-          assert(most_recent_op->entry);
-          return most_recent_op->entry.get();
+      // If we found an operation on this key, use it
+      if (most_recent_op) {
+        if (most_recent_op->op_type == OperationType::DELETE) {
+          return nullptr;  // Entry is marked for deletion
         }
+        assert(most_recent_op->entry);
+        return most_recent_op->entry.get();
       }
     }
 
@@ -357,13 +371,15 @@ class SystemTableMap {
     return it->second;
   }
 
-  bool has_uncommitted(THD *thd) const {
+  bool has_uncommitted(VictionarySessionRef session) const {
     assert_read_or_write_lock_held();
-    auto thd_it = m_uncommitted.find(thd);
-    return (thd_it != m_uncommitted.end() && !thd_it->second.empty());
+    const UncommittedList *list = uncommitted_list(session);
+    return list != nullptr && !list->empty();
   }
 
   // ===== High-level operation marking APIs =====
+  // Each adds an operation to the session's uncommitted operations on this
+  // map; the committed entries change when the session commits.
   // REQUIRES: Caller must hold write lock
   // Entry parameters use rvalue references to make ownership transfer explicit.
   // Callers must use std::move() to pass entries.
@@ -371,8 +387,8 @@ class SystemTableMap {
   using key_type = typename EntryType::key_type;
 
   // Mark an entry for insertion
-  bool MarkForInsertion(THD &thd, EntryType &&entry) {
-    return add_uncommitted_insert_or_update(thd, OperationType::INSERT,
+  bool MarkForInsertion(VictionarySessionRef session, EntryType &&entry) {
+    return add_uncommitted_insert_or_update(session, OperationType::INSERT,
                                             std::move(entry));
   }
 
@@ -380,16 +396,17 @@ class SystemTableMap {
   // old_key is the key to look up for update (may differ from entry.key() for
   // renames)
   // Pass by value to enable move semantics
-  bool MarkForUpdate(THD &thd, EntryType &&entry, key_type old_key) {
+  bool MarkForUpdate(VictionarySessionRef session, EntryType &&entry,
+                     key_type old_key) {
     return add_uncommitted_insert_or_update(
-        thd, OperationType::UPDATE, std::move(entry), std::move(old_key));
+        session, OperationType::UPDATE, std::move(entry), std::move(old_key));
   }
 
   // Mark an entry for deletion by key
   // DELETE only needs the key - no entry required
   // Pass by value to enable move semantics
-  bool MarkForDeletion(THD &thd, key_type key) {
-    return add_uncommitted_delete(thd, std::move(key));
+  bool MarkForDeletion(VictionarySessionRef session, key_type key) {
+    return add_uncommitted_delete(session, std::move(key));
   }
 
   // ===== Internal operation tracking =====
@@ -398,7 +415,8 @@ class SystemTableMap {
   // Internal: mark INSERT or UPDATE operation
   // For INSERT, key is unused (default empty). For UPDATE, key is the old key.
   // Caller must hold write lock
-  bool add_uncommitted_insert_or_update(THD &thd, OperationType op_type,
+  bool add_uncommitted_insert_or_update(VictionarySessionRef session,
+                                        OperationType op_type,
                                         EntryType &&entry, key_type key = {}) {
     assert_write_lock_held();
     assert(op_type == OperationType::INSERT ||
@@ -417,49 +435,38 @@ class SystemTableMap {
       return true;
     }
 
-    m_uncommitted[&thd].emplace_back(op_type, std::move(entry_ptr),
-                                     std::move(key));
-    m_uncommitted_entry_count.fetch_add(1);
+    session.get_or_create().uncommitted<EntryType>().emplace_back(
+        op_type, std::move(entry_ptr), std::move(key));
     return false;
   }
 
   // Internal: mark DELETE operation (by key, no entry needed)
   // Caller must hold write lock
-  bool add_uncommitted_delete(THD &thd, key_type key) {
+  bool add_uncommitted_delete(VictionarySessionRef session, key_type key) {
     assert_write_lock_held();
 
     // entry is nullptr for DELETE-by-key
-    m_uncommitted[&thd].emplace_back(OperationType::DELETE, nullptr,
-                                     std::move(key));
-    m_uncommitted_entry_count.fetch_add(1);
+    session.get_or_create().uncommitted<EntryType>().emplace_back(
+        OperationType::DELETE, nullptr, std::move(key));
     return false;
   }
 
  public:
-  // Number of pending (uncommitted) operations across ALL sessions. Readable
-  // without the VictionaryClient lock: a session that staged an operation did
-  // so on its own thread before it commits or rolls back, so it always sees a
-  // non-zero count for its own pending work.
-  uint64_t uncommitted_entry_count() const {
-    return m_uncommitted_entry_count.load();
-  }
-
   // ===== Transaction lifecycle =====
 
+  // Applies the session's uncommitted operations on this map to the
+  // committed entries, and empties its list.
   // Requires write lock
-  void commit(THD *thd) {
+  void commit(VictionarySessionRef session) {
     assert_write_lock_held();
-    if (!thd) return;
 
-    auto thd_it = m_uncommitted.find(thd);
-    if (thd_it == m_uncommitted.end()) {
+    UncommittedList *list = uncommitted_list(session);
+    if (list == nullptr || list->empty()) {
       return;  // No uncommitted operations
     }
 
-    decrease_uncommitted_entry_count(thd_it->second.size());
-
     // Apply all pending operations to committed map in order
-    for (PendingOperation<EntryType> &op : thd_it->second) {
+    for (PendingOperation<EntryType> &op : *list) {
       switch (op.op_type) {
         case OperationType::INSERT:
         case OperationType::UPDATE: {
@@ -483,19 +490,16 @@ class SystemTableMap {
       }
     }
 
-    m_uncommitted.erase(thd);
+    list->clear();
     BumpVictionaryGeneration();
   }
 
+  // Discards the session's uncommitted operations on this map.
   // Requires write lock
-  void rollback(THD *thd) {
+  void rollback(VictionarySessionRef session) {
     assert_write_lock_held();
-    if (!thd) return;
 
-    auto thd_it = m_uncommitted.find(thd);
-    if (thd_it == m_uncommitted.end()) return;
-    decrease_uncommitted_entry_count(thd_it->second.size());
-    m_uncommitted.erase(thd_it);
+    if (UncommittedList *list = uncommitted_list(session)) list->clear();
   }
 
   // Removes the committed entries for which pred returns true. References
@@ -508,48 +512,41 @@ class SystemTableMap {
                   [&](const auto &item) { return pred(*item.second); });
   }
 
-  // A position in this THD's uncommitted operations. rollback_to() discards
+  // A position in a session's uncommitted operations. rollback_to() discards
   // the operations marked after it and keeps the earlier ones.
   struct SavepointPosition {
     size_t elements;
   };
 
   // Requires read or write lock
-  SavepointPosition savepoint(THD *thd) const {
+  SavepointPosition savepoint(VictionarySessionRef session) const {
     assert_read_or_write_lock_held();
-    auto thd_it = m_uncommitted.find(thd);
-    return {thd_it == m_uncommitted.end() ? 0 : thd_it->second.size()};
+    const UncommittedList *list = uncommitted_list(session);
+    return {list == nullptr ? 0 : list->size()};
   }
 
   // Requires write lock
-  void rollback_to(THD *thd, SavepointPosition savepoint) {
+  void rollback_to(VictionarySessionRef session, SavepointPosition savepoint) {
     assert_write_lock_held();
-    if (!thd) return;
 
-    auto thd_it = m_uncommitted.find(thd);
-    if (thd_it == m_uncommitted.end()) {
+    UncommittedList *list = uncommitted_list(session);
+    if (list == nullptr) {
       assert(savepoint.elements == 0);
       return;
     }
 
-    UncommittedList &list = thd_it->second;
-    assert(list.size() >= savepoint.elements);
-    if (savepoint.elements == 0) {
-      rollback(thd);
-      return;
-    }
-    decrease_uncommitted_entry_count(list.size() - savepoint.elements);
-    list.erase(list.begin() + savepoint.elements, list.end());
+    assert(list->size() >= savepoint.elements);
+    list->erase(list->begin() + savepoint.elements, list->end());
   }
 
   // ===== Bulk operations =====
 
+  // Removes every committed entry. Uncommitted operations belong to their
+  // sessions and stay with them.
   // Requires write lock
   void clear() {
     assert_write_lock_held();
     m_committed.clear();
-    m_uncommitted.clear();
-    m_uncommitted_entry_count.store(0);
     BumpVictionaryGeneration();
   }
 
@@ -565,7 +562,7 @@ class SystemTableMap {
   bool reload_from_table(THD *thd, const char *schema_name,
                          const char *table_name);
 
-  // Write all uncommitted entries for this THD to the backing system table
+  // Write this THD's uncommitted operations to the backing system table
   // Caller must hold read lock
   // Returns false on success, true on error
   template <PersistenceMode M = Mode,
@@ -599,22 +596,22 @@ class SystemTableMap {
     return result;
   }
 
-  // Get all entries matching a prefix that are visible to this THD: committed
-  // entries with any uncommitted operations for this THD overlaid (inserts add,
-  // updates replace, deletes hide). Needed during DDL, where the rows staged by
-  // the current statement are not yet committed.
+  // Get all entries matching a prefix that are visible to this session:
+  // committed entries with the session's uncommitted operations overlaid
+  // (inserts add, updates replace, deletes hide). Needed during DDL, where the
+  // rows staged by the current statement are not yet committed.
   // REQUIRES: Caller must hold read lock
   // WARNING: Returned pointers are only valid while lock is held
   template <typename T = EntryType>
   std::vector<const EntryType *> get_prefix(
-      THD *thd, const typename T::key_prefix_type &prefix) const {
+      VictionarySessionRef session,
+      const typename T::key_prefix_type &prefix) const {
     assert_read_or_write_lock_held();
     const std::string &prefix_str = prefix.str();
     if (prefix_str.empty()) return {};
-    if (!thd) return get_prefix_committed<T>(prefix);
 
-    auto thd_it = m_uncommitted.find(thd);
-    if (thd_it == m_uncommitted.end() || thd_it->second.empty()) {
+    const UncommittedList *list = uncommitted_list(session);
+    if (list == nullptr || list->empty()) {
       return get_prefix_committed<T>(prefix);
     }
 
@@ -627,7 +624,7 @@ class SystemTableMap {
     // Walk staged ops in order; the most recent op per key wins. A nullptr
     // entry means the key is hidden (DELETE, or the old key of a rename).
     std::map<std::string, const EntryType *> staged;
-    for (const PendingOperation<EntryType> &op : thd_it->second) {
+    for (const PendingOperation<EntryType> &op : *list) {
       if (op.op_type == OperationType::UPDATE) {
         const std::string &old_key = op.key.str();
         if (!old_key.empty() && in_range(old_key)) staged[old_key] = nullptr;
@@ -673,19 +670,18 @@ class SystemTableMap {
     return result;
   }
 
-  // Get all entries visible to this THD: committed entries with any
-  // uncommitted operations for this THD overlaid (updates replace,
+  // Get all entries visible to this session: committed entries with the
+  // session's uncommitted operations overlaid (updates replace,
   // inserts add, deletes hide). Useful for iteration in transactions
   // that have already staged mutations and want to see their effective
   // view rather than the committed-only view.
   // REQUIRES: Caller must hold read lock
   // WARNING: Same pointer-lifetime rule as get_all_committed.
-  std::vector<const EntryType *> get_all(THD *thd) const {
+  std::vector<const EntryType *> get_all(VictionarySessionRef session) const {
     assert_read_or_write_lock_held();
-    if (!thd) return get_all_committed();
 
-    auto thd_it = m_uncommitted.find(thd);
-    if (thd_it == m_uncommitted.end() || thd_it->second.empty()) {
+    const UncommittedList *list = uncommitted_list(session);
+    if (list == nullptr || list->empty()) {
       return get_all_committed();
     }
 
@@ -693,7 +689,7 @@ class SystemTableMap {
     // Records both the op type and the entry pointer (nullptr for delete).
     std::unordered_map<std::string, OperationType> op_by_key;
     std::unordered_map<std::string, const EntryType *> entry_by_key;
-    for (const PendingOperation<EntryType> &op : thd_it->second) {
+    for (const PendingOperation<EntryType> &op : *list) {
       const std::string &k = op.entry ? op.entry->key().str() : op.key.str();
       op_by_key[k] = op.op_type;
       entry_by_key[k] = op.entry.get();
@@ -744,7 +740,6 @@ class SystemTableMap {
 
   struct Stats {
     size_t committed_entries;
-    size_t uncommitted_entries;
     uint64_t hits;
     uint64_t misses;
   };
@@ -752,36 +747,22 @@ class SystemTableMap {
   // Requires read lock
   Stats get_stats() const {
     assert_read_or_write_lock_held();
-#ifndef NDEBUG
-    // The counter must equal the entries held; every stats read checks it.
-    size_t summed = 0;
-    for (const auto &[_, list] : m_uncommitted) summed += list.size();
-    assert(summed == m_uncommitted_entry_count.load());
-#endif
-    return {m_committed.size(), m_uncommitted_entry_count.load(), m_hits.load(),
-            m_misses.load()};
+    return {m_committed.size(), m_hits.load(), m_misses.load()};
   }
 
  private:
   using EntryKeyType = typename EntryType::key_type;
   using CommittedMap = std::map<std::string, std::shared_ptr<EntryType>>;
-  using UncommittedList = std::vector<PendingOperation<EntryType>>;
+  using UncommittedList = VictionarySession::UncommittedList<EntryType>;
 
   CommittedMap m_committed;
-  std::map<THD *, UncommittedList> m_uncommitted;
 
-  // Count of PendingOperation entries held in m_uncommitted (all sessions).
-  // Modified only under the write lock; read lock-free by
-  // uncommitted_entry_count().
-  std::atomic<uint64_t> m_uncommitted_entry_count{0};
-
-  // Lowers m_uncommitted_entry_count by n; every commit, rollback and
-  // rollback_to goes through it. Debug builds also check that the count held
-  // at least n, so an undercount is caught where it happens.
-  void decrease_uncommitted_entry_count(uint64_t n) {
-    [[maybe_unused]] const uint64_t old_count =
-        m_uncommitted_entry_count.fetch_sub(n);
-    assert(old_count >= n);
+  // The session's uncommitted operations on this map. nullptr when there is
+  // no session or it has never marked a change; the list can also be empty.
+  static UncommittedList *uncommitted_list(VictionarySessionRef session) {
+    VictionarySession *state = session.get();
+    if (state == nullptr) return nullptr;
+    return &state->uncommitted<EntryType>();
   }
 
   // Per-map statistics
@@ -851,14 +832,16 @@ class VictionaryClient {
   // ===== Transaction lifecycle - operates on ALL tables =====
 
   // Commit all uncommitted entries across all tables for this transaction.
-  // Takes the write lock; the caller must not hold the lock.
-  void commit_all_tables(THD *thd);
+  // Takes the write lock, unless the session has no uncommitted entries; the
+  // caller must not hold the lock.
+  void commit_all_tables(VictionarySessionRef session);
 
   // Rollback all uncommitted entries across all tables for this transaction.
-  // Takes the write lock; the caller must not hold the lock.
-  void rollback_all_tables(THD *thd);
+  // Takes the write lock, unless the session has no uncommitted entries; the
+  // caller must not hold the lock.
+  void rollback_all_tables(VictionarySessionRef session);
 
-  // A position in this THD's uncommitted entries across all tables, taken
+  // A position in a session's uncommitted entries across all tables, taken
   // with VictionaryReadView::savepoint_all_tables().
   // VictionaryWriteGuard::rollback_all_tables_to() discards the entries marked
   // after it and keeps the earlier ones, so a failed step can be undone
@@ -951,19 +934,8 @@ class VictionaryClient {
   VictionaryClient(const VictionaryClient &) = delete;
   VictionaryClient &operator=(const VictionaryClient &) = delete;
 
-  // True when any session has pending (uncommitted) operations in any table.
-  // Lock-free. commit_all_tables()/rollback_all_tables() use it to return
-  // without the write lock in the common case where nothing is pending.
-  bool has_uncommitted_operations() const {
-    bool any = false;
-    for_each_table([&any](const auto &table) {
-      any = any || table.uncommitted_entry_count() != 0;
-    });
-    return any;
-  }
-
-  // Calls fn(table) for every table map, in a fixed order. Commit, rollback,
-  // clear and the pending check use it. Update it when a map is added.
+  // Calls fn(table) for every table map, in a fixed order. Commit, rollback
+  // and clear use it. Update it when a map is added.
   // TODO(villagesql-general): Use it for savepoint, rollback_to, write and
   // reload too.
   template <typename Fn>
@@ -1006,11 +978,12 @@ class VictionaryClient {
   std::vector<const IndexColumnEntry *> GetColumnsForIndex(
       uint64_t index_id) const;
   std::vector<const IndexColumnEntry *> GetColumnsForIndex(
-      THD *thd, uint64_t index_id) const;
-  Savepoint savepoint_all_tables(THD *thd) const;
+      VictionarySessionRef session, uint64_t index_id) const;
+  Savepoint savepoint_all_tables(VictionarySessionRef session) const;
 
   // Requires the write lock.
-  void rollback_all_tables_to(THD *thd, const Savepoint &savepoint);
+  void rollback_all_tables_to(VictionarySessionRef session,
+                              const Savepoint &savepoint);
 
   // Reload all tables from their backing system tables, which happens during
   // init(). Returns false on success, true on error.
@@ -1211,18 +1184,19 @@ class VictionaryReadView {
     return m_client.GetColumnsForIndex(index_id);
   }
 
-  // Same, but also sees the rows staged (uncommitted) by this THD. Use this on
-  // DDL paths, where the index and its column bindings are staged together and
-  // are not yet committed.
+  // Same, but also sees the rows staged (uncommitted) by this session. Use
+  // this on DDL paths, where the index and its column bindings are staged
+  // together and are not yet committed.
   std::vector<const IndexColumnEntry *> GetColumnsForIndex(
-      THD *thd, uint64_t index_id) const {
-    return m_client.GetColumnsForIndex(thd, index_id);
+      VictionarySessionRef session, uint64_t index_id) const {
+    return m_client.GetColumnsForIndex(session, index_id);
   }
 
-  // The current position in this THD's uncommitted entries across all tables.
-  // See VictionaryClient::Savepoint.
-  VictionaryClient::Savepoint savepoint_all_tables(THD *thd) const {
-    return m_client.savepoint_all_tables(thd);
+  // The current position in the session's uncommitted entries across all
+  // tables. See VictionaryClient::Savepoint.
+  VictionaryClient::Savepoint savepoint_all_tables(
+      VictionarySessionRef session) const {
+    return m_client.savepoint_all_tables(session);
   }
 
   // Disable copy and move
@@ -1309,11 +1283,12 @@ class VictionaryWriteGuard : public VictionaryReadView {
     return m_mutable_client.m_custom_index_columns;
   }
 
-  // Discards the entries this THD marked after savepoint and keeps the
+  // Discards the entries the session marked after savepoint and keeps the
   // earlier ones. See VictionaryClient::Savepoint.
   void rollback_all_tables_to(
-      THD *thd, const VictionaryClient::Savepoint &savepoint) const {
-    m_mutable_client.rollback_all_tables_to(thd, savepoint);
+      VictionarySessionRef session,
+      const VictionaryClient::Savepoint &savepoint) const {
+    m_mutable_client.rollback_all_tables_to(session, savepoint);
   }
 
  private:
