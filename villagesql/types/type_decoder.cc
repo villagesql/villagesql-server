@@ -29,11 +29,28 @@
 
 namespace villagesql {
 
+const CHARSET_INFO *PrimaryFormCharset(const TypeContext &tc) {
+  return tc.descriptor()->binary_primary() ? &my_charset_bin
+                                           : &my_charset_utf8mb4_bin;
+}
+
 TypeDecoder::TypeDecoder(const TypeContext &tc, MEM_ROOT &mem_root)
     : mem_root_(&mem_root),
       buffer_size_(static_cast<size_t>(tc.max_decode_buffer_length())),
-      binary_primary_(tc.descriptor()->binary_primary()) {
+      charset_(PrimaryFormCharset(tc)) {
   assert(buffer_size_ > 0);
+
+  if (tc.descriptor()->binary_primary()) {
+    // Registration requires to_binary for a binary_primary type.
+    const std::optional<DecodeOp> &binary_op = tc.to_binary_op();
+    assert(binary_op.has_value());
+    binary_call_.emplace(binary_op->vdf());
+    const auto &params = binary_op->parameters();
+    binary_call_->init(NoInitData{},
+                       TypeParameterSlice(params.count(), params.key_data(),
+                                          params.value_data()));
+    return;
+  }
 
   const DecodeOp &op = tc.decode_op();
   if (op.vdf() != nullptr) {
@@ -44,15 +61,6 @@ TypeDecoder::TypeDecoder(const TypeContext &tc, MEM_ROOT &mem_root)
                                        params.value_data()));
   } else {
     fn_ = op.fn();
-  }
-
-  const std::optional<DecodeOp> &binary_op = tc.to_binary_op();
-  if (binary_op.has_value()) {
-    binary_call_.emplace(binary_op->vdf());
-    const auto &params = binary_op->parameters();
-    binary_call_->init(NoInitData{},
-                       TypeParameterSlice(params.count(), params.key_data(),
-                                          params.value_data()));
   }
 }
 
@@ -66,6 +74,7 @@ bool TypeDecoder::Init() {
 }
 
 DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out) {
+  if (binary_call_.has_value()) return decode_binary(data, len, out);
   if (vdf_call_.has_value()) {
     auto r = vdf_call_->invoke(BinarySlice{data, len}, buffer_, buffer_size_);
     if (!r) {
@@ -84,7 +93,7 @@ DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out) {
       return DecodeResult::kExtensionError;
     }
 
-    out->set(buffer_, *r, &my_charset_utf8mb4_bin);
+    out->set(buffer_, *r, charset_);
   } else {
     // TODO(villagesql-beta): remove raw func pointer
     assert(fn_ != nullptr);
@@ -99,7 +108,7 @@ DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out) {
       return DecodeResult::kExtensionError;
     }
 
-    out->set(buffer_, decoded_length, &my_charset_utf8mb4_bin);
+    out->set(buffer_, decoded_length, charset_);
   }
 
   return DecodeResult::kSuccess;
@@ -107,8 +116,6 @@ DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out) {
 
 DecodeResult TypeDecoder::decode_binary(const uchar *data, size_t len,
                                         String *out) {
-  assert(binary_primary_);
-  assert(binary_call_.has_value());
   auto r = binary_call_->invoke(BinarySlice{data, len},
                                 pointer_cast<uchar *>(buffer_), buffer_size_);
   if (!r) {
@@ -127,7 +134,7 @@ DecodeResult TypeDecoder::decode_binary(const uchar *data, size_t len,
     return DecodeResult::kExtensionError;
   }
 
-  out->set(buffer_, *r, &my_charset_bin);
+  out->set(buffer_, *r, charset_);
   return DecodeResult::kSuccess;
 }
 

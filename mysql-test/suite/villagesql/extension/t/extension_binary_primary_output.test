@@ -1,0 +1,105 @@
+# A type whose binary form is its primary form (binary_primary) is its binary
+# form (to_binary) wherever the server gives its value as a string, as for
+# MySQL's VECTOR: to clients, labelled binary (charset 63), to a procedure's
+# OUT parameter, to SELECT ... INTO OUTFILE and to GROUP_CONCAT.
+# BVECTOR::to_string() gives the text form.
+#
+# BVECTOR (vsql_binary_type_test) stores its floats big-endian and gives them
+# little-endian in its binary form, so the output shows to_binary ran rather
+# than the stored bytes being sent. The binary form 0x4142...50 is the
+# printable "ABCDEFGHIJKLMNOP"; the stored bytes are "DCBAHGFELKJIPONM".
+
+INSTALL EXTENSION vsql_binary_type_test;
+
+CREATE TABLE t (id INT PRIMARY KEY, v BVECTOR);
+INSERT INTO t VALUES (1, 0x4142434445464748494A4B4C4D4E4F50), (2, NULL);
+
+--echo # A column, with its metadata
+--enable_metadata
+SELECT id, v FROM t ORDER BY id;
+--disable_metadata
+
+--echo # The text form
+SELECT id, BVECTOR::to_string(v) AS v FROM t ORDER BY id;
+
+--echo # An expression of the type, with its metadata
+--enable_metadata
+SELECT BVECTOR::from_string('[1.5,2,3.25,4]') = v AS eq,
+       BVECTOR::from_binary(0x4142434445464748494A4B4C4D4E4F50) AS b
+FROM t WHERE id = 1;
+--disable_metadata
+
+--echo # The binary protocol
+--enable_ps_protocol
+SELECT id, v FROM t ORDER BY id;
+--disable_ps_protocol
+
+--echo # A prepared statement
+PREPARE s FROM 'SELECT v FROM t WHERE id = ?';
+SET @id = 1;
+EXECUTE s USING @id;
+EXECUTE s USING @id;
+DEALLOCATE PREPARE s;
+
+--echo # Through a view, a derived table, UNION ALL and a temporary table
+CREATE VIEW vw AS SELECT id, v FROM t;
+SELECT v FROM vw WHERE id = 1;
+DROP VIEW vw;
+SELECT d.v FROM (SELECT v FROM t WHERE id = 1) AS d;
+SELECT v FROM t WHERE id = 1 UNION ALL SELECT v FROM t WHERE id = 1;
+CREATE TEMPORARY TABLE tt AS SELECT id, v FROM t;
+SELECT id, v FROM tt ORDER BY id;
+SELECT id, BVECTOR::to_string(v) AS v FROM tt ORDER BY id;
+DROP TEMPORARY TABLE tt;
+
+--echo # A built-in function does not take a custom type, as for any custom type
+--error ER_WRONG_USAGE
+SELECT CHARSET(v) AS cs FROM t WHERE id = 1;
+
+--echo # What the client got, sent back in the binary charset, is the same value
+SELECT id FROM t WHERE v = _binary 'ABCDEFGHIJKLMNOP';
+
+--echo # GROUP_CONCAT
+SELECT GROUP_CONCAT(v) AS g FROM t;
+
+--echo # Storing into a VARBINARY column is an error, as for any custom type
+--echo # (MySQL's VECTOR allows it); the message shows the binary form
+CREATE TABLE b (id INT PRIMARY KEY, v VARBINARY(16));
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO b SELECT id, v FROM t WHERE id = 1;
+DROP TABLE b;
+
+--echo # SELECT ... INTO OUTFILE writes the binary form, which LOAD DATA reads
+--echo # back in the binary charset. In another charset it is text, an error.
+--let $outfile = $MYSQLTEST_VARDIR/tmp/binary_primary_output.dat
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--eval SELECT id, v FROM t WHERE id = 1 INTO OUTFILE '$outfile'
+--cat_file $outfile
+CREATE TABLE l (id INT PRIMARY KEY, v BVECTOR);
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--eval LOAD DATA INFILE '$outfile' INTO TABLE l CHARACTER SET binary (id, v)
+SELECT id, BVECTOR::to_string(v) AS v FROM l;
+DELETE FROM l;
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--error ER_VILLAGESQL_GENERIC_ERROR
+--eval LOAD DATA INFILE '$outfile' INTO TABLE l (id, v)
+--remove_file $outfile
+DROP TABLE l;
+
+--echo # A procedure's OUT parameter, through a prepared CALL and a plain CALL
+CREATE PROCEDURE p(OUT o BVECTOR)
+  SET o = 0x0000C03F000000400000504000008040;
+PREPARE s FROM 'CALL p(?)';
+EXECUTE s USING @o;
+EXECUTE s USING @o;
+DEALLOCATE PREPARE s;
+SELECT BVECTOR::to_string(@o) AS o;
+INSERT INTO t VALUES (3, @o);
+SELECT id, BVECTOR::to_string(v) AS v FROM t WHERE id = 3;
+CALL p(@o2);
+SELECT BVECTOR::to_string(@o2) AS o;
+DROP PROCEDURE p;
+SET @o = NULL, @o2 = NULL;
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_binary_type_test;

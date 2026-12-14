@@ -1,0 +1,115 @@
+# The server prints a value of a type whose binary form is its primary form
+# (binary_primary) where it parses the printed text back later: a literal in a
+# view, a CHECK constraint, a generated column, a functional index, a DEFAULT
+# expression and a condition pushed down into a derived table, and a column
+# DEFAULT in SHOW CREATE TABLE and the data dictionary. Text is not read back
+# as such a type, so each prints the hex literal of the binary form.
+#
+# BVECTOR (vsql_binary_type_test) is four float32; its binary form is the 16
+# little-endian bytes. [1.5,2,3.25,4] is 0x0000C03F000000400000504000008040.
+# It stores them big-endian, so a printed literal that matches the one given
+# shows to_binary ran rather than the stored bytes being printed.
+
+INSTALL EXTENSION vsql_binary_type_test;
+
+CREATE TABLE t (id INT PRIMARY KEY, v BVECTOR);
+INSERT INTO t VALUES (1, 0x0000C03F000000400000504000008040),
+                     (2, 0x0000803F000000400000404000008040);
+
+--echo #
+--echo # Views with a hex literal and a _binary literal
+--echo #
+CREATE VIEW vh AS SELECT id FROM t
+  WHERE v = 0x0000C03F000000400000504000008040;
+CREATE VIEW vb AS SELECT id FROM t
+  WHERE v = _binary 0x0000C03F000000400000504000008040;
+CREATE VIEW vf AS SELECT id, bvector_l2(v, 0x0000803F000000400000404000008040) AS d
+  FROM t;
+SHOW CREATE VIEW vh;
+SHOW CREATE VIEW vb;
+SHOW CREATE VIEW vf;
+SELECT * FROM vh;
+SELECT * FROM vb;
+SELECT * FROM vf ORDER BY id;
+DROP VIEW vh, vb, vf;
+
+--echo #
+--echo # A condition pushed down into a derived table, which the server prints
+--echo # and parses again
+--echo #
+SELECT /*+ NO_MERGE(d) */ id FROM (SELECT id, v FROM t) d
+  WHERE v = 0x0000C03F000000400000504000008040;
+SELECT /*+ NO_MERGE(d) */ id FROM (SELECT id, v FROM t) d
+  WHERE bvector_l2(v, 0x0000803F000000400000404000008040) = 0;
+--replace_regex /\(cost=[^)]*\)/(cost=#)/ /rows=[0-9.e+]+/rows=#/
+EXPLAIN FORMAT=TREE SELECT /*+ NO_MERGE(d) */ id FROM (SELECT id, v FROM t) d
+  WHERE v = 0x0000C03F000000400000504000008040;
+
+--echo #
+--echo # Each stored expression in its own table, with a row inserted before and
+--echo # after FLUSH TABLES, which makes the server parse the stored definition
+--echo # again. Then the printed DDL runs again.
+--echo #
+--echo # A column DEFAULT
+CREATE TABLE d1 (id INT PRIMARY KEY,
+                 v BVECTOR DEFAULT 0x0000803F000000400000404000008040);
+--let $tbl = d1
+--source include/villagesql/binary_primary_print_table.inc
+
+--echo # A DEFAULT expression
+CREATE TABLE d2 (id INT PRIMARY KEY,
+                 v BVECTOR DEFAULT (0x0000803F000000400000404000008040));
+--let $tbl = d2
+--source include/villagesql/binary_primary_print_table.inc
+
+--echo # A CHECK constraint
+CREATE TABLE d3 (id INT PRIMARY KEY,
+                 v BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+                 CHECK (v <> 0x00000000000000000000000000000000));
+--let $tbl = d3
+--source include/villagesql/binary_primary_print_table.inc
+--error ER_CHECK_CONSTRAINT_VIOLATED
+INSERT INTO d3 VALUES (9, 0x00000000000000000000000000000000);
+DROP TABLE d3;
+
+--echo # A generated column
+CREATE TABLE d4 (id INT PRIMARY KEY,
+                 v BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+                 g DOUBLE AS (bvector_l2(v, 0x0000803F000000400000404000008040)));
+--let $tbl = d4
+--source include/villagesql/binary_primary_print_table.inc
+SELECT id, g FROM d4 ORDER BY id;
+DROP TABLE d4;
+
+--echo # A functional index
+CREATE TABLE d5 (id INT PRIMARY KEY,
+                 v BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+                 INDEX fi ((bvector_l2(v, 0x0000803F000000400000404000008040))));
+--let $tbl = d5
+--source include/villagesql/binary_primary_print_table.inc
+DROP TABLE d5;
+
+DROP TABLE d1, d2;
+
+--echo # The same generated column and functional index for COMPLEX, whose text
+--echo # form is primary
+--source include/villagesql/install_complex_extension.inc
+CREATE TABLE c4 (id INT PRIMARY KEY, v COMPLEX,
+                 g DOUBLE AS (complex_abs(complex_add(v, '(1,2)'))));
+INSERT INTO c4 (id, v) VALUES (1, '(2,2)');
+FLUSH TABLES;
+INSERT INTO c4 (id, v) VALUES (2, '(2,2)');
+SELECT id, g FROM c4 ORDER BY id;
+DROP TABLE c4;
+CREATE TABLE c5 (id INT PRIMARY KEY, v COMPLEX,
+                 INDEX fi ((complex_abs(complex_add(v, '(1,2)')))));
+INSERT INTO c5 (id, v) VALUES (1, '(2,2)');
+FLUSH TABLES;
+INSERT INTO c5 (id, v) VALUES (2, '(2,2)');
+SELECT COUNT(*) FROM c5;
+DROP TABLE c5;
+--source include/villagesql/uninstall_complex_extension.inc
+
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_binary_type_test;

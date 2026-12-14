@@ -1,0 +1,60 @@
+INSTALL EXTENSION vsql_binary_type_test;
+CREATE DATABASE d;
+CREATE TABLE d.t (id INT PRIMARY KEY, v BVECTOR,
+w BVECTOR DEFAULT 0x0000803F000000400000404000008040);
+INSERT INTO d.t (id, v) VALUES
+(1, BVECTOR::from_string('[1.5,2,3.25,4]')),
+(2, 0x00275C3F0A0D1A40FF2280C05C002741),
+(3, NULL);
+CREATE VIEW d.vw AS SELECT id FROM d.t
+WHERE v = BVECTOR::from_string('[1.5,2,3.25,4]');
+SELECT id, BVECTOR::to_string(v) AS v, BVECTOR::to_string(w) AS w
+FROM d.t ORDER BY id;
+id	v	w
+1	[1.5,2,3.25,4]	[1,2,3,4]
+2	[0.85997,2.40705,-4.00427,10.4376]	[1,2,3,4]
+3	NULL	[1,2,3,4]
+# The DEFAULT, as the binary form [1,2,3,4] in hex
+SHOW CREATE TABLE d.t;
+Table	Create Table
+t	CREATE TABLE `t` (
+  `id` int NOT NULL,
+  `v` vsql_binary_type_test.BVECTOR DEFAULT NULL,
+  `w` vsql_binary_type_test.BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = 'd' AND TABLE_NAME = 't' AND COLUMN_NAME = 'w';
+COLUMN_DEFAULT
+0x0000803F000000400000404000008040
+# Dump without and with --hex-blob
+# How each dump writes the values and the text literals
+binary_primary_dump.sql: _binary values 5, hex values 0, DEFAULT hex, view literal from_string
+binary_primary_dump_hex.sql: _binary values 0, hex values 5, DEFAULT hex, view literal from_string
+# Restore each dump into its own database and compare
+CREATE DATABASE r;
+CREATE DATABASE h;
+include/diff_tables.inc [d.t, r.t]
+include/diff_tables.inc [d.t, h.t]
+SELECT id, BVECTOR::to_string(v) AS v, BVECTOR::to_string(w) AS w
+FROM h.t ORDER BY id;
+id	v	w
+1	[1.5,2,3.25,4]	[1,2,3,4]
+2	[0.85997,2.40705,-4.00427,10.4376]	[1,2,3,4]
+3	NULL	[1,2,3,4]
+# The restored view reads its from_string() call and the restored DEFAULT
+# its hex literal, with the original database gone
+DROP DATABASE d;
+SELECT id FROM r.vw;
+id
+1
+SELECT id FROM h.vw;
+id
+1
+INSERT INTO r.t (id) VALUES (4);
+SELECT BVECTOR::to_string(w) AS w FROM r.t WHERE id = 4;
+w
+[1,2,3,4]
+DROP DATABASE r;
+DROP DATABASE h;
+UNINSTALL EXTENSION vsql_binary_type_test;

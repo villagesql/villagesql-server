@@ -1713,6 +1713,8 @@ static bool print_default_clause(THD *thd, Field *field, String *def_value,
       } else {
         // VillageSQL: val_external_str handles both custom and regular types
         field->val_external_str(&type);
+        // VillageSQL: a custom value in its binary form prints as hex.
+        if (villagesql::CustomValueToHexLiteral(field, &type)) quoted = false;
       }
 
       if (type.length()) {
