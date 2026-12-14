@@ -201,19 +201,19 @@ TEST_F(VictionaryClientTest, CommitRollbackWithNothingPending) {
   client_->rollback_all_tables(session);
 }
 
-// Test RAII read lock guard
-TEST_F(VictionaryClientTest, ReadLockGuard) {
+// Test RAII read guard
+TEST_F(VictionaryClientTest, ReadGuard) {
   {
     auto guard = client_->get_read_guard();
 
-    // Lock should be held, we can safely access data
+    // The guard keeps its snapshot alive, we can safely access data
     const PropertyEntry *entry = guard.properties().get_committed("version");
     EXPECT_EQ(entry, nullptr);  // No entries in empty map
 
-    // Lock automatically released when guard goes out of scope
+    // The read ends when the guard goes out of scope
   }
 
-  // Lock should have been released, we can acquire it again
+  // We can read again
   {
     auto guard = client_->get_read_guard();
     auto stats = guard.properties().get_stats();
@@ -221,8 +221,8 @@ TEST_F(VictionaryClientTest, ReadLockGuard) {
   }
 }
 
-// Test RAII write lock guard
-TEST_F(VictionaryClientTest, WriteLockGuard) {
+// Test RAII write guard
+TEST_F(VictionaryClientTest, WriteGuard) {
   PropertyEntry entry(PropertyKey("test_key"));
   entry.value = "test_value";
   entry.description = "Test entry";
@@ -232,38 +232,37 @@ TEST_F(VictionaryClientTest, WriteLockGuard) {
   {
     auto guard = client_->get_write_guard();
 
-    // Lock should be held, we can mark entries for insertion
+    // We can mark entries for insertion
     bool error = guard.properties().MarkForInsertion(session, std::move(entry));
     EXPECT_FALSE(error);  // Should succeed
 
-    // Lock automatically released when guard goes out of scope
+    // The writer mutex is released when the guard goes out of scope
   }
 
-  // Lock should have been released
   // Clean up the uncommitted entry
   client_->rollback_all_tables(session);
 }
 
-// Test that lock guards work correctly with early returns
-TEST_F(VictionaryClientTest, LockGuardEarlyReturn) {
+// Test that guards work correctly with early returns
+TEST_F(VictionaryClientTest, GuardEarlyReturn) {
   auto test_function = [this]() -> bool {
     auto guard = client_->get_read_guard();
 
     // Simulate early return (e.g., error condition)
     const PropertyEntry *entry = guard.properties().get_committed("missing");
     if (!entry) {
-      return false;  // Lock should still be released
+      return false;  // The read should still end
     }
 
     return true;
   };
 
-  // Call function multiple times to ensure lock is properly released
+  // Call function multiple times to ensure each read ends
   for (int i = 0; i < 10; ++i) {
     EXPECT_FALSE(test_function());
   }
 
-  // Should still be able to acquire lock after all those early returns
+  // Should still be able to read after all those early returns
   auto guard = client_->get_read_guard();
   auto stats = guard.properties().get_stats();
   EXPECT_EQ(stats.committed_entries, 0);
@@ -2458,7 +2457,7 @@ TEST_F(VictionaryClientTest, SpParamOnlyHasUncommittedOnSpParams) {
 static constexpr std::chrono::seconds kNoLockWaitLimit{5};
 
 // A session's pending operations follow mark / commit / rollback, and each
-// session's are its own: they are readable without any victionary lock.
+// session's are its own: they are readable without any victionary guard.
 TEST_F(VictionaryClientTest, UncommittedOperationsPerSession) {
   villagesql::VictionarySession session;
   villagesql::VictionarySession other_session;

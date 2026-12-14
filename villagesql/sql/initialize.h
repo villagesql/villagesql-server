@@ -93,7 +93,7 @@ void depopulate_extension_capabilities();
 
 // Phase 2: unload the extension .so files and destroy the VictionaryClient and
 // SchemaManager state. Safe only after wait_till_no_thd() (no connection thread
-// is mid-rollback holding VictionaryClient locks) AND after
+// is still reading or writing the victionary) AND after
 // plugin_shutdown()/innodb_shutdown() (InnoDB no longer calls into
 // extension-provided storage interfaces). See the two-phase note above.
 void destroy_extension_state();

@@ -17,6 +17,26 @@
 // VillageSQL in-memory cache for system tables and extension objects
 // (Victionary).
 // For adding new system tables, see villagesql/schema/ADDING_SYSTEM_TABLES.md
+//
+// How the parts fit together:
+//
+// - The committed state is a VictionarySnapshot: one SystemTableMap per
+//   system table or kind of extension object. A snapshot never changes.
+// - A reader takes a VictionaryReadGuard, which takes no lock. It reads the
+//   snapshot that was published when it was created, for as long as it
+//   lives. VictionaryReaderRegistry is what keeps that snapshot alive.
+// - A session's own uncommitted changes are in its VictionarySession, on the
+//   THD (victionary_session.h). Marking a change touches only that.
+// - A writer (VictionarySnapshotWriter, in the .cc) builds the next snapshot
+//   from the current one, copying only the maps it changes, and publishes it
+//   in one step. COMMIT of a session with uncommitted changes, startup and
+//   the first use of a type or index context are the writers. They serialize
+//   on one mutex and never wait for readers.
+// - A VictionaryWriteGuard keeps writers out while its holder checks the
+//   committed state and marks changes.
+// - UNINSTALL EXTENSION waits, after its commit, for the readers of older
+//   snapshots, and only then unloads the extension's library
+//   (VictionaryClient::wait_for_readers_of_older_snapshots()).
 
 #ifndef VILLAGESQL_SCHEMA_VICTIONARY_CLIENT_H_
 #define VILLAGESQL_SCHEMA_VICTIONARY_CLIENT_H_
@@ -960,12 +980,12 @@ class VictionaryClient {
   // init(). Returns false on success, true on error.
   bool reload_all_tables(THD *thd);
 
-  // Reload the tables listed at reload_ddl_tables() into the snapshot that
-  // writer is building.
-  bool reload_ddl_tables_locked(THD *thd, VictionarySnapshotWriter &writer);
+  // Load the tables listed at reload_ddl_tables() into the snapshot that
+  // writer is building, in place of what it has of them.
+  bool load_ddl_tables(THD *thd, VictionarySnapshotWriter &writer);
 
   // Seed m_next_index_id from the maximum index_id present in custom_indexes.
-  // Called after custom_indexes is loaded in reload_ddl_tables_locked().
+  // Called after custom_indexes is loaded in load_ddl_tables().
   //
   // We manage the counter explicitly rather than using an AUTO_INCREMENT column
   // because index_id must be known before the transaction commits: both
