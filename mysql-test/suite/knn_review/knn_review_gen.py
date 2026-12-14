@@ -48,6 +48,7 @@ KNOWN_ISSUES = {
     "delete/purge_reuse_primary_key": "KNN-35 Purge of a deleted row removes a new row that reused its primary key",
     "delete/hnsw_purge_after_rollback_reuse": "KNN-39 Rollback frees the vector of a deleted row whose delete purge has not processed",
     "locking/hnsw_pk_update_lock_wait_commit":"KNN-32 A primary key UPDATE that waits for a lock delete-marks the old row's column store values twice",
+    "rollback/hnsw_crash_before_mapping_insert": "KNN-46 A crash between the custom index insert and its mapping B-tree insert leaves an entry whose value rollback frees",
 }
 LOCK_NOWAIT = ("ER_LOCK_NOWAIT", "ERROR HY000: Statement aborted because "
                "lock(s) could not be acquired immediately and NOWAIT is set.")
@@ -2788,6 +2789,32 @@ index (vsql-vector): an insert, a delete and a vector update.
 - crash_commit_after: committed.""",
              (("crash_commit_before", False), ("crash_after_flush_binlog", True),
               ("crash_commit_after", True)))
+
+
+t = T("rollback", "hnsw_crash_before_mapping_insert", """
+The server is killed during an INSERT into a table with an HNSW index
+(vsql-vector), after vsql-vector added the row's node to the graph and before
+the mapping B-tree record is inserted. Rollback at recovery finds no mapping
+record, so it leaves the node in the graph, and it frees the row's vector.
+KNN reads and inserts after the restart must not reach that node: the table
+has rows 1 to 8 and the rows inserted after the restart.""")
+t.raw(["--source include/have_debug.inc", ""])
+hnsw_install(t)
+t.echo("Kill after the HNSW insert of row 9")
+t.raw(["--source include/expect_crash.inc"])
+t.sql("SET SESSION debug = '+d,villagesql_crash_after_custom_index_insert'")
+t.sql("INSERT INTO t VALUES (9, 1, 'i', '[1,0,0,0.1]')",
+      error=("2013", "ERROR HY000: Lost connection to MySQL server during query"))
+t.raw(["--source include/start_mysqld.inc"] + WAIT_NO_TRX, ["# restart"])
+t.sql("SELECT COUNT(*) AS n FROM t", rows=["8"], header="n")
+hknn(t, 9, rows=near(BASE, 9))
+t.echo("Insert rows near the left node")
+t.sql("INSERT INTO t VALUES (10, 1, 'j', '[1,0,0,0.2]')")
+t.sql("INSERT INTO t VALUES (11, 1, 'k', '[1,0,0,0.3]')")
+m = BASE | {10: (1, "j", (1, 0, 0, 0.2)), 11: (1, "k", (1, 0, 0, 0.3))}
+hknn(t, 11, rows=near(m, 11))
+hnsw_uninstall(t)
+tests.append(t)
 
 
 t = T("rollback", "hnsw_xa_restart", """

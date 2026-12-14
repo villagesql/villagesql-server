@@ -5,6 +5,9 @@
 # KNN reads and inserts after the restart must not reach that node: the table
 # has rows 1 to 8 and the rows inserted after the restart.
 
+--let $knn_issue = KNN-46 A crash between the custom index insert and its mapping B-tree insert leaves an entry whose value rollback frees
+--source suite/knn_review/include/known_issue.inc
+
 --source include/have_debug.inc
 
 INSTALL EXTENSION vsql_vector;

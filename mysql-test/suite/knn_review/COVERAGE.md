@@ -93,6 +93,7 @@ whether it restarts the server, and the known issue it skips for.
 | Test | Checks | Index | Debug | Restart | Known issue |
 |---|---|---|---|---|---|
 | deadlock_rollback | The transaction rolled back to break a deadlock has its vector update undone; the other transaction's changes commit. | test ext |  |  |  |
+| hnsw_crash_before_mapping_insert | The server is killed during an INSERT into a table with an HNSW index (vsql-vector), after vsql-vector added the row's node to the graph and before the mapping B-tree record is inserted. | HNSW | yes | yes | KNN-46 |
 | hnsw_crash_recovery | Changes of a transaction that is still open when the server is killed are rolled back at restart, in the HNSW index (vsql-vector) too: an insert, a delete and a vector update. | HNSW |  | yes |  |
 | hnsw_recovery_commit_crash | The server is killed at points of COMMIT of a transaction that changed an HNSW index (vsql-vector): an insert, a delete and a vector update. - crash_commit_before: before the commit starts; rolled back. - crash_after_flush_binlog: prepared in InnoDB and in the binary log; committed at recovery. - crash_commit_after: committed. | HNSW | yes | yes |  |
 | hnsw_recovery_large_rollback | A large transaction that is open when the server is killed is rolled back at restart, in the HNSW index (vsql-vector) too: 2000 inserts on top of 1000 rows, deletes, a grp update, vector moves and primary key updates. | HNSW |  | yes |  |
