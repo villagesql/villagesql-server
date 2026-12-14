@@ -149,6 +149,16 @@ class VictionaryClient {
 
 And in the constructor initializer list, add: `m_your_table(&m_lock)`
 
+A session keeps its uncommitted operations on each map in its
+`VictionarySession` (villagesql/schema/victionary_session.h). Include your
+entry's header there and add its list to the `m_uncommitted` tuple:
+
+```cpp
+  std::tuple<UncommittedList<PropertyEntry>, ...,
+             UncommittedList<YourTableEntry>>
+      m_uncommitted;
+```
+
 The maps are private to `VictionaryClient`. Callers reach them only through a
 guard, from `get_read_guard()` or `get_write_guard()`, so add the accessors to
 the guard classes in the same header (follow the pattern from `extensions()`):

@@ -143,30 +143,25 @@ std::vector<const SpParamEntry *> VictionaryClient::GetCustomSpParamsForSP(
   return m_sp_params.get_prefix_committed(SpParamKeyPrefix(db_name, sp_name));
 }
 
-void VictionaryClient::commit_all_tables(THD *thd) {
+void VictionaryClient::commit_all_tables(VictionarySessionRef session) {
   // Callers must release any victionary lock first: taking the write lock
   // below while this thread holds the lock would self-deadlock.
   assert_lock_not_held();
-  if (!m_initialized.load() || !thd) return;
+  if (!m_initialized.load()) return;
 
-  // Every transaction commit reaches this point. Without pending operations
-  // there is nothing to apply, so do not take the global write lock.
-  if (!has_uncommitted_operations()) {
-#ifndef NDEBUG
-    auto guard = get_read_guard();
-    for_each_table(
-        [&](const auto &table) { assert(!table.has_uncommitted(thd)); });
-#endif
-    return;
-  }
+  // Every transaction commit reaches this point. A session without
+  // uncommitted operations has nothing to apply, whatever other sessions have
+  // pending, so it does not take the global write lock.
+  if (!session.has_uncommitted()) return;
 
   auto guard = get_write_guard();
 
-  const bool changes_type_descriptors = m_type_descriptors.has_uncommitted(thd);
+  const bool changes_type_descriptors =
+      m_type_descriptors.has_uncommitted(session);
   const bool changes_index_type_descriptors =
-      m_index_type_descriptors.has_uncommitted(thd);
+      m_index_type_descriptors.has_uncommitted(session);
 
-  for_each_table([&](auto &table) { table.commit(thd); });
+  for_each_table([&](auto &table) { table.commit(session); });
 
   // A TypeContext or an IndexContext holds a raw pointer to its descriptor.
   // Remove the ones whose descriptor this commit deleted, including those
@@ -185,63 +180,57 @@ void VictionaryClient::commit_all_tables(THD *thd) {
   }
 }
 
-void VictionaryClient::rollback_all_tables(THD *thd) {
+void VictionaryClient::rollback_all_tables(VictionarySessionRef session) {
   // Callers must release any victionary lock first: taking the write lock
   // below while this thread holds the lock would self-deadlock.
   assert_lock_not_held();
-  if (!m_initialized.load() || !thd) return;
+  if (!m_initialized.load()) return;
 
   // See commit_all_tables(): nothing pending means nothing to discard.
-  if (!has_uncommitted_operations()) {
-#ifndef NDEBUG
-    auto guard = get_read_guard();
-    for_each_table(
-        [&](const auto &table) { assert(!table.has_uncommitted(thd)); });
-#endif
-    return;
-  }
+  if (!session.has_uncommitted()) return;
 
   auto guard = get_write_guard();
 
-  for_each_table([&](auto &table) { table.rollback(thd); });
+  for_each_table([&](auto &table) { table.rollback(session); });
 }
 
 VictionaryClient::Savepoint VictionaryClient::savepoint_all_tables(
-    THD *thd) const {
+    VictionarySessionRef session) const {
   assert_read_or_write_lock_held();
-  return {
-      .properties = m_properties.savepoint(thd),
-      .columns = m_columns.savepoint(thd),
-      .sp_params = m_sp_params.savepoint(thd),
-      .extensions = m_extensions.savepoint(thd),
-      .type_descriptors = m_type_descriptors.savepoint(thd),
-      .extension_descriptors = m_extension_descriptors.savepoint(thd),
-      .type_contexts = m_type_contexts.savepoint(thd),
-      .funcs = m_funcs.savepoint(thd),
-      .index_contexts = m_index_contexts.savepoint(thd),
-      .custom_indexes = m_custom_indexes.savepoint(thd),
-      .custom_index_columns = m_custom_index_columns.savepoint(thd),
-      .index_type_descriptors = m_index_type_descriptors.savepoint(thd),
-      .index_profile_descriptors = m_index_profile_descriptors.savepoint(thd)};
+  return {.properties = m_properties.savepoint(session),
+          .columns = m_columns.savepoint(session),
+          .sp_params = m_sp_params.savepoint(session),
+          .extensions = m_extensions.savepoint(session),
+          .type_descriptors = m_type_descriptors.savepoint(session),
+          .extension_descriptors = m_extension_descriptors.savepoint(session),
+          .type_contexts = m_type_contexts.savepoint(session),
+          .funcs = m_funcs.savepoint(session),
+          .index_contexts = m_index_contexts.savepoint(session),
+          .custom_indexes = m_custom_indexes.savepoint(session),
+          .custom_index_columns = m_custom_index_columns.savepoint(session),
+          .index_type_descriptors = m_index_type_descriptors.savepoint(session),
+          .index_profile_descriptors =
+              m_index_profile_descriptors.savepoint(session)};
 }
 
-void VictionaryClient::rollback_all_tables_to(THD *thd,
+void VictionaryClient::rollback_all_tables_to(VictionarySessionRef session,
                                               const Savepoint &savepoint) {
   assert_write_lock_held();
 
-  m_properties.rollback_to(thd, savepoint.properties);
-  m_columns.rollback_to(thd, savepoint.columns);
-  m_sp_params.rollback_to(thd, savepoint.sp_params);
-  m_extensions.rollback_to(thd, savepoint.extensions);
-  m_type_descriptors.rollback_to(thd, savepoint.type_descriptors);
-  m_extension_descriptors.rollback_to(thd, savepoint.extension_descriptors);
-  m_type_contexts.rollback_to(thd, savepoint.type_contexts);
-  m_funcs.rollback_to(thd, savepoint.funcs);
-  m_index_contexts.rollback_to(thd, savepoint.index_contexts);
-  m_custom_indexes.rollback_to(thd, savepoint.custom_indexes);
-  m_custom_index_columns.rollback_to(thd, savepoint.custom_index_columns);
-  m_index_type_descriptors.rollback_to(thd, savepoint.index_type_descriptors);
-  m_index_profile_descriptors.rollback_to(thd,
+  m_properties.rollback_to(session, savepoint.properties);
+  m_columns.rollback_to(session, savepoint.columns);
+  m_sp_params.rollback_to(session, savepoint.sp_params);
+  m_extensions.rollback_to(session, savepoint.extensions);
+  m_type_descriptors.rollback_to(session, savepoint.type_descriptors);
+  m_extension_descriptors.rollback_to(session, savepoint.extension_descriptors);
+  m_type_contexts.rollback_to(session, savepoint.type_contexts);
+  m_funcs.rollback_to(session, savepoint.funcs);
+  m_index_contexts.rollback_to(session, savepoint.index_contexts);
+  m_custom_indexes.rollback_to(session, savepoint.custom_indexes);
+  m_custom_index_columns.rollback_to(session, savepoint.custom_index_columns);
+  m_index_type_descriptors.rollback_to(session,
+                                       savepoint.index_type_descriptors);
+  m_index_profile_descriptors.rollback_to(session,
                                           savepoint.index_profile_descriptors);
 }
 
@@ -396,9 +385,10 @@ std::vector<const IndexColumnEntry *> VictionaryClient::GetColumnsForIndex(
 }
 
 std::vector<const IndexColumnEntry *> VictionaryClient::GetColumnsForIndex(
-    THD *thd, uint64_t index_id) const {
+    VictionarySessionRef session, uint64_t index_id) const {
   if (!m_initialized.load()) return {};
-  return m_custom_index_columns.get_prefix(thd, IndexColumnKeyPrefix(index_id));
+  return m_custom_index_columns.get_prefix(session,
+                                           IndexColumnKeyPrefix(index_id));
 }
 
 void VictionaryClient::init_index_id_counter() {

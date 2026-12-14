@@ -121,9 +121,11 @@
 #include "string_with_len.h"
 #include "template_utils.h"
 #include "thr_mutex.h"
-// VillageSQL: Complete type needed for THD destructor to destroy
-// unique_ptr<TmpMetadata> member villagesql_tmp_metadata.
+// VillageSQL: Complete types needed for THD destructor to destroy the
+// unique_ptr members villagesql_tmp_metadata and
+// villagesql_victionary_session.
 #include "villagesql/schema/tmp_metadata.h"
+#include "villagesql/schema/victionary_session.h"
 
 class Parse_tree_root;
 

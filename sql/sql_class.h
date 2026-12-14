@@ -164,6 +164,7 @@ class DD_kill_immunizer;
 namespace villagesql {
 class TmpMetadata;
 class TypeContext;
+class VictionarySession;
 }  // namespace villagesql
 
 class Internal_error_handler;
@@ -1176,6 +1177,12 @@ class THD : public MDL_context_owner,
   // column metadata. Holds type context references that keep extension
   // refcounts elevated, blocking uninstall while temp tables exist.
   std::unique_ptr<villagesql::TmpMetadata> villagesql_tmp_metadata;
+  // VillageSQL: This session's uncommitted victionary changes (the custom
+  // column, index, routine and extension metadata that its DDL has changed
+  // and not yet committed). Created when the session first marks a change,
+  // and touched only by the thread running the session. See
+  // villagesql/schema/victionary_session.h.
+  std::unique_ptr<villagesql::VictionarySession> villagesql_victionary_session;
   // VillageSQL: Map from column name to TypeContext for the current ALTER TABLE
   // #sql-xxx rebuild table. Populated by PrepareAlterCustomFields in
   // create_table_impl (internal_tmp_table branch) so MaybeInjectCustomType can

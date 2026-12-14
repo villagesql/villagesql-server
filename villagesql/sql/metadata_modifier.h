@@ -91,7 +91,7 @@ namespace villagesql {
  *
  * ## Thread Safety:
  * All public methods are static and thread-safe. Internal state is stored
- * per-THD in the VictionaryClient's uncommitted transaction map.
+ * per-THD, in the THD's VictionarySession.
  */
 class Metadata_modifier {
  public:
