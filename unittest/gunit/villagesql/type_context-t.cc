@@ -1732,6 +1732,20 @@ static void reverse_to_binary_vdf(vef_context_t * /*ctx*/, vef_vdf_args_t *args,
   result->actual_len = len;
 }
 
+// reverse_to_binary_vdf, except that a value longer than the buffer gives its
+// length and writes nothing.
+static void sized_reverse_to_binary_vdf(vef_context_t *ctx,
+                                        vef_vdf_args_t *args,
+                                        vef_vdf_result_t *result) {
+  const size_t len = args->values[0]->bin_len;
+  if (len > result->max_binary_len) {
+    result->type = VEF_RESULT_VALUE;
+    result->actual_len = len;
+    return;
+  }
+  reverse_to_binary_vdf(ctx, args, result);
+}
+
 // A to_binary VDF that claims one byte more than the buffer holds.
 static void over_reporting_to_binary_vdf(vef_context_t * /*ctx*/,
                                          vef_vdf_args_t * /*args*/,
@@ -1817,8 +1831,29 @@ TEST_F(TypeContextTest, ToBinaryOverrunIsExtensionError) {
   String out;
   EXPECT_EQ(decoder.decode(stored, sizeof(stored), &out),
             villagesql::DecodeResult::kExtensionError);
-  EXPECT_NE(strstr(decoder.last_error_msg(), "max_decode_buffer_length"),
+  EXPECT_NE(strstr(decoder.last_error_msg(), "exceeds the length it reported"),
             nullptr);
+}
+
+TEST_F(TypeContextTest, ToBinaryLongerThanBufferGrowsIt) {
+  static auto fd =
+      make_to_binary_fd("PAIR::to_binary", &sized_reverse_to_binary_vdf);
+  villagesql::TypeDescriptor desc = make_pair_desc(2);
+  desc.set_to_binary_fn(villagesql::DecodeFunction(&fd));
+  desc.set_binary_primary(true);
+  villagesql::TypeContext ctx = make_context(
+      villagesql::TypeContextKey("PAIR", "test_ext", "1.0.0"), &desc);
+
+  MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 512);
+  villagesql::TypeDecoder decoder(ctx, mem_root);
+  ASSERT_FALSE(decoder.Init());
+
+  const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
+  String out;
+  ASSERT_EQ(decoder.decode(stored, sizeof(stored), &out),
+            villagesql::DecodeResult::kSuccess);
+  ASSERT_EQ(out.length(), 4u);
+  EXPECT_EQ(memcmp(out.ptr(), "\x04\x03\x02\x01", 4), 0);
 }
 
 }  // namespace villagesql_unittest

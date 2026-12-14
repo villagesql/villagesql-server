@@ -77,11 +77,12 @@ class TypeDecoder {
   // Decode binary data in [data, data+len) into the pre-allocated buffer_ and
   // set out to point at the result, in the type's primary form, labelled with
   // PrimaryFormCharset(): for a binary_primary type its binary form
-  // (to_binary), which must fit in max_decode_buffer_length bytes; for any
-  // other type its text form. Returns kSuccess on success, kInvalidData if the
-  // value is not a valid encoding for this type, or kExtensionError if the
-  // extension misbehaved. out is valid until the next decode() call. On any
-  // non-kSuccess result, last_error_msg() is populated.
+  // (to_binary); for any other type its text form. A result longer than the
+  // buffer grows the buffer to the length the decode reports, once. Returns
+  // kSuccess on success, kInvalidData if the value is not a valid encoding for
+  // this type, or kExtensionError if the extension misbehaved. out is valid
+  // until the next decode() call. On any non-kSuccess result, last_error_msg()
+  // is populated.
   DecodeResult decode(const uchar *data, size_t len, String *out);
 
   // Human-readable description of the most recent decode() failure.
@@ -93,9 +94,13 @@ class TypeDecoder {
   // decode() for a binary_primary type, through binary_call_.
   DecodeResult decode_binary(const uchar *data, size_t len, String *out);
 
+  // Replace buffer_ with one of size bytes from mem_root_. On OOM sets
+  // last_error_msg_ and returns true.
+  bool Grow(size_t size);
+
   MEM_ROOT *mem_root_{nullptr};  // owning mem_root used for buffers
   char *buffer_{nullptr};        // pre-allocated from mem_root_
-  size_t buffer_size_{0};        // = tc->max_decode_buffer_length()
+  size_t buffer_size_{0};        // tc->max_decode_buffer_length() or grown
   const CHARSET_INFO *charset_{nullptr};  // = PrimaryFormCharset(tc)
 
   // fn_ path: function pointer (non-null when not using a VDF)

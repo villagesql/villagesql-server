@@ -73,10 +73,27 @@ bool TypeDecoder::Init() {
   return false;
 }
 
+bool TypeDecoder::Grow(size_t size) {
+  char *buffer = new (mem_root_) char[size];
+  if (buffer == nullptr) {
+    last_error_msg_ = "out of memory for the decoded value";
+    return true;
+  }
+  buffer_ = buffer;
+  buffer_size_ = size;
+  return false;
+}
+
 DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out) {
   if (binary_call_.has_value()) return decode_binary(data, len, out);
   if (vdf_call_.has_value()) {
     auto r = vdf_call_->invoke(BinarySlice{data, len}, buffer_, buffer_size_);
+    // A longer result than the buffer holds gives its length: grow the buffer
+    // and decode again.
+    if (r && *r > buffer_size_) {
+      if (Grow(*r)) return DecodeResult::kExtensionError;
+      r = vdf_call_->invoke(BinarySlice{data, len}, buffer_, buffer_size_);
+    }
     if (!r) {
       last_error_msg_ = vdf_call_->error_msg();
       return DecodeResult::kInvalidData;
@@ -89,7 +106,7 @@ DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out) {
     }
 
     if (*r > buffer_size_) {
-      last_error_msg_ = "decoded length exceeds buffer";
+      last_error_msg_ = "decoded length exceeds the length it reported";
       return DecodeResult::kExtensionError;
     }
 
@@ -118,6 +135,13 @@ DecodeResult TypeDecoder::decode_binary(const uchar *data, size_t len,
                                         String *out) {
   auto r = binary_call_->invoke(BinarySlice{data, len},
                                 pointer_cast<uchar *>(buffer_), buffer_size_);
+  // A longer result than the buffer holds gives its length: grow the buffer
+  // and decode again.
+  if (r && *r > buffer_size_) {
+    if (Grow(*r)) return DecodeResult::kExtensionError;
+    r = binary_call_->invoke(BinarySlice{data, len},
+                             pointer_cast<uchar *>(buffer_), buffer_size_);
+  }
   if (!r) {
     last_error_msg_ = binary_call_->error_msg();
     return DecodeResult::kInvalidData;
@@ -130,7 +154,7 @@ DecodeResult TypeDecoder::decode_binary(const uchar *data, size_t len,
   }
 
   if (*r > buffer_size_) {
-    last_error_msg_ = "binary form exceeds max_decode_buffer_length";
+    last_error_msg_ = "binary form exceeds the length it reported";
     return DecodeResult::kExtensionError;
   }
 
