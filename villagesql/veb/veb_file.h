@@ -111,7 +111,7 @@ const int CLONE_EXTENSION_PAYLOAD_FORMAT = 1;
 //   - schema_version: donor villagesql.* schema version
 //   - extensions: array of {name, version, veb_sha256}
 // Returns the empty string when nothing is installed. Taken under the
-// victionary read lock.
+// victionary read guard.
 std::string serialize_installed_extensions();
 
 // Validate that every extension described by a payload produced by

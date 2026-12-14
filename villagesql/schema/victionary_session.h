@@ -84,7 +84,7 @@ struct PendingOperation {
 //
 // Every THD owns at most one (THD::villagesql_victionary_session), created
 // when the session first marks a change. Only the thread running the session
-// touches it, so it has no lock of its own. Nothing here depends on THD, so a
+// touches it, so it needs no lock. Nothing here depends on THD, so a
 // unit test can create one directly and use it where the server passes a THD;
 // see VictionarySessionRef.
 //
@@ -119,6 +119,11 @@ class VictionarySession {
     return std::apply(
         [](const auto &...list) { return (... || !list.empty()); },
         m_uncommitted);
+  }
+
+  // Discards the session's uncommitted operations on every map.
+  void discard_uncommitted() {
+    std::apply([](auto &...list) { (list.clear(), ...); }, m_uncommitted);
   }
 
  private:

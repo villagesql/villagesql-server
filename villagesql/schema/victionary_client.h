@@ -33,7 +33,6 @@
 
 #include "my_alloc.h"
 #include "my_base.h"
-#include "mysql/psi/mysql_rwlock.h"
 #include "scope_guard.h"  // create_scope_guard
 #include "sql/auth/auth_common.h"
 #include "sql/auth/sql_security_ctx.h"
@@ -164,8 +163,8 @@ class VictionarySessionRef {
 // committed entries (commit(), clear(), insert(), erase_committed_if(),
 // reload_from_table()) are for the writer, which calls them on a copy of its
 // own (clone()) and then publishes that copy in the next snapshot.
-// Note: All methods assume caller holds VictionaryClient's lock, including
-// those that only touch the session's own operations.
+// A reader reaches a map through a guard, which keeps the snapshot, and so
+// the map and its entries, alive.
 //
 // Template parameters:
 //   EntryType - The entry type (e.g., ColumnEntry)
@@ -178,8 +177,7 @@ class SystemTableMap {
   // Expose the persistence mode for compile-time checks
   static constexpr PersistenceMode persistence_mode = Mode;
 
-  // Constructor takes pointer to parent's lock for assertions
-  explicit SystemTableMap(mysql_rwlock_t *lock) : m_parent_lock(lock) {}
+  SystemTableMap() = default;
 
   // No implicit copies: use clone().
   SystemTableMap &operator=(const SystemTableMap &) = delete;
@@ -191,16 +189,15 @@ class SystemTableMap {
   }
 
   // ===== Core lookup operations =====
-  // Note: Caller must hold VictionaryClient lock. Callers reach a map only
-  // through a VictionaryReadGuard or a VictionaryWriteGuard, which holds it.
+  // Callers reach a map only through a VictionaryReadGuard or a
+  // VictionaryWriteGuard. Pointers to entries are valid while that guard
+  // lives.
 
   // Get entry considering uncommitted operations for this session.
   // Returns the most recent version of the entry (uncommitted if exists, else
   // committed). If the entry is marked for deletion, returns nullptr
-  // Requires >=read lock
   const EntryType *get(VictionarySessionRef session,
                        const std::string &key_str) const {
-    assert_read_or_write_lock_held();
     // Check if the session has uncommitted operations
     if (const UncommittedList *list = uncommitted_list(session)) {
       // Search through the list of pending operations recording the most
@@ -232,14 +229,12 @@ class SystemTableMap {
   }
 
   // Ignores any local updates to the system table
-  // Requires >=read lock
   const EntryType *get_committed(
       const typename EntryType::key_type &key) const {
     return get_committed(key.str());
   }
 
   const EntryType *get_committed(const std::string &key_str) const {
-    assert_read_or_write_lock_held();
     auto it = m_committed.find(key_str);
     if (it == m_committed.end()) {
       return nullptr;
@@ -251,13 +246,12 @@ class SystemTableMap {
 
   // Acquire an entry with reference counting tied to a MEM_ROOT's lifecycle.
   // Returns a pointer that remains valid until cleanup_scope is cleared.
-  // This allows safe use of the pointer beyond the VictionaryClient lock scope.
+  // This allows safe use of the pointer beyond the life of the guard.
   //
   // The returned pointer is kept alive by incrementing the entry's reference
   // count (via shared_ptr copy). When cleanup_scope is cleared, a cleanup
   // callback releases the reference.
   //
-  // REQUIRES: Caller must hold at least read lock.
   // Returns: Pointer to the entry, or nullptr if not found or on error.
   const EntryType *acquire(const typename EntryType::key_type &key,
                            MEM_ROOT &cleanup_scope) const {
@@ -266,8 +260,6 @@ class SystemTableMap {
 
   const EntryType *acquire(const std::string &key_str,
                            MEM_ROOT &cleanup_scope) const {
-    assert_read_or_write_lock_held();
-
     auto it = m_committed.find(key_str);
     if (it == m_committed.end()) {
       return nullptr;
@@ -289,12 +281,9 @@ class SystemTableMap {
   // Use this when you need to hold a reference longer than a single query,
   // such as for session-scoped user variables.
   //
-  // REQUIRES: Caller must hold at least read lock.
   // Returns: shared_ptr to the entry, or empty shared_ptr if not found.
   std::shared_ptr<const EntryType> acquire_client_managed(
       const typename EntryType::key_type &key) const {
-    assert_read_or_write_lock_held();
-
     auto it = m_committed.find(key.str());
     if (it == m_committed.end()) {
       return std::shared_ptr<const EntryType>();
@@ -305,9 +294,7 @@ class SystemTableMap {
 
   // Get the reference count for an entry (for testing/debugging).
   // Returns 0 if the entry doesn't exist.
-  // REQUIRES: Caller must hold at least read lock.
   long get_use_count(const std::string &key_str) const {
-    assert_read_or_write_lock_held();
     auto it = m_committed.find(key_str);
     if (it == m_committed.end()) {
       return 0;
@@ -317,22 +304,19 @@ class SystemTableMap {
 
   // Adds an entry to the committed entries, replacing one with the same key.
   // For the writer, on its own copy of the map.
-  // Requires write lock
   void insert(const std::string &key_str, std::shared_ptr<EntryType> entry) {
-    assert_write_lock_held();
     m_committed[key_str] = std::move(entry);
   }
 
   bool has_uncommitted(VictionarySessionRef session) const {
-    assert_read_or_write_lock_held();
     const UncommittedList *list = uncommitted_list(session);
     return list != nullptr && !list->empty();
   }
 
   // ===== High-level operation marking APIs =====
   // Each adds an operation to the session's uncommitted operations on this
-  // map; the committed entries change when the session commits.
-  // REQUIRES: Caller must hold write lock
+  // map; the committed entries change when the session commits. They touch
+  // only the session's own state.
   // Entry parameters use rvalue references to make ownership transfer explicit.
   // Callers must use std::move() to pass entries.
 
@@ -366,12 +350,10 @@ class SystemTableMap {
  private:
   // Internal: mark INSERT or UPDATE operation
   // For INSERT, key is unused (default empty). For UPDATE, key is the old key.
-  // Caller must hold write lock
   bool add_uncommitted_insert_or_update(VictionarySessionRef session,
                                         OperationType op_type,
                                         EntryType &&entry,
                                         key_type key = {}) const {
-    assert_write_lock_held();
     assert(op_type == OperationType::INSERT ||
            op_type == OperationType::UPDATE);
 
@@ -394,11 +376,8 @@ class SystemTableMap {
   }
 
   // Internal: mark DELETE operation (by key, no entry needed)
-  // Caller must hold write lock
   bool add_uncommitted_delete(VictionarySessionRef session,
                               key_type key) const {
-    assert_write_lock_held();
-
     // entry is nullptr for DELETE-by-key
     session.get_or_create().uncommitted<EntryType>().emplace_back(
         OperationType::DELETE, nullptr, std::move(key));
@@ -411,10 +390,7 @@ class SystemTableMap {
   // Applies the session's uncommitted operations on this map to the
   // committed entries, and empties its list. For the writer, on its own copy
   // of the map.
-  // Requires write lock
   void commit(VictionarySessionRef session) {
-    assert_write_lock_held();
-
     UncommittedList *list = uncommitted_list(session);
     if (list == nullptr || list->empty()) {
       return;  // No uncommitted operations
@@ -449,20 +425,15 @@ class SystemTableMap {
   }
 
   // Discards the session's uncommitted operations on this map.
-  // Requires write lock
   void rollback(VictionarySessionRef session) const {
-    assert_write_lock_held();
-
     if (UncommittedList *list = uncommitted_list(session)) list->clear();
   }
 
   // Removes the committed entries for which pred returns true. References
   // already handed out keep their entries alive. For the writer, on its own
   // copy of the map.
-  // Requires write lock
   template <typename Pred>
   void erase_committed_if(Pred pred) {
-    assert_write_lock_held();
     std::erase_if(m_committed,
                   [&](const auto &item) { return pred(*item.second); });
   }
@@ -473,18 +444,13 @@ class SystemTableMap {
     size_t elements;
   };
 
-  // Requires read or write lock
   SavepointPosition savepoint(VictionarySessionRef session) const {
-    assert_read_or_write_lock_held();
     const UncommittedList *list = uncommitted_list(session);
     return {list == nullptr ? 0 : list->size()};
   }
 
-  // Requires write lock
   void rollback_to(VictionarySessionRef session,
                    SavepointPosition savepoint) const {
-    assert_write_lock_held();
-
     UncommittedList *list = uncommitted_list(session);
     if (list == nullptr) {
       assert(savepoint.elements == 0);
@@ -499,9 +465,7 @@ class SystemTableMap {
 
   // Removes every committed entry. Uncommitted operations belong to their
   // sessions and stay with them. For the writer, on its own copy of the map.
-  // Requires write lock
   void clear() {
-    assert_write_lock_held();
     m_committed.clear();
   }
 
@@ -511,7 +475,6 @@ class SystemTableMap {
 
   // Reload all entries from the backing system table. For the writer, on
   // its own copy of the map.
-  // Caller must hold write lock
   // Returns false on success, true on error
   template <PersistenceMode M = Mode,
             std::enable_if_t<M == PersistenceMode::PERSISTENT, int> = 0>
@@ -519,7 +482,6 @@ class SystemTableMap {
                          const char *table_name);
 
   // Write this THD's uncommitted operations to the backing system table
-  // Caller must hold read lock
   // Returns false on success, true on error
   template <PersistenceMode M = Mode,
             std::enable_if_t<M == PersistenceMode::PERSISTENT, int> = 0>
@@ -531,12 +493,10 @@ class SystemTableMap {
   // Entry types without key_prefix_type don't support prefix queries.
 
   // Get all entries matching a prefix
-  // REQUIRES: Caller must hold read lock
-  // WARNING: Returned pointers are only valid while lock is held
+  // WARNING: Returned pointers are only valid while the guard lives
   template <typename T = EntryType>
   std::vector<const EntryType *> get_prefix_committed(
       const typename T::key_prefix_type &prefix) const {
-    assert_read_or_write_lock_held();
     std::vector<const EntryType *> result;
     const std::string &prefix_str = prefix.str();
     if (prefix_str.empty()) {
@@ -556,13 +516,11 @@ class SystemTableMap {
   // committed entries with the session's uncommitted operations overlaid
   // (inserts add, updates replace, deletes hide). Needed during DDL, where the
   // rows staged by the current statement are not yet committed.
-  // REQUIRES: Caller must hold read lock
-  // WARNING: Returned pointers are only valid while lock is held
+  // WARNING: Returned pointers are only valid while the guard lives
   template <typename T = EntryType>
   std::vector<const EntryType *> get_prefix(
       VictionarySessionRef session,
       const typename T::key_prefix_type &prefix) const {
-    assert_read_or_write_lock_held();
     const std::string &prefix_str = prefix.str();
     if (prefix_str.empty()) return {};
 
@@ -610,12 +568,10 @@ class SystemTableMap {
 
   // Get all committed entries in the map
   // Useful for iterating over all entries (e.g., during startup validation)
-  // REQUIRES: Caller must hold read lock
-  // WARNING: The returned pointers are only valid while the lock is held.
-  // The lock must remain held for the entire duration that the caller uses
+  // WARNING: The returned pointers are only valid while the guard lives.
+  // The guard must stay alive for the entire duration that the caller uses
   // the returned vector and any dereferenced pointers.
   std::vector<const EntryType *> get_all_committed() const {
-    assert_read_or_write_lock_held();
     std::vector<const EntryType *> result;
     result.reserve(m_committed.size());
 
@@ -631,11 +587,8 @@ class SystemTableMap {
   // inserts add, deletes hide). Useful for iteration in transactions
   // that have already staged mutations and want to see their effective
   // view rather than the committed-only view.
-  // REQUIRES: Caller must hold read lock
   // WARNING: Same pointer-lifetime rule as get_all_committed.
   std::vector<const EntryType *> get_all(VictionarySessionRef session) const {
-    assert_read_or_write_lock_held();
-
     const UncommittedList *list = uncommitted_list(session);
     if (list == nullptr || list->empty()) {
       return get_all_committed();
@@ -678,10 +631,8 @@ class SystemTableMap {
   }
 
   // Check if entries exist matching a prefix
-  // REQUIRES: Caller must hold read lock
   template <typename T = EntryType>
   bool has_prefix_committed(const typename T::key_prefix_type &prefix) const {
-    assert_read_or_write_lock_held();
     const std::string &prefix_str = prefix.str();
     if (prefix_str.empty()) {
       return false;
@@ -698,11 +649,7 @@ class SystemTableMap {
     size_t committed_entries;
   };
 
-  // Requires read lock
-  Stats get_stats() const {
-    assert_read_or_write_lock_held();
-    return {m_committed.size()};
-  }
+  Stats get_stats() const { return {m_committed.size()}; }
 
  private:
   using EntryKeyType = typename EntryType::key_type;
@@ -722,30 +669,6 @@ class SystemTableMap {
   // For clone().
   SystemTableMap(const SystemTableMap &) = default;
 
-  // Pointer to parent's lock for assertions
-  mysql_rwlock_t *m_parent_lock;
-
-  // Helpers to assert that lock is held (checked during debug mode)
-  // Assert that write lock is held
-  void assert_write_lock_held() const {
-    assert(m_parent_lock != nullptr &&
-           "SystemTableMap used before parent lock was initialized");
-    // Try to acquire read lock - should fail if we have write lock
-    assert(mysql_rwlock_tryrdlock(m_parent_lock) != 0 &&
-           "Write lock not held - able to acquire read lock");
-  }
-
-  // Assert that read lock is held (could be read or write)
-  void assert_read_or_write_lock_held() const {
-    assert(m_parent_lock != nullptr &&
-           "SystemTableMap used before parent lock was initialized");
-    // Try to acquire write lock - should fail if we have any lock
-    assert(mysql_rwlock_trywrlock(m_parent_lock) != 0 &&
-           "No lock held - able to acquire write lock");
-  }
-
-  // Note: No locks - parent VictionaryClient's lock protects all access
-
   // Allow VictionaryClient to access private members for bulk loading
   friend class VictionaryClient;
 };
@@ -763,6 +686,10 @@ using ExtensionObjectMap =
 // other maps shared with the current one, and then publishes it in one step.
 // So whoever reads a snapshot sees every map as of the same moment, and what
 // it reads stays as it is for as long as the snapshot is kept alive.
+//
+// Readers take no lock. A reader's guard keeps the snapshot it reads alive,
+// and a snapshot that has been replaced is freed once no guard reads it; see
+// VictionaryReaderRegistry.
 //
 // Update this class when a map is added: the accessor, the member, the
 // constructor and for_each_map().
@@ -814,30 +741,26 @@ class VictionarySnapshot {
   template <typename Map>
   using MapPtr = std::shared_ptr<const Map>;
 
-  // A snapshot of empty maps. lock is the victionary lock, which the maps
-  // check their lock assertions against.
-  explicit VictionarySnapshot(mysql_rwlock_t *lock)
-      : m_properties(std::make_shared<SystemTableMap<PropertyEntry>>(lock)),
-        m_columns(std::make_shared<SystemTableMap<ColumnEntry>>(lock)),
-        m_sp_params(std::make_shared<SystemTableMap<SpParamEntry>>(lock)),
-        m_extensions(std::make_shared<SystemTableMap<ExtensionEntry>>(lock)),
+  // A snapshot of empty maps.
+  VictionarySnapshot()
+      : m_properties(std::make_shared<SystemTableMap<PropertyEntry>>()),
+        m_columns(std::make_shared<SystemTableMap<ColumnEntry>>()),
+        m_sp_params(std::make_shared<SystemTableMap<SpParamEntry>>()),
+        m_extensions(std::make_shared<SystemTableMap<ExtensionEntry>>()),
         m_type_descriptors(
-            std::make_shared<ExtensionObjectMap<TypeDescriptor>>(lock)),
+            std::make_shared<ExtensionObjectMap<TypeDescriptor>>()),
         m_extension_descriptors(
-            std::make_shared<ExtensionObjectMap<ExtensionDescriptor>>(lock)),
-        m_type_contexts(
-            std::make_shared<ExtensionObjectMap<TypeContext>>(lock)),
-        m_funcs(std::make_shared<ExtensionObjectMap<FuncDescriptor>>(lock)),
-        m_index_contexts(
-            std::make_shared<ExtensionObjectMap<IndexContext>>(lock)),
-        m_custom_indexes(std::make_shared<SystemTableMap<IndexEntry>>(lock)),
+            std::make_shared<ExtensionObjectMap<ExtensionDescriptor>>()),
+        m_type_contexts(std::make_shared<ExtensionObjectMap<TypeContext>>()),
+        m_funcs(std::make_shared<ExtensionObjectMap<FuncDescriptor>>()),
+        m_index_contexts(std::make_shared<ExtensionObjectMap<IndexContext>>()),
+        m_custom_indexes(std::make_shared<SystemTableMap<IndexEntry>>()),
         m_custom_index_columns(
-            std::make_shared<SystemTableMap<IndexColumnEntry>>(lock)),
+            std::make_shared<SystemTableMap<IndexColumnEntry>>()),
         m_index_type_descriptors(
-            std::make_shared<ExtensionObjectMap<IndexTypeDescriptor>>(lock)),
+            std::make_shared<ExtensionObjectMap<IndexTypeDescriptor>>()),
         m_index_profile_descriptors(
-            std::make_shared<ExtensionObjectMap<IndexProfileDescriptor>>(
-                lock)) {}
+            std::make_shared<ExtensionObjectMap<IndexProfileDescriptor>>()) {}
 
   // The start of the next snapshot: it shares every map with this one.
   VictionarySnapshot(const VictionarySnapshot &) = default;
@@ -883,32 +806,38 @@ class VictionarySnapshot {
   friend class VictionarySnapshotWriter;
 };
 
-// What every thread is reading: for each thread, the generation of the
-// snapshot it reads through a guard, or that it reads none.
+// What every thread is reading: for each thread, the snapshot it reads
+// through a read guard, or that it reads none. This is what keeps a snapshot
+// alive for its readers, in place of a lock or a reference count that they
+// would all write to.
 //
-// A writer that removed entries uses it to wait until no thread can still
-// reach them, before it releases what the entries point at; see
-// VictionaryClient::wait_for_readers_of_older_snapshots().
+// A thread's record is written only by that thread, so beginning and ending
+// a read writes no memory that readers share. A reader records the published
+// snapshot and then checks that it is still the published one. A writer
+// publishes the next snapshot first and looks at the records afterwards, and
+// frees a replaced snapshot only when no record names it. So either the
+// writer sees the reader's record, or the reader sees the newer snapshot and
+// takes that one.
 //
-// A thread's record is written only by that thread, so recording a read
-// writes no memory that readers share. A thread registers its record on its
-// first read and removes it when the thread exits.
+// A thread registers its record on its first read and removes it when the
+// thread exits.
 class VictionaryReaderRegistry {
- public:
-  // Blocks until no thread is reading a snapshot of a generation older than
-  // generation. The calling thread must not be reading.
-  static void wait_for_readers_before(uint64_t generation);
-
  private:
-  // Records that the calling thread reads a snapshot of generation, from now
-  // until end_read(). A thread reads one snapshot at a time. The guards call
-  // these.
-  static void begin_read(uint64_t generation);
+  // Begins a read by the calling thread. Returns the snapshot to read, which
+  // stays alive until the matching end_read(): the published one, or, when
+  // the thread is already reading, the snapshot it is reading.
+  static const VictionarySnapshot *begin_read(
+      const std::atomic<const VictionarySnapshot *> &published);
   static void end_read();
 
+  // True while the calling thread is between begin_read() and end_read().
+  static bool is_reading();
+
+  // The snapshots that threads are reading at this moment.
+  static std::vector<const VictionarySnapshot *> snapshots_being_read();
+
+  friend class VictionaryClient;
   friend class VictionaryReadGuard;
-  friend class VictionaryWriteGuard;
-  friend class villagesql_unittest::VictionaryClientTest;
 };
 
 // VictionaryClient: In-memory registry of all VillageSQL extension
@@ -941,13 +870,12 @@ class VictionaryClient {
   // ===== Transaction lifecycle - operates on ALL tables =====
 
   // Commit all uncommitted entries across all tables for this transaction.
-  // Takes the write lock, unless the session has no uncommitted entries; the
-  // caller must not hold the lock.
+  // Publishes a snapshot with them, as a writer, unless the session has no
+  // uncommitted entries. The caller must not hold a write guard.
   void commit_all_tables(VictionarySessionRef session);
 
   // Rollback all uncommitted entries across all tables for this transaction.
-  // Takes the write lock, unless the session has no uncommitted entries; the
-  // caller must not hold the lock.
+  // Touches only the session's own state.
   void rollback_all_tables(VictionarySessionRef session);
 
   // A position in a session's uncommitted entries across all tables, taken
@@ -985,55 +913,33 @@ class VictionaryClient {
   void clear_all_tables();
 
   // ===== Access to the maps =====
-  // The maps are reached only through one of these guards, which holds the
-  // lock for as long as it lives. See VictionaryReadGuard and
-  // VictionaryWriteGuard, below.
-  VictionaryReadGuard get_read_guard() const;
+  // The maps are reached only through one of these guards. See
+  // VictionaryReadGuard and VictionaryWriteGuard, below.
+  VictionaryReadGuard get_read_guard();
   VictionaryWriteGuard get_write_guard();
 
-  // Blocks until no thread still reads a snapshot older than the current
-  // generation. Call it after committing the removal of entries and before
+  // A write guard that is granted only once no reader is left on a replaced
+  // snapshot, so that the snapshot it reads is the only one alive. Take this
+  // one to read entry use counts (get_use_count()): they then count the
+  // victionary itself once, and the rest are references held outside it.
+  // The caller must not hold a read guard.
+  VictionaryWriteGuard get_write_guard_alone();
+
+  // Blocks until no thread still reads a snapshot that was replaced before
+  // this call. Call it after committing the removal of entries and before
   // releasing what they point at, such as an extension's library: until it
   // returns, a thread that began reading before the commit can still reach
   // the removed entries. Threads that begin reading later see the snapshot
   // without them.
-  // The caller must not hold the lock.
+  // The caller must hold no guard.
   void wait_for_readers_of_older_snapshots();
 
   // Check if initialized
   bool is_initialized() const { return m_initialized.load(); }
 
-  // The lock assertions below check what the calling thread holds, not
-  // whether any thread holds the lock. They are no-ops in release builds.
-
-  // Assert that this thread holds the write lock.
-  void assert_write_lock_held() const {
-#ifndef NDEBUG
-    assert(t_write_held && "Write lock not held by this thread");
-#endif
-  }
-
-  // Assert that this thread holds the read lock or the write lock.
-  void assert_read_or_write_lock_held() const {
-#ifndef NDEBUG
-    assert((t_write_held || t_read_held) &&
-           "Neither read nor write lock held by this thread");
-#endif
-  }
-
-  // Assert that this thread holds neither the read lock nor the write lock.
-  // Use it before taking the lock in a method that callers must not reach
-  // while holding it, where re-acquiring would self-deadlock.
-  void assert_lock_not_held() const {
-#ifndef NDEBUG
-    assert(!t_write_held && !t_read_held &&
-           "Victionary lock already held by this thread");
-#endif
-  }
-
  private:
-  // The maps of every snapshot check their lock assertions against m_lock.
-  VictionaryClient() : m_snapshot(new VictionarySnapshot(&m_lock)) {}
+  VictionaryClient()
+      : m_snapshot(new VictionarySnapshot()), m_published(m_snapshot.get()) {}
   ~VictionaryClient();
 
   // Disable copy and assignment
@@ -1042,8 +948,9 @@ class VictionaryClient {
 
   // Returns the TypeContext or IndexContext for key from the current
   // snapshot. If there is none yet, creates it from descriptor and publishes
-  // a snapshot that has it. Callers use the VictionaryWriteGuard methods.
-  // Requires the write lock. Returns nullptr on error.
+  // a snapshot that has it, as a writer. Callers use the VictionaryReadGuard
+  // methods. Returns nullptr on error, or if descriptor is no longer the
+  // committed descriptor.
   std::shared_ptr<const TypeContext> get_or_create_type_context(
       const TypeContextKey &key, const TypeDescriptor *descriptor);
   std::shared_ptr<const IndexContext> get_or_create_index_context(
@@ -1054,12 +961,11 @@ class VictionaryClient {
   bool reload_all_tables(THD *thd);
 
   // Reload the tables listed at reload_ddl_tables() into the snapshot that
-  // writer is building. Requires the write lock.
+  // writer is building.
   bool reload_ddl_tables_locked(THD *thd, VictionarySnapshotWriter &writer);
 
   // Seed m_next_index_id from the maximum index_id present in custom_indexes.
   // Called after custom_indexes is loaded in reload_ddl_tables_locked().
-  // Requires write lock (already held by reload_ddl_tables_locked).
   //
   // We manage the counter explicitly rather than using an AUTO_INCREMENT column
   // because index_id must be known before the transaction commits: both
@@ -1072,7 +978,7 @@ class VictionaryClient {
   void init_index_id_counter(const SystemTableMap<IndexEntry> &custom_indexes);
 
   // Initialize for unit testing without loading from database tables.
-  // This only initializes the lock and marks the client as initialized.
+  // This only marks the client as initialized.
   // Returns false on success, true on error.
   bool init_for_testing();
 
@@ -1084,79 +990,84 @@ class VictionaryClient {
   friend class VictionaryWriteGuard;
   friend class VictionarySnapshotWriter;
 
-  // ===== Private locking methods (use the public guards instead) =====
-  // Neither acquire method allows the lock to be already held by this thread:
-  // see the comment on m_lock.
-  void acquire_read_lock() const {
+  // Guards are for an initialized client, or one that init() is loading.
+  void assert_usable() const {
     assert((m_initialized.load() || m_initializing.load()) &&
            "VictionaryClient not initialized or initializing");
-    assert_lock_not_held();
-    [[maybe_unused]] int result = mysql_rwlock_rdlock(&m_lock);
-    assert(result == 0 && "Failed to acquire read lock");
+  }
+
+  // ===== Writers =====
+
+  // Lock and unlock m_writer_mutex only through these, so that the debug
+  // ownership tracking stays accurate. A thread that already holds the mutex
+  // would deadlock, so debug builds reject that.
+  void lock_writer() {
+    assert_writer_not_held();
+    m_writer_mutex.lock();
 #ifndef NDEBUG
-    t_read_held = true;
+    t_writer_held = true;
 #endif
   }
 
-  void acquire_write_lock() {
-    assert((m_initialized.load() || m_initializing.load()) &&
-           "VictionaryClient not initialized or initializing");
-    assert_lock_not_held();
-    [[maybe_unused]] int result = mysql_rwlock_wrlock(&m_lock);
-    assert(result == 0 && "Failed to acquire write lock");
+  void unlock_writer() {
 #ifndef NDEBUG
-    t_write_held = true;
+    assert(t_writer_held &&
+           "Releasing a writer mutex this thread does not hold");
+    t_writer_held = false;
+#endif
+    m_writer_mutex.unlock();
+  }
+
+  // Assert that this thread does not hold the writer mutex: neither a write
+  // guard nor a snapshot writer. A no-op in release builds.
+  void assert_writer_not_held() const {
+#ifndef NDEBUG
+    assert(!t_writer_held &&
+           "Victionary writer mutex already held by this thread");
 #endif
   }
 
-  void release_lock() const {
-    assert((m_initialized.load() || m_initializing.load()) &&
-           "VictionaryClient not initialized or initializing");
-#ifndef NDEBUG
-    // The acquire methods ensure this thread holds at most one of the two.
-    assert((t_write_held || t_read_held) &&
-           "Releasing a lock this thread does not hold");
-    t_write_held = false;
-    t_read_held = false;
-#endif
-    [[maybe_unused]] int result = mysql_rwlock_unlock(&m_lock);
-    assert(result == 0 && "Failed to release lock");
-  }
+  // Locks m_writer_mutex once the published snapshot is the only one alive,
+  // waiting for the readers of replaced snapshots. For
+  // get_write_guard_alone().
+  void lock_writer_alone();
 
-  // Single lock protecting the published snapshot and, with it, ALL maps:
-  // a reader holds it for as long as it reads the snapshot, and a writer
-  // holds it in write mode to publish the next one. Lock and unlock it only
-  // through acquire_read_lock(), acquire_write_lock() and release_lock(), so
-  // that the debug ownership tracking below stays accurate.
-  //
-  // A thread may hold it at most once, in one mode. Taking the write lock
-  // while holding any lock deadlocks. Taking a second read lock usually
-  // succeeds, but deadlocks if a writer starts waiting between the two
-  // reads: the writer waits for the first read lock to be released, and the
-  // second read waits behind the writer. Whether that happens depends on the
-  // platform's rwlock policy, so debug builds reject both cases.
-  mutable mysql_rwlock_t m_lock;
-
-#ifndef NDEBUG
-  // What the current thread holds of m_lock, for the lock assertions.
-  // VictionaryClient is a singleton, so per-thread state is enough.
-  static inline thread_local bool t_read_held = false;
-  static inline thread_local bool t_write_held = false;
-#endif
-
-  std::atomic<bool> m_initialized{false};
-  std::atomic<bool> m_initializing{false};
+  // Frees the replaced snapshots that no thread reads any more. Requires
+  // m_writer_mutex.
+  void reclaim_retired_snapshots();
 
   // Serializes writers: whoever builds the next snapshot holds it from
   // reading the current snapshot until publishing the next one, so that no
-  // change is lost between two writers. See VictionarySnapshotWriter.
-  // Taken after m_lock, never before it.
+  // change is lost between two writers. A write guard holds it too, to keep
+  // writers out. Readers never take it. See VictionarySnapshotWriter.
   std::mutex m_writer_mutex;
 
-  // The published snapshot: the committed state of every map. Readers reach
-  // it through a guard. Replaced, never changed, by VictionarySnapshotWriter,
-  // which holds m_writer_mutex and, in write mode, m_lock.
+#ifndef NDEBUG
+  // Whether the current thread holds m_writer_mutex. VictionaryClient is a
+  // singleton, so per-thread state is enough.
+  static inline thread_local bool t_writer_held = false;
+#endif
+
+  // The published snapshot: the committed state of every map. It is replaced,
+  // never changed, by VictionarySnapshotWriter. m_snapshot owns it and is
+  // read and written only with m_writer_mutex held. m_published is the same
+  // snapshot for readers, who take no lock: see VictionaryReaderRegistry.
   std::shared_ptr<const VictionarySnapshot> m_snapshot;
+  std::atomic<const VictionarySnapshot *> m_published;
+
+  // The replaced snapshots that a thread may still be reading, oldest first,
+  // each with its position in the order of replacement. A writer frees them
+  // when it publishes, and the waits for readers free them too. Requires
+  // m_writer_mutex.
+  struct RetiredSnapshot {
+    uint64_t sequence;
+    std::shared_ptr<const VictionarySnapshot> snapshot;
+  };
+  std::vector<RetiredSnapshot> m_retired;
+  uint64_t m_retired_count{0};
+
+  std::atomic<bool> m_initialized{false};
+  std::atomic<bool> m_initializing{false};
 
   // Server-assigned surrogate key counter for custom_indexes.index_id.
   // Initialized from MAX(index_id) in custom_indexes at startup.
@@ -1168,12 +1079,17 @@ class VictionaryClient {
 // Read access to the victionary: the maps of one snapshot, and the queries
 // built on them. It is the base of VictionaryReadGuard and
 // VictionaryWriteGuard and cannot be created on its own, so having one proves
-// that the lock is held. A function that reads the victionary under a lock its
-// caller holds takes a const VictionaryReadView &, which accepts either guard.
+// that the snapshot is being kept alive. A function that reads the victionary
+// through a guard its caller holds takes a const VictionaryReadView &, which
+// accepts either guard.
+//
+// A view reads one snapshot for as long as it lives: what it reads does not
+// change, whatever other sessions commit meanwhile.
 //
 // Every map is const: nothing reached through a view changes the committed
 // entries. Marking a change (MarkForInsertion() and the like, on a map) adds
-// it to the session's own uncommitted operations.
+// it to the session's own uncommitted operations, and needs no particular
+// guard.
 //
 // Pointers returned through a view are valid only while the guard it belongs
 // to is alive. To keep an entry longer, pin it with acquire() or
@@ -1262,70 +1178,51 @@ class VictionaryReadView {
   VictionaryReadView &operator=(VictionaryReadView &&) = delete;
 
  protected:
-  explicit VictionaryReadView(const VictionaryClient &client)
-      : m_client(client) {}
+  explicit VictionaryReadView(VictionaryClient &client) : m_client(client) {}
   ~VictionaryReadView() = default;
 
-  const VictionaryClient &m_client;
+  VictionaryClient &m_client;
 
-  // The snapshot this view reads: the published one. The guard sets it once
-  // it holds the lock, and the lock is what keeps the snapshot alive, because
-  // a snapshot is replaced only under the write lock.
+  // The snapshot this view reads. The guard sets it, and keeps it alive.
   const VictionarySnapshot *m_snapshot{nullptr};
 };
 
-// Holds the victionary read lock for as long as it lives. Get one from
-// VictionaryClient::get_read_guard(); a thread may hold only one guard at a
-// time (see VictionaryClient::m_lock).
+// Reads the victionary without taking a lock. Get one from
+// VictionaryClient::get_read_guard().
+//
+// The guard reads the snapshot that was published when it was created, and
+// keeps that snapshot alive for as long as it lives (see
+// VictionaryReaderRegistry). A guard created while the thread already holds
+// a read guard reads the same snapshot as that one.
+//
+// Keep a read guard short-lived: it holds no one up while it lives, but
+// UNINSTALL EXTENSION waits for the guards that read a snapshot which has
+// been replaced.
 class VictionaryReadGuard : public VictionaryReadView {
  public:
-  ~VictionaryReadGuard() {
-    VictionaryReaderRegistry::end_read();
-    m_client.release_lock();
-  }
-
- private:
-  explicit VictionaryReadGuard(const VictionaryClient &client)
-      : VictionaryReadView(client) {
-    m_client.acquire_read_lock();
-    m_snapshot = m_client.m_snapshot.get();
-    VictionaryReaderRegistry::begin_read(m_snapshot->generation());
-  }
-
-  friend class VictionaryClient;
-};
-
-// Holds the victionary write lock for as long as it lives. Get one from
-// VictionaryClient::get_write_guard(); a thread may hold only one guard at a
-// time (see VictionaryClient::m_lock).
-//
-// Adds to what VictionaryReadView offers the operations that need the write
-// lock: creating a TypeContext or an IndexContext on first use, and rolling
-// the session's uncommitted entries back to a savepoint.
-class VictionaryWriteGuard : public VictionaryReadView {
- public:
-  ~VictionaryWriteGuard() {
-    VictionaryReaderRegistry::end_read();
-    m_mutable_client.release_lock();
-  }
+  ~VictionaryReadGuard() { VictionaryReaderRegistry::end_read(); }
 
   // Acquire the TypeContext for key, creating it from descriptor if it
-  // doesn't exist. As acquire() on the map, the reference is tied to
+  // doesn't exist. descriptor must be alive: read through this guard, or
+  // acquired earlier. As acquire() on the map, the reference is tied to
   // cleanup_scope: the returned pointer remains valid until cleanup_scope is
   // cleared.
   //
-  // Creating the context publishes a new snapshot, which this guard reads
-  // from then on. Entries read through the guard before stay valid, but a
-  // reference to the type_contexts() map itself does not: get it again.
+  // An existing context is found in the guard's snapshot, without a lock.
+  // Creating one is done as a writer, which publishes a new snapshot; the
+  // guard goes on reading its own, so type_contexts() does not show the new
+  // context.
   //
-  // Returns: Pointer to the entry, or nullptr on error.
+  // Returns: Pointer to the entry, or nullptr on error, or if the context
+  // doesn't exist and descriptor is no longer the committed descriptor
+  // (its extension was uninstalled since the guard was created).
   const TypeContext *acquire_or_create_type_context(
       const TypeContextKey &key, MEM_ROOT &cleanup_scope,
       const TypeDescriptor *descriptor);
 
   // Same, but returns a client-managed shared_ptr and registers no cleanup:
   // the caller is responsible for releasing the shared_ptr.
-  // Returns: shared_ptr to the entry, or empty shared_ptr on error.
+  // Returns: shared_ptr to the entry, or empty shared_ptr as above.
   std::shared_ptr<const TypeContext> get_or_create_type_context(
       const TypeContextKey &key, const TypeDescriptor *descriptor);
 
@@ -1335,6 +1232,32 @@ class VictionaryWriteGuard : public VictionaryReadView {
       const IndexContextKey &key, MEM_ROOT &cleanup_scope,
       const IndexTypeDescriptor *descriptor);
 
+ private:
+  explicit VictionaryReadGuard(VictionaryClient &client)
+      : VictionaryReadView(client) {
+    m_client.assert_usable();
+    m_snapshot = VictionaryReaderRegistry::begin_read(m_client.m_published);
+  }
+
+  friend class VictionaryClient;
+};
+
+// Keeps every writer out for as long as it lives: no session commits, and no
+// context is created on first use. Get one from
+// VictionaryClient::get_write_guard(). A thread may hold only one at a time.
+// Readers are not held up, and the guard does not wait for them.
+//
+// The snapshot it reads is the published one, which stays the published one
+// while the guard lives. Older snapshots may still be alive for their
+// readers, unless the guard comes from
+// VictionaryClient::get_write_guard_alone().
+//
+// The holder must not do anything that writes to the victionary, such as
+// committing or creating a context: that would wait for this guard.
+class VictionaryWriteGuard : public VictionaryReadView {
+ public:
+  ~VictionaryWriteGuard() { m_client.unlock_writer(); }
+
   // Discards the entries the session marked after savepoint and keeps the
   // earlier ones. See VictionaryClient::Savepoint.
   void rollback_all_tables_to(
@@ -1342,17 +1265,17 @@ class VictionaryWriteGuard : public VictionaryReadView {
       const VictionaryClient::Savepoint &savepoint) const;
 
  private:
-  explicit VictionaryWriteGuard(VictionaryClient &client)
-      : VictionaryReadView(client), m_mutable_client(client) {
-    m_mutable_client.acquire_write_lock();
-    m_snapshot = m_mutable_client.m_snapshot.get();
-    // A snapshot this guard publishes for a new context has the same
-    // generation, so the record stays right for as long as the guard lives.
-    VictionaryReaderRegistry::begin_read(m_snapshot->generation());
+  // alone: wait until the published snapshot is the only one alive.
+  VictionaryWriteGuard(VictionaryClient &client, bool alone)
+      : VictionaryReadView(client) {
+    m_client.assert_usable();
+    if (alone) {
+      m_client.lock_writer_alone();
+    } else {
+      m_client.lock_writer();
+    }
+    m_snapshot = m_client.m_snapshot.get();
   }
-
-  // The same client as the view's m_client, for write access.
-  VictionaryClient &m_mutable_client;
 
   friend class VictionaryClient;
 };
@@ -1360,12 +1283,16 @@ class VictionaryWriteGuard : public VictionaryReadView {
 // The guards are neither copyable nor movable; returning one by value relies
 // on guaranteed copy elision, so callers can write
 // `auto guard = client.get_read_guard();`.
-inline VictionaryReadGuard VictionaryClient::get_read_guard() const {
+inline VictionaryReadGuard VictionaryClient::get_read_guard() {
   return VictionaryReadGuard(*this);
 }
 
 inline VictionaryWriteGuard VictionaryClient::get_write_guard() {
-  return VictionaryWriteGuard(*this);
+  return VictionaryWriteGuard(*this, /*alone=*/false);
+}
+
+inline VictionaryWriteGuard VictionaryClient::get_write_guard_alone() {
+  return VictionaryWriteGuard(*this, /*alone=*/true);
 }
 
 // ===== Helper functions =====

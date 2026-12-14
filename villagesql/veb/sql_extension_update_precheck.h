@@ -168,8 +168,8 @@ UpdatePreCheckResult RunUpdatePreCheck(const UpdatePreCheckInput &input);
 // type_descriptors, columns, sp_params, custom_indexes and
 // custom_index_columns committed sets to populate the dependent snapshots.
 //
-// The caller holds the victionary read lock (or the write lock) across the
-// call and passes its guard as `view`. The caller resolves the target VEB and
+// The caller holds a victionary read guard (or a write guard) across the
+// call and passes it as `view`. The caller resolves the target VEB and
 // constructs the .so path; this helper does not touch the filesystem.
 void BuildUpdatePreCheckSnapshot(const VictionaryReadView &view,
                                  const std::string &extension_name,

@@ -107,9 +107,9 @@ extern bool InjectCustomSpParams(
     bool *had_custom_params, std::unique_ptr<CustomSpParamsCache> &cache);
 
 // The TypeContexts InjectCustomSpParams attached to an SP's variables, kept so
-// that later calls of the same SP re-attach them without the victionary lock,
-// the custom_sp_params lookup, the name matching or parsing the type
-// parameters. The references are weak: they keep no TypeContext alive, so
+// that later calls of the same SP re-attach them without reading the
+// victionary, the custom_sp_params lookup, the name matching or parsing the
+// type parameters. The references are weak: they keep no TypeContext alive, so
 // UNINSTALL EXTENSION sees the same uses as before. The cache is used only
 // while the victionary generation (VictionaryGeneration()) is the one read
 // when it was filled. Not thread safe: one instance per SP, used by one
@@ -211,8 +211,8 @@ extern bool AcquireOrCreateTypeContext(const TypeDescriptor *descriptor,
 
 // Resolves a (possibly extension-qualified) type name with these parameters
 // to its TypeContext, creating the context if needed. The common case, a
-// context that already exists, needs only the victionary read lock; creating
-// one takes the write lock. Returns false on success and true on failure; an
+// context that already exists, takes no lock; creating one waits for other
+// victionary writers. Returns false on success and true on failure; an
 // unknown type is success with result nullptr. The mem_root scopes the cleanup
 // of the TypeContext. Used by function binding; declared here for unit tests.
 extern bool ResolveTypeToContext(std::string_view extension_name,
@@ -297,7 +297,7 @@ extern bool HasCustomTypeColumns(const List<Create_field> &create_list);
 // Handle custom column metadata updates when renaming a table
 // Marks all custom columns for the table for UPDATE with new db/table names
 // Queries VictionaryClient cache and marks MarkForUpdate operations
-// The caller holds the VictionaryClient write lock and passes its guard
+// The caller holds a VictionaryClient write guard and passes it
 // Returns false on success, true on error
 extern bool HandleCustomColumnsForTableRename(const VictionaryWriteGuard &guard,
                                               THD &thd, const char *old_db,

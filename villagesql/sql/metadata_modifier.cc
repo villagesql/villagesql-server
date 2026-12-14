@@ -678,7 +678,7 @@ bool Metadata_modifier::alter_columns(THD *thd [[maybe_unused]],
 
   // 0. Handle ALTER TABLE RENAME - move the custom columns that this
   // statement does not otherwise touch to the new table name
-  // This must be done before acquiring the read lock since
+  // This must be done before taking the read guard since
   // rename_columns_table() acquires its own lock
   if (renaming_table) {
     Table_name new_name = {new_db_name, new_table_name};
@@ -1140,7 +1140,7 @@ bool Metadata_modifier::validate_entries() {
     }
 
     // Verify that the function exists in VictionaryClient. Use the _locked
-    // variant: validate_entries already holds the read lock.
+    // variant: validate_entries already holds a read guard.
     if (!func_exists_locked(guard, routine.extension_name,
                             routine.function_name)) {
       villagesql_error("Custom function '%s' not found in extension '%s'",
@@ -1196,7 +1196,7 @@ bool Metadata_modifier::mark_victionary_modifications(THD *thd,
   marked_index = false;
 
   // Statements that only call extension functions reach this point with
-  // to_call_ entries and nothing to stage. Skip the global write lock then.
+  // to_call_ entries and nothing to stage. Skip the write guard then.
   if (!has_staged_modifications()) return false;
 
   auto guard = vclient.get_write_guard();
