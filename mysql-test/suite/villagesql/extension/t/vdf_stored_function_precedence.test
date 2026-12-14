@@ -16,6 +16,7 @@ SELECT simple_int_func() AS vdf;
 # Keep the preparing transaction open so its cleanup cannot mask a leaked lock.
 START TRANSACTION;
 PREPARE bound_vdf FROM 'SELECT simple_int_func() AS value';
+
 connect (creator,localhost,root,,test);
 SET SESSION lock_wait_timeout = 2;
 CREATE FUNCTION simple_int_func() RETURNS INT DETERMINISTIC RETURN 100;
