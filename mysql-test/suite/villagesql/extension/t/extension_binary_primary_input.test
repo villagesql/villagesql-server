@@ -4,14 +4,14 @@
 # ... CHARACTER SET binary. A string in any other charset is an error: text
 # goes in only through BVECTOR::from_string(), as for MySQL's VECTOR.
 #
-# BVECTOR (vsql_binary_type_test) is four float32; its binary form is the 16
+# BVECTOR(4) (vsql_binary_type_test) is four float32; its binary form is the 16
 # little-endian bytes. [1.5,2,3.25,4] is 0x0000C03F000000400000504000008040.
 
 --source include/no_ps_protocol.inc
 
 INSTALL EXTENSION vsql_binary_type_test;
 
-CREATE TABLE t (id INT PRIMARY KEY, v BVECTOR);
+CREATE TABLE t (id INT PRIMARY KEY, v BVECTOR(4));
 
 --echo # Text, through from_string
 INSERT INTO t VALUES (1, BVECTOR::from_string('[1.5,2,3.25,4]'));

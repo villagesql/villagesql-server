@@ -15,8 +15,8 @@ let $dumpfile = $MYSQLTEST_VARDIR/tmp/binary_primary_dump.sql;
 let $hexfile = $MYSQLTEST_VARDIR/tmp/binary_primary_dump_hex.sql;
 
 CREATE DATABASE d;
-CREATE TABLE d.t (id INT PRIMARY KEY, v BVECTOR,
-                  w BVECTOR DEFAULT 0x0000803F000000400000404000008040);
+CREATE TABLE d.t (id INT PRIMARY KEY, v BVECTOR(4),
+                  w BVECTOR(4) DEFAULT 0x0000803F000000400000404000008040);
 INSERT INTO d.t (id, v) VALUES
   (1, BVECTOR::from_string('[1.5,2,3.25,4]')),
   (2, 0x00275C3F0A0D1A40FF2280C05C002741),

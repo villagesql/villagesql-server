@@ -5,14 +5,14 @@
 # DEFAULT in SHOW CREATE TABLE and the data dictionary. Text is not read back
 # as such a type, so each prints the hex literal of the binary form.
 #
-# BVECTOR (vsql_binary_type_test) is four float32; its binary form is the 16
+# BVECTOR(4) (vsql_binary_type_test) is four float32; its binary form is the 16
 # little-endian bytes. [1.5,2,3.25,4] is 0x0000C03F000000400000504000008040.
 # It stores them big-endian, so a printed literal that matches the one given
 # shows to_binary ran rather than the stored bytes being printed.
 
 INSTALL EXTENSION vsql_binary_type_test;
 
-CREATE TABLE t (id INT PRIMARY KEY, v BVECTOR);
+CREATE TABLE t (id INT PRIMARY KEY, v BVECTOR(4));
 INSERT INTO t VALUES (1, 0x0000C03F000000400000504000008040),
                      (2, 0x0000803F000000400000404000008040);
 
@@ -52,19 +52,19 @@ EXPLAIN FORMAT=TREE SELECT /*+ NO_MERGE(d) */ id FROM (SELECT id, v FROM t) d
 --echo #
 --echo # A column DEFAULT
 CREATE TABLE d1 (id INT PRIMARY KEY,
-                 v BVECTOR DEFAULT 0x0000803F000000400000404000008040);
+                 v BVECTOR(4) DEFAULT 0x0000803F000000400000404000008040);
 --let $tbl = d1
 --source include/villagesql/binary_primary_print_table.inc
 
 --echo # A DEFAULT expression
 CREATE TABLE d2 (id INT PRIMARY KEY,
-                 v BVECTOR DEFAULT (0x0000803F000000400000404000008040));
+                 v BVECTOR(4) DEFAULT (0x0000803F000000400000404000008040));
 --let $tbl = d2
 --source include/villagesql/binary_primary_print_table.inc
 
 --echo # A CHECK constraint
 CREATE TABLE d3 (id INT PRIMARY KEY,
-                 v BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+                 v BVECTOR(4) DEFAULT 0x0000803F000000400000404000008040,
                  CHECK (v <> 0x00000000000000000000000000000000));
 --let $tbl = d3
 --source include/villagesql/binary_primary_print_table.inc
@@ -74,7 +74,7 @@ DROP TABLE d3;
 
 --echo # A generated column
 CREATE TABLE d4 (id INT PRIMARY KEY,
-                 v BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+                 v BVECTOR(4) DEFAULT 0x0000803F000000400000404000008040,
                  g DOUBLE AS (bvector_l2(v, 0x0000803F000000400000404000008040)));
 --let $tbl = d4
 --source include/villagesql/binary_primary_print_table.inc
@@ -83,7 +83,7 @@ DROP TABLE d4;
 
 --echo # A functional index
 CREATE TABLE d5 (id INT PRIMARY KEY,
-                 v BVECTOR DEFAULT 0x0000803F000000400000404000008040,
+                 v BVECTOR(4) DEFAULT 0x0000803F000000400000404000008040,
                  INDEX fi ((bvector_l2(v, 0x0000803F000000400000404000008040))));
 --let $tbl = d5
 --source include/villagesql/binary_primary_print_table.inc
