@@ -88,8 +88,9 @@ void vef_unregister(vef_unregister_arg_t *arg, vef_registration_t *registration)
 time.
 
 Any change to these — adding a field to a struct, changing a function pointer
-signature, adding an enum value used in negotiation — is an ABI change and
-requires a new protocol version.
+signature, adding an enum value used in negotiation — is an ABI change. It goes
+into the dev protocol, and what is allowed depends on whether the entry is
+released. See [How the ABI evolves](#how-the-abi-evolves).
 
 ### Protocol Versioning
 
@@ -126,6 +127,78 @@ size and no offset, so even a struct nested inline can take one
 - It is an API change even though the ABI is compatible: source that
   initializes the struct by position no longer compiles, or fills the wrong
   field. See the exception below.
+
+## How the ABI evolves
+
+These rules cover everything an extension and the server exchange: the core
+structs in `abi/types.h` and the headers under `abi/preview/`.
+
+### Entries and their protocol check
+
+An entry is anything appended to an ABI struct and guarded by a protocol check:
+a scalar field (`max_result_length`), a function pointer (`on_init`) or an enum
+value (`VEF_TYPE_BINARY`). The check names the protocol that adds the entry,
+for example `protocol >= VEF_PROTOCOL_6`. Never write `VEF_PROTOCOL_CURRENT` in
+a check, because its value moves at every roll.
+
+### Dev and released
+
+An entry is **dev** until the protocol roll that releases it, and **released**
+after. Only these two terms are used.
+
+| Stage                  | Visible to                              | Can change?                            |
+| ---------------------- | --------------------------------------- | -------------------------------------- |
+| Dev                    | Extensions built against the dev SDK    | Freely, until review marks it ready    |
+| Released in protocol N | Every extension negotiating N or later  | Append only                            |
+| Retired                | Nobody, once below the minimum protocol | Its space can be reused                |
+
+A dev entry can be changed in place: retyped, reordered, renamed or removed.
+A released entry cannot. New behavior for a released struct is a new entry,
+appended and guarded by the protocol that releases it.
+
+There is only ever one dev protocol. A roll releases it and opens the next one,
+and the server then rejects extensions built against the old dev protocol.
+
+Changing what the server does with a released entry, without changing the
+layout, can also break a released extension. If a change in meaning is
+unavoidable, apply it only from the protocol that introduces it, and say so in
+the `vef_protocol_t` comment for that protocol. Rejecting input the ABI never
+allowed, such as a result shorter than its declared length, is a fix and
+applies to every protocol. The PR should still say which protocols it affects.
+
+### Dev extensions are coupled to their server build
+
+The dev ABI changes between builds while its protocol number stays the same, and
+the server's load check compares only that number. An extension built against
+the dev SDK must therefore be built with the SDK from the same server build.
+Running it on another build may load and then misbehave.
+
+The server loads dev extensions only with `vsql_allow_preview_extensions` ON.
+See [the preview README](include/villagesql/preview/README.md).
+
+### Callback tables the extension supplies
+
+Some structs are tables of callbacks the extension provides and the server
+calls, such as `vef_type_index_intf_t`. An older extension's table lacks
+callbacks added after it was built. So after release the server may not
+require a new callback. Each new callback is optional, guarded by the protocol
+that releases it and checked against the registration's protocol. The server
+works out which optional callbacks exist once, at registration, so a per-row
+call does not check the protocol.
+
+### Arrays of structs that may grow
+
+A flat array's stride is fixed when it is released, so its element struct can
+never grow after that. An array whose element may gain fields must be an array
+of pointers before it is released. This applies today to the index profile and
+function binding arrays.
+
+### Layout checks
+
+`unittest/gunit/villagesql/` pins every released layout. `abi_v{N}_check-t.cc`
+checks each frozen snapshot, and `abi_dev_check-t.cc` checks that the dev
+headers keep every released offset. Record each new field and its struct's new
+size in `abi_dev_layout.inc`. Never edit a released `abi_v{N}_layout.inc`.
 
 ## How the API and ABI Evolve Together
 

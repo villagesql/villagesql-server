@@ -21,7 +21,7 @@ The ABI exists so:
 ## Stability
 
 The ABI's stability story is governed by **protocol versions**, not by the
-SDK release cadence. See [../../API_ABI.md](../../API_ABI.md) for the full
+SDK release cadence. See [../../../API_ABI.md](../../../API_ABI.md) for the full
 distinction between API and ABI and how each evolves.
 
 Concretely:
@@ -34,8 +34,11 @@ Concretely:
   `abi_dev_check-t.cc` checks that these headers keep every stable offset.
   When you add a field to these headers, record it and its struct's new size
   in `abi_dev_layout.inc`. Never edit a stable `abi_v{N}_layout.inc`.
-- Headers under `abi/preview/` expose preview-capability ABIs and follow
-  the preview-capability rules in [../preview/README.md](../preview/README.md).
+- Headers under `abi/preview/` follow the same ABI rules as the rest. None is
+  released yet, so each can still change in place. Their API follows the
+  preview-capability rules in [../preview/README.md](../preview/README.md).
+- [How the ABI evolves](../../../API_ABI.md#how-the-abi-evolves) says what
+  may change while an entry is dev and after it is released.
 
 ## Type parameter text
 
