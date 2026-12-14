@@ -26,7 +26,7 @@
 --let $extension_name = params_no_member_functions
 --let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/params_no_member_functions.cc
 --let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
---let $build_failure_grep = P must declare static member functions
+--let $build_failure_grep = P must declare exactly one
 --source include/villagesql/create_extension_sdk_expect_build_failure.inc
 
 # P::parse inherited from a base struct returns the base type.
@@ -34,4 +34,18 @@
 --let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/params_parse_inherited.cc
 --let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
 --let $build_failure_grep = P::parse must have signature
+--source include/villagesql/create_extension_sdk_expect_build_failure.inc
+
+# A parse function whose type differs from P::parse.
+--let $extension_name = params_parse_wrong_type
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/params_parse_wrong_type.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--let $build_failure_grep = Parse must be &P::parse
+--source include/villagesql/create_extension_sdk_expect_build_failure.inc
+
+# P::parse is overloaded, so &P::parse names no single function.
+--let $extension_name = params_parse_overloaded
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/params_parse_overloaded.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--let $build_failure_grep = P must declare exactly one
 --source include/villagesql/create_extension_sdk_expect_build_failure.inc

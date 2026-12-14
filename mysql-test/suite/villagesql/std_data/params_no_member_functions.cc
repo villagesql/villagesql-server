@@ -15,8 +15,8 @@
 
 // Build-error test: .params<P>() with a struct that declares no static parse
 // and to_strings. params() must reject it with the static_assert
-// "params<P>(): P must declare static member functions P::parse and
-// P::to_strings".
+// "params<P>(): P must declare exactly one static member function P::parse
+// and exactly one P::to_strings".
 
 #include "type_build_common.h"
 
