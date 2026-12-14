@@ -149,6 +149,13 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
     return false;
   }
 
+  // An earlier column of this table found that the victionary has no custom
+  // columns for it, so there is nothing to look up for this one. Never set
+  // for a user temporary table, which is not looked up in the victionary.
+  if (share.vsql_custom_columns == TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE) {
+    return false;
+  }
+
   // Extract identifiers directly. Some upstream paths pass a filesystem-shaped
   // "<db>/<table>" cache key into init_tmp_table_share() (e.g. InnoDB's
   // acquire_uncached_table on the DROP TABLE path). init_tmp_table_share sets
@@ -166,11 +173,9 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
 
   // Skip special databases
   if (::villagesql::is_system_schema(db_name.c_str())) {
+    share.vsql_custom_columns = TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE;
     return false;
   }
-
-  std::string column_name(field->field_name);
-  ColumnKey col_key(db_name, table_name, column_name);
 
   // User-created temporary tables are never in the victionary; their custom
   // columns live only in the session map. Consult only it, never the
@@ -180,7 +185,9 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
   // during the fill); see is_user_tmp_table.
   if (share.is_user_tmp_table) {
     if (thd->villagesql_tmp_metadata == nullptr) return false;
-    const TypeContext *tc = thd->villagesql_tmp_metadata->get(col_key.str());
+    const ColumnKey tmp_col_key(db_name, table_name, field->field_name);
+    const TypeContext *tc =
+        thd->villagesql_tmp_metadata->get(tmp_col_key.str());
     if (tc == nullptr) return false;
     field->set_type_context(tc);
     return CheckFieldLengthMatchesType(field, tc);
@@ -194,6 +201,23 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
 
   auto guard = vclient.get_read_guard();
   const auto &columns = guard.columns();
+
+  // The first column of the table to get here checks the table as a whole,
+  // which for a table without custom columns saves building a key and
+  // looking it up for every column. The session's uncommitted columns count
+  // too: during DDL, the table's own are not committed yet.
+  if (share.vsql_custom_columns ==
+      TABLE_SHARE::VSQL_CUSTOM_METADATA_UNCHECKED) {
+    const bool maybe =
+        columns.has_uncommitted(thd) ||
+        columns.has_prefix_committed(ColumnKeyPrefix(db_name, table_name));
+    share.vsql_custom_columns = maybe ? TABLE_SHARE::VSQL_CUSTOM_METADATA_MAYBE
+                                      : TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE;
+    if (!maybe) return false;
+  }
+
+  std::string column_name(field->field_name);
+  ColumnKey col_key(db_name, table_name, column_name);
   const ColumnEntry *column_entry = columns.get(thd, col_key.str());
   if (!column_entry) return false;
 
@@ -254,12 +278,30 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
   }
   if (!keyinfo->name) return false;
 
+  // Whether the index is resolved under the ALTER's target table instead of
+  // the share's own; see below. What the share knows about its own table
+  // does not apply then.
+  const bool uses_alter_target =
+      (use_alter_target || is_alter_rebuild_table(share)) &&
+      !thd->villagesql_alter_target_table.empty();
+
+  // An earlier index of this table found that the victionary has no custom
+  // indexes for it, so there is nothing to look up for this one.
+  if (!uses_alter_target &&
+      share.vsql_custom_indexes == TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE) {
+    return false;
+  }
+
   std::string db_name(share.db.str, share.db.length);
 
-  if (::villagesql::is_system_schema(db_name.c_str())) return false;
+  if (::villagesql::is_system_schema(db_name.c_str())) {
+    if (!uses_alter_target) {
+      share.vsql_custom_indexes = TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE;
+    }
+    return false;
+  }
 
   std::string table_name(share.table_name.str, share.table_name.length);
-  std::string index_name(keyinfo->name);
 
   // An ALTER TABLE rebuild opens the table under a #sql-xxx name that matches
   // nothing in the victionary, and an in-place ALTER's keys (use_alter_target)
@@ -271,20 +313,32 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
   // TODO(villagesql-general): investigate a cleaner way to bridge the #sql-xxx
   // temp name, e.g. staging the rebuild table's victionary entries uncommitted
   // and unstaging them before commit, as explored for custom-type ALTER.
-  if ((use_alter_target || is_alter_rebuild_table(share)) &&
-      !thd->villagesql_alter_target_table.empty()) {
+  if (uses_alter_target) {
     db_name = thd->villagesql_alter_target_db;
     table_name = thd->villagesql_alter_target_table;
   }
-
-  IndexKey idx_key(db_name, table_name, index_name);
 
   auto &vclient = VictionaryClient::instance();
   if (!vclient.is_initialized()) return false;
 
   auto guard = vclient.get_read_guard();
-  const IndexEntry *index_entry =
-      guard.custom_indexes().get(thd, idx_key.str());
+  const auto &custom_indexes = guard.custom_indexes();
+
+  // As for the columns in MaybeInjectCustomType(): the first index of the
+  // table to get here checks the table as a whole.
+  if (!uses_alter_target && share.vsql_custom_indexes ==
+                                TABLE_SHARE::VSQL_CUSTOM_METADATA_UNCHECKED) {
+    const bool maybe = custom_indexes.has_uncommitted(thd) ||
+                       custom_indexes.has_prefix_committed(
+                           IndexKeyPrefix(db_name, table_name));
+    share.vsql_custom_indexes = maybe ? TABLE_SHARE::VSQL_CUSTOM_METADATA_MAYBE
+                                      : TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE;
+    if (!maybe) return false;
+  }
+
+  std::string index_name(keyinfo->name);
+  IndexKey idx_key(db_name, table_name, index_name);
+  const IndexEntry *index_entry = custom_indexes.get(thd, idx_key.str());
   if (!index_entry) return false;
 
   // Resolve IndexTypeDescriptor.
