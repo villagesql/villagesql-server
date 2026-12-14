@@ -215,10 +215,10 @@ int fill_extension_registration(THD *thd, Table_ref *tables, Item *) {
 
   villagesql::VictionaryClient &vclient =
       villagesql::VictionaryClient::instance();
-  auto lock = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
 
   for (const villagesql::ExtensionDescriptor *desc :
-       vclient.extension_descriptors().get_all_committed()) {
+       guard.extension_descriptors().get_all_committed()) {
     const villagesql::veb::ExtensionRegistration &reg = desc->registration();
     const vef_registration_t *r = reg.registration;
 

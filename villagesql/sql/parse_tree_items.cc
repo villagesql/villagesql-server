@@ -56,13 +56,13 @@ static void emit_type_method_error(std::string_view ext_name,
     return;
   }
 
-  auto lock = victionary.get_read_lock();
+  auto guard = victionary.get_read_guard();
 
   villagesql::TypeDescriptorKeyPrefix prefix =
       ext_name.empty() ? villagesql::TypeDescriptorKeyPrefix{type_name}
                        : villagesql::TypeDescriptorKeyPrefix{
                              type_name, std::string{ext_name}};
-  auto results = victionary.type_descriptors().get_prefix_committed(prefix);
+  auto results = guard.type_descriptors().get_prefix_committed(prefix);
 
   if (results.empty()) {
     villagesql_error("Unknown custom type '%s'", MYF(0), type_name.c_str());

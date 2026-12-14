@@ -186,8 +186,8 @@ bool Sql_cmd_install_extension::execute_update_version(THD *thd) {
   std::string current_version;
   bool already_has_pending = false;
   {
-    auto read_lock = victionary.get_read_lock();
-    const auto *existing = victionary.extensions().get_committed(
+    auto guard = victionary.get_read_guard();
+    const auto *existing = guard.extensions().get_committed(
         villagesql::ExtensionKey(extension_name));
     if (existing == nullptr) {
       villagesql_error("Extension '%s' is not installed", MYF(0),
@@ -231,13 +231,13 @@ bool Sql_cmd_install_extension::execute_update_version(THD *thd) {
     // lock.
     bool reset_success = false;
     {
-      auto write_lock = victionary.get_write_lock();
-      const auto *existing = victionary.extensions().get_committed(
+      auto guard = victionary.get_write_guard();
+      const auto *existing = guard.extensions().get_committed(
           villagesql::ExtensionKey(extension_name));
       villagesql::ExtensionEntry updated(*existing);
       updated.pending_action.reset();
-      if (victionary.extensions().MarkForUpdate(*thd, std::move(updated),
-                                                existing->key())) {
+      if (guard.extensions().MarkForUpdate(*thd, std::move(updated),
+                                           existing->key())) {
         villagesql_error("Failed to clear pending action for extension '%s'",
                          MYF(0), extension_name.c_str());
       } else {
@@ -303,9 +303,9 @@ bool Sql_cmd_install_extension::execute_update_version(THD *thd) {
   // itself stays free of victionary, THD, and logging access.
   villagesql::veb::UpdatePreCheckInput input;
   {
-    auto read_lock = victionary.get_read_lock();
+    auto guard = victionary.get_read_guard();
     villagesql::veb::BuildUpdatePreCheckSnapshot(
-        victionary, extension_name, current_version, target_version,
+        guard, extension_name, current_version, target_version,
         std::move(target_so_path), &input);
   }
 
@@ -337,14 +337,14 @@ bool Sql_cmd_install_extension::execute_update_version(THD *thd) {
   // row still exists and still has no pending action.
   bool mark_success = false;
   {
-    auto write_lock = victionary.get_write_lock();
-    const auto *existing = victionary.extensions().get_committed(
+    auto guard = victionary.get_write_guard();
+    const auto *existing = guard.extensions().get_committed(
         villagesql::ExtensionKey(extension_name));
     villagesql::ExtensionEntry updated(*existing);
     updated.pending_action = villagesql::PendingAction::CreateVersionUpdate(
         target_version, target_sha256);
-    if (victionary.extensions().MarkForUpdate(*thd, std::move(updated),
-                                              existing->key())) {
+    if (guard.extensions().MarkForUpdate(*thd, std::move(updated),
+                                         existing->key())) {
       villagesql_error("Failed to record pending update for extension '%s'",
                        MYF(0), extension_name.c_str());
     } else {
@@ -413,8 +413,8 @@ bool Sql_cmd_install_extension::execute_install(THD *thd) {
   // NOTE: We must release the read lock BEFORE calling end_transaction, because
   // end_transaction -> trans_rollback -> rollback_all_tables needs write lock.
   {
-    auto read_lock = victionary.get_read_lock();
-    const auto *existing = victionary.extensions().get_committed(
+    auto guard = victionary.get_read_guard();
+    const auto *existing = guard.extensions().get_committed(
         villagesql::ExtensionKey(extension_name));
     if (existing) {
       villagesql_error("Extension '%s' is already installed", MYF(0),
@@ -467,18 +467,18 @@ bool Sql_cmd_install_extension::execute_install(THD *thd) {
 
   bool mark_success = true;
   {
-    auto write_lock = victionary.get_write_lock();
+    auto guard = victionary.get_write_guard();
 
     if (villagesql::veb::register_preview_capabilities(
-            *thd, std::move(*preview), *validated, reg_error) ||
+            guard, *thd, std::move(*preview), *validated, reg_error) ||
         villagesql::veb::register_validated_extension(
-            *thd, std::move(*validated), reg_error)) {
+            guard, *thd, std::move(*validated), reg_error)) {
       villagesql_error("Failed to install extension '%s': %s", MYF(0),
                        extension_name.c_str(), reg_error.c_str());
       // Rollback should be done after releasing the victionary lock.
       mark_success = false;
 
-    } else if (victionary.extension_descriptors().MarkForInsertion(
+    } else if (guard.extension_descriptors().MarkForInsertion(
                    *thd, villagesql::ExtensionDescriptor(
                              villagesql::ExtensionDescriptorKey(extension_name,
                                                                 version),
@@ -505,9 +505,9 @@ bool Sql_cmd_install_extension::execute_install(THD *thd) {
   // Check if extension already exists and mark for insertion while holding lock
   mark_success = false;
   {
-    auto write_lock = victionary.get_write_lock();
+    auto guard = victionary.get_write_guard();
 
-    const auto *existing = victionary.extensions().get_committed(
+    const auto *existing = guard.extensions().get_committed(
         villagesql::ExtensionKey(extension_name));
     if (existing) {
       villagesql_error("Extension '%s' is already installed", MYF(0),
@@ -518,7 +518,7 @@ bool Sql_cmd_install_extension::execute_install(THD *thd) {
       villagesql::ExtensionEntry new_ext(
           villagesql::ExtensionKey(extension_name), version,
           std::move(sha256_hash));
-      if (victionary.extensions().MarkForInsertion(*thd, std::move(new_ext))) {
+      if (guard.extensions().MarkForInsertion(*thd, std::move(new_ext))) {
         villagesql_error("Failed to register extension '%s'", MYF(0),
                          extension_name.c_str());
       } else {
@@ -772,9 +772,9 @@ bool remove_extension_from_victionary(
     THD *thd, VictionaryClient &victionary, const std::string &extension_name,
     const std::string &expected_version,
     std::optional<veb::ExtensionRegistration> &to_unregister) {
-  auto write_lock = victionary.get_write_lock();
+  auto guard = victionary.get_write_guard();
 
-  const auto *ext_entry = victionary.extensions().get_committed(
+  const auto *ext_entry = guard.extensions().get_committed(
       villagesql::ExtensionKey(extension_name));
   if (ext_entry == nullptr) {
     villagesql_error("Extension '%s' is not installed", MYF(0),
@@ -795,21 +795,21 @@ bool remove_extension_from_victionary(
 
   // Delete all custom types for this extension (RESTRICT behavior - fails
   // if any type has dependent columns or stored procedures)
-  const auto &all_columns = victionary.columns().get_all_committed();
+  const auto &all_columns = guard.columns().get_all_committed();
   if (!DBUG_EVALUATE_IF("villagesql_skip_uninstall_column_check", true,
                         false) &&
       check_for_columns_of_extension(*ext_entry, all_columns)) {
     return true;
   }
 
-  const auto &all_sp_params = victionary.sp_params().get_all_committed();
+  const auto &all_sp_params = guard.sp_params().get_all_committed();
   if (check_for_sp_params_of_extension(*ext_entry, all_sp_params)) {
     return true;
   }
 
-  const auto &all_indexes = victionary.custom_indexes().get_all_committed();
+  const auto &all_indexes = guard.custom_indexes().get_all_committed();
   const auto &all_index_columns =
-      victionary.custom_index_columns().get_all_committed();
+      guard.custom_index_columns().get_all_committed();
   if (villagesql::check_for_indexes_of_extension(*ext_entry, all_indexes,
                                                  all_index_columns)) {
     return true;
@@ -818,11 +818,11 @@ bool remove_extension_from_victionary(
   // Check for active references to VDFs, TypeContexts, TypeDescriptors, and
   // IndexContexts. A use_count > 1 means something other than Victionary holds
   // a reference (e.g., an executing query).
-  const auto &all_funcs = victionary.funcs().get_all_committed();
+  const auto &all_funcs = guard.funcs().get_all_committed();
   for (const auto *func : all_funcs) {
     if (func->extension_name() == extension_name &&
         func->extension_version() == ext_entry->extension_version) {
-      long use_count = victionary.funcs().get_use_count(func->key().str());
+      long use_count = guard.funcs().get_use_count(func->key().str());
       if (use_count > 1) {
         villagesql_error(
             "Cannot uninstall extension '%s': VDF '%s' is currently in "
@@ -833,13 +833,12 @@ bool remove_extension_from_victionary(
     }
   }
 
-  const auto &all_type_contexts =
-      victionary.type_contexts().get_all_committed();
+  const auto &all_type_contexts = guard.type_contexts().get_all_committed();
   for (const auto *type_context : all_type_contexts) {
     if (type_context->extension_name() == extension_name &&
         type_context->extension_version() == ext_entry->extension_version) {
       long use_count =
-          victionary.type_contexts().get_use_count(type_context->key().str());
+          guard.type_contexts().get_use_count(type_context->key().str());
       if (use_count > 1) {
         villagesql_error(
             "Cannot uninstall extension '%s': type '%s' is currently in use",
@@ -849,13 +848,12 @@ bool remove_extension_from_victionary(
     }
   }
 
-  const auto &all_type_descs =
-      victionary.type_descriptors().get_all_committed();
+  const auto &all_type_descs = guard.type_descriptors().get_all_committed();
   for (const auto *type_desc : all_type_descs) {
     if (type_desc->extension_name() == extension_name &&
         type_desc->extension_version() == ext_entry->extension_version) {
       long use_count =
-          victionary.type_descriptors().get_use_count(type_desc->key().str());
+          guard.type_descriptors().get_use_count(type_desc->key().str());
       if (use_count > 1) {
         villagesql_error(
             "Cannot uninstall extension '%s': type '%s' is currently in use",
@@ -865,13 +863,12 @@ bool remove_extension_from_victionary(
     }
   }
 
-  const auto &all_index_contexts =
-      victionary.index_contexts().get_all_committed();
+  const auto &all_index_contexts = guard.index_contexts().get_all_committed();
   for (const auto *index_context : all_index_contexts) {
     if (index_context->extension_name() == extension_name &&
         index_context->extension_version() == ext_entry->extension_version) {
       long use_count =
-          victionary.index_contexts().get_use_count(index_context->key().str());
+          guard.index_contexts().get_use_count(index_context->key().str());
       if (use_count > 1) {
         villagesql_error(
             "Cannot uninstall extension '%s': index type '%s' is currently in "
@@ -889,7 +886,7 @@ bool remove_extension_from_victionary(
   for (const auto *type_context : all_type_contexts) {
     if (type_context->extension_name() == extension_name &&
         type_context->extension_version() == ext_entry->extension_version) {
-      victionary.type_contexts().MarkForDeletion(*thd, type_context->key());
+      guard.type_contexts().MarkForDeletion(*thd, type_context->key());
     }
   }
 
@@ -897,7 +894,7 @@ bool remove_extension_from_victionary(
   for (const auto *type_desc : all_type_descs) {
     if (type_desc->extension_name() == extension_name &&
         type_desc->extension_version() == ext_entry->extension_version) {
-      victionary.type_descriptors().MarkForDeletion(*thd, type_desc->key());
+      guard.type_descriptors().MarkForDeletion(*thd, type_desc->key());
     }
   }
 
@@ -905,28 +902,27 @@ bool remove_extension_from_victionary(
   for (const auto *index_context : all_index_contexts) {
     if (index_context->extension_name() == extension_name &&
         index_context->extension_version() == ext_entry->extension_version) {
-      victionary.index_contexts().MarkForDeletion(*thd, index_context->key());
+      guard.index_contexts().MarkForDeletion(*thd, index_context->key());
     }
   }
 
   // Delete IndexProfileDescriptors for this extension
   const auto &all_index_profiles =
-      victionary.index_profile_descriptors().get_all_committed();
+      guard.index_profile_descriptors().get_all_committed();
   for (const auto *prof : all_index_profiles) {
     if (prof->extension_name() == extension_name &&
         prof->extension_version() == ext_entry->extension_version) {
-      victionary.index_profile_descriptors().MarkForDeletion(*thd, prof->key());
+      guard.index_profile_descriptors().MarkForDeletion(*thd, prof->key());
     }
   }
 
   // Delete IndexTypeDescriptors for this extension
   const auto &all_index_types =
-      victionary.index_type_descriptors().get_all_committed();
+      guard.index_type_descriptors().get_all_committed();
   for (const auto *index_type : all_index_types) {
     if (index_type->extension_name() == extension_name &&
         index_type->extension_version() == ext_entry->extension_version) {
-      victionary.index_type_descriptors().MarkForDeletion(*thd,
-                                                          index_type->key());
+      guard.index_type_descriptors().MarkForDeletion(*thd, index_type->key());
     }
   }
 
@@ -934,16 +930,16 @@ bool remove_extension_from_victionary(
   for (const auto *func : all_funcs) {
     if (func->extension_name() == extension_name &&
         func->extension_version() == ext_entry->extension_version) {
-      victionary.funcs().MarkForDeletion(*thd, func->key());
+      guard.funcs().MarkForDeletion(*thd, func->key());
     }
   }
 
-  victionary.extensions().MarkForDeletion(*thd, ext_entry->key());
-  const auto *ext_desc = victionary.extension_descriptors().get_committed(
+  guard.extensions().MarkForDeletion(*thd, ext_entry->key());
+  const auto *ext_desc = guard.extension_descriptors().get_committed(
       ExtensionDescriptorKey(extension_name, ext_entry->extension_version));
   if (ext_desc != nullptr) {
     to_unregister.emplace(ext_desc->registration());
-    victionary.extension_descriptors().MarkForDeletion(*thd, ext_desc->key());
+    guard.extension_descriptors().MarkForDeletion(*thd, ext_desc->key());
   }
 
   return false;

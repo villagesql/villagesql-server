@@ -346,14 +346,12 @@ UpdatePreCheckResult RunUpdatePreCheck(const UpdatePreCheckInput &input) {
 // const std::string & but target_so_path uses std::string + std::move.
 // Settle on a single convention (probably std::string_view for the reads
 // and std::string by-value for the one field that gets moved into `input`).
-void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
+void BuildUpdatePreCheckSnapshot(const VictionaryReadView &view,
                                  const std::string &extension_name,
                                  const std::string &current_version,
                                  const std::string &target_version,
                                  std::string target_so_path,
                                  UpdatePreCheckInput *input) {
-  victionary.assert_read_or_write_lock_held();
-
   input->extension_name = extension_name;
   input->current_version = current_version;
   input->target_version = target_version;
@@ -361,7 +359,7 @@ void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
   input->server_protocol = static_cast<int>(vef_server_protocol_version);
 
   std::unordered_map<std::string, const TypeDescriptor *> current_descriptors;
-  for (const auto *td : victionary.type_descriptors().get_all_committed()) {
+  for (const auto *td : view.type_descriptors().get_all_committed()) {
     if (td == nullptr || td->extension_name() != extension_name ||
         td->extension_version() != current_version)
       continue;
@@ -374,7 +372,7 @@ void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
     input->current_types.push_back(std::move(s));
   }
 
-  for (const auto *col : victionary.columns().get_all_committed()) {
+  for (const auto *col : view.columns().get_all_committed()) {
     if (col == nullptr || col->extension_name != extension_name ||
         col->extension_version != current_version)
       continue;
@@ -402,7 +400,7 @@ void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
     input->dependent_columns.push_back(std::move(s));
   }
 
-  for (const auto *sp : victionary.sp_params().get_all_committed()) {
+  for (const auto *sp : view.sp_params().get_all_committed()) {
     if (sp == nullptr || sp->extension_name != extension_name ||
         sp->extension_version != current_version)
       continue;
@@ -415,7 +413,7 @@ void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
   }
 
   std::unordered_map<uint64_t, const IndexEntry *> indexes_by_id;
-  for (const auto *idx : victionary.custom_indexes().get_all_committed()) {
+  for (const auto *idx : view.custom_indexes().get_all_committed()) {
     if (idx == nullptr) continue;
     indexes_by_id[idx->index_id] = idx;
     if (idx->extension_name != extension_name ||
@@ -429,7 +427,7 @@ void BuildUpdatePreCheckSnapshot(const VictionaryClient &victionary,
     input->dependent_indexes.push_back(std::move(s));
   }
 
-  for (const auto *kp : victionary.custom_index_columns().get_all_committed()) {
+  for (const auto *kp : view.custom_index_columns().get_all_committed()) {
     if (kp == nullptr || kp->profile_extension_name != extension_name ||
         kp->profile_extension_version != current_version)
       continue;

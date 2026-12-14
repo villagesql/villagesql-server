@@ -120,7 +120,7 @@ bool Metadata_modifier::add_columns(THD *thd [[maybe_unused]],
 
 // Resolves a name to exactly one registered descriptor via prefix lookup.
 // Returns nullptr and sets a villagesql_error on 0 or >1 matches.
-// REQUIRES: Caller must hold vclient read lock.
+// map comes from the caller's guard, which must outlive the returned pointer.
 template <typename EntryType, typename Map, typename Prefix>
 static const EntryType *resolve_unique_descriptor(const Map &map,
                                                   const Prefix &prefix,
@@ -143,11 +143,11 @@ static const EntryType *resolve_unique_descriptor(const Map &map,
 // Finds the default profile registered for (col_type, index_type) pair and
 // sets out_* on success. Returns true and sets a villagesql_error if the column
 // type cannot be determined or no default profile is registered for the pair.
-// REQUIRES: Caller must hold vclient read lock.
+// Reads the victionary through view, the caller's guard.
 // TODO(villagesql): string parameters here (and canonical_type_name /
 // canonical_extension_name) should use std::string_view; requires updating the
 // downstream helpers consistently.
-static bool find_default_profile(VictionaryClient &vclient,
+static bool find_default_profile(const VictionaryReadView &view,
                                  const Alter_info *alter_info, const char *db,
                                  const char *table_name, const char *field_name,
                                  const std::string &index_type_name,
@@ -159,7 +159,7 @@ static bool find_default_profile(VictionaryClient &vclient,
   std::string col_ext_name;
   // Common case: column already exists in the table.
   const ColumnEntry *ce =
-      vclient.columns().get_committed(ColumnKey(db, table_name, field_name));
+      view.columns().get_committed(ColumnKey(db, table_name, field_name));
   if (ce) {
     // Guard against DROP + re-ADD of the same column in one ALTER TABLE; the
     // existing entry is stale in that case so fall through to create_list.
@@ -209,7 +209,7 @@ static bool find_default_profile(VictionaryClient &vclient,
   const std::string norm_index_type_ext =
       canonical_extension_name(index_type_ext_name);
   for (const IndexProfileDescriptor *pd :
-       vclient.index_profile_descriptors().get_all_committed()) {
+       view.index_profile_descriptors().get_all_committed()) {
     if (!pd->default_for_type()) continue;
     if (canonical_type_name(pd->type_name()) != norm_col) continue;
     assert(!pd->type_ref().extension_name().empty());
@@ -271,10 +271,10 @@ bool Metadata_modifier::add_indexes(THD *thd [[maybe_unused]], const char *db,
     std::string ext_version;
 
     {
-      auto guard = vclient.get_read_lock();
+      auto guard = vclient.get_read_guard();
 
       const auto *desc = resolve_unique_descriptor<IndexTypeDescriptor>(
-          vclient.index_type_descriptors(),
+          guard.index_type_descriptors(),
           IndexTypeDescriptorKeyPrefix(type_name, ext_name),
           "custom index type", type_name.c_str(), "'extension.type_name'");
       if (!desc) return true;
@@ -302,7 +302,7 @@ bool Metadata_modifier::add_indexes(THD *thd [[maybe_unused]], const char *db,
                   : "";
           const auto *prof_desc =
               resolve_unique_descriptor<IndexProfileDescriptor>(
-                  vclient.index_profile_descriptors(),
+                  guard.index_profile_descriptors(),
                   IndexProfileDescriptorKeyPrefix(profile_name, prof_extension),
                   "index profile", profile_name.c_str(),
                   "'extension.profile_name'");
@@ -313,7 +313,7 @@ bool Metadata_modifier::add_indexes(THD *thd [[maybe_unused]], const char *db,
           std::string col_type_name;
           std::string col_ext_name;
           const char *field_name = kp->get_field_name();
-          const ColumnEntry *ce = vclient.columns().get_committed(
+          const ColumnEntry *ce = guard.columns().get_committed(
               ColumnKey(db, table_name, field_name));
           if (ce) {
             bool being_dropped = false;
@@ -363,7 +363,7 @@ bool Metadata_modifier::add_indexes(THD *thd [[maybe_unused]], const char *db,
           prof_ext_version = prof_desc->extension_version();
 
         } else {
-          if (find_default_profile(vclient, alter_info, db, table_name,
+          if (find_default_profile(guard, alter_info, db, table_name,
                                    kp->get_field_name(), type_name, ext_name,
                                    profile_name, prof_ext_name,
                                    prof_ext_version))
@@ -409,8 +409,8 @@ bool Metadata_modifier::remove_columns(THD *thd [[maybe_unused]],
   // Get all custom columns for this table.
   std::vector<const ColumnEntry *> custom_columns;
   {
-    auto guard = vclient.get_read_lock();
-    custom_columns = vclient.GetCustomColumnsForTable(db_name, table_name);
+    auto guard = vclient.get_read_guard();
+    custom_columns = guard.GetCustomColumnsForTable(db_name, table_name);
   }
 
   if (custom_columns.empty()) {
@@ -453,7 +453,7 @@ bool Metadata_modifier::rename_columns_table(
   assert(thd->mdl_context.owns_equal_or_stronger_lock(MDL_key::TABLE, new_db,
                                                       new_table, MDL_SHARED));
 
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
 
   // The table's columns as the renames already staged here leave them, so
   // that a RENAME TABLE pair can rename a table an earlier pair of the same
@@ -463,7 +463,7 @@ bool Metadata_modifier::rename_columns_table(
   const std::string old_prefix = ColumnKeyPrefix(old_db, old_table).str();
   std::map<std::string, std::pair<const ColumnEntry *, size_t>> custom_columns;
   for (const ColumnEntry *col :
-       vclient.GetCustomColumnsForTable(old_db, old_table)) {
+       guard.GetCustomColumnsForTable(old_db, old_table)) {
     if (col) custom_columns[col->key().str()] = {col, not_staged};
   }
   // Each staged rename runs from a committed key to the column's current key,
@@ -540,7 +540,7 @@ bool Metadata_modifier::rename_indexes_table(
   assert(thd->mdl_context.owns_equal_or_stronger_lock(MDL_key::TABLE, new_db,
                                                       new_table, MDL_SHARED));
 
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
 
   // The table's indexes as the renames already staged here leave them, as in
   // rename_columns_table(). An index an earlier rename produced also records
@@ -549,7 +549,7 @@ bool Metadata_modifier::rename_indexes_table(
   const std::string old_prefix = IndexKeyPrefix(old_db, old_table).str();
   std::map<std::string, std::pair<const IndexEntry *, size_t>> custom_indexes;
   for (const IndexEntry *entry :
-       vclient.GetCustomIndexesForTable(old_db, old_table)) {
+       guard.GetCustomIndexesForTable(old_db, old_table)) {
     if (entry) custom_indexes[entry->key().str()] = {entry, not_staged};
   }
   // Each staged rename runs from a committed key to the index's current key,
@@ -683,10 +683,10 @@ bool Metadata_modifier::alter_columns(THD *thd [[maybe_unused]],
   // table columns are not altered.
   assert(thd->mdl_context.owns_equal_or_stronger_lock(MDL_key::TABLE, db_name,
                                                       table_name, MDL_SHARED));
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
 
   // Get all current custom columns for this table
-  auto custom_columns = vclient.GetCustomColumnsForTable(db_name, table_name);
+  auto custom_columns = guard.GetCustomColumnsForTable(db_name, table_name);
 
   // Build a set of custom column names for fast lookup
   std::unordered_set<std::string> custom_column_names;
@@ -843,15 +843,15 @@ bool Metadata_modifier::remove_indexes(THD *thd [[maybe_unused]],
   }
   if (dropping.empty()) return false;
 
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
   for (const IndexEntry *entry :
-       vclient.GetCustomIndexesForTable(db, table_name)) {
+       guard.GetCustomIndexesForTable(db, table_name)) {
     if (!entry || !dropping.contains(canonical_index_name(entry->index_name())))
       continue;
 
     // Queue child column rows for deletion before the parent index row.
     for (const IndexColumnEntry *col :
-         vclient.GetColumnsForIndex(entry->index_id)) {
+         guard.GetColumnsForIndex(entry->index_id)) {
       if (!col) continue;
       assert(!col->profile_extension_name.empty());
       to_remove_index_columns_.emplace_back(
@@ -875,13 +875,13 @@ bool Metadata_modifier::remove_all_indexes(THD *thd [[maybe_unused]],
   auto &vclient = VictionaryClient::instance();
   if (!vclient.is_initialized()) return false;
 
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
   for (const IndexEntry *entry :
-       vclient.GetCustomIndexesForTable(db, table_name)) {
+       guard.GetCustomIndexesForTable(db, table_name)) {
     if (!entry) continue;
 
     for (const IndexColumnEntry *col :
-         vclient.GetColumnsForIndex(entry->index_id)) {
+         guard.GetColumnsForIndex(entry->index_id)) {
       if (!col) continue;
       assert(!col->profile_extension_name.empty());
       to_remove_index_columns_.emplace_back(
@@ -1016,7 +1016,7 @@ bool Metadata_modifier::validate_entries() {
     return true;
   }
 
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
 
   // Validate a single entry
   auto validate_entry = [&](const ColumnEntry &entry) -> bool {
@@ -1029,7 +1029,7 @@ bool Metadata_modifier::validate_entries() {
     TypeDescriptorKey type_descriptor_key(entry.type_name, entry.extension_name,
                                           entry.extension_version);
     const TypeDescriptor *type_descriptor =
-        vclient.type_descriptors().get_committed(type_descriptor_key);
+        guard.type_descriptors().get_committed(type_descriptor_key);
 
     if (!type_descriptor) {
       // Type not found
@@ -1079,8 +1079,7 @@ bool Metadata_modifier::validate_entries() {
 
     // Check if extension exists in victionary
     ExtensionKey ext_key(routine.extension_name);
-    const ExtensionEntry *ext_entry =
-        vclient.extensions().get_committed(ext_key);
+    const ExtensionEntry *ext_entry = guard.extensions().get_committed(ext_key);
 
     if (!ext_entry) {
       villagesql_error("Extension '%s' not found for custom function '%s'",
@@ -1091,7 +1090,8 @@ bool Metadata_modifier::validate_entries() {
 
     // Verify that the function exists in VictionaryClient. Use the _locked
     // variant: validate_entries already holds the read lock.
-    if (!func_exists_locked(routine.extension_name, routine.function_name)) {
+    if (!func_exists_locked(guard, routine.extension_name,
+                            routine.function_name)) {
       villagesql_error("Custom function '%s' not found in extension '%s'",
                        MYF(0), routine.function_name.c_str(),
                        routine.extension_name.c_str());
@@ -1103,7 +1103,7 @@ bool Metadata_modifier::validate_entries() {
     assert(!entry.extension_name.empty());
     IndexTypeDescriptorKeyPrefix pfx(entry.index_type_name,
                                      entry.extension_name);
-    if (!vclient.index_type_descriptors().has_prefix_committed(pfx)) {
+    if (!guard.index_type_descriptors().has_prefix_committed(pfx)) {
       villagesql_error("Custom index type '%s' from extension '%s' not found",
                        MYF(0), entry.index_type_name.c_str(),
                        entry.extension_name.c_str());
@@ -1116,7 +1116,7 @@ bool Metadata_modifier::validate_entries() {
     assert(!entry.profile_extension_name.empty());
     IndexProfileDescriptorKeyPrefix ppfx(entry.profile_name,
                                          entry.profile_extension_name);
-    if (!vclient.index_profile_descriptors().has_prefix_committed(ppfx)) {
+    if (!guard.index_profile_descriptors().has_prefix_committed(ppfx)) {
       villagesql_error("Index profile '%s' from extension '%s' not found",
                        MYF(0), entry.profile_name.c_str(),
                        entry.profile_extension_name.c_str());
@@ -1148,11 +1148,11 @@ bool Metadata_modifier::mark_victionary_modifications(THD *thd,
   // to_call_ entries and nothing to stage. Skip the global write lock then.
   if (!has_staged_modifications()) return false;
 
-  auto guard = vclient.get_write_lock();
+  auto guard = vclient.get_write_guard();
 
   // 1. Process removals.
   for (const ColumnEntry &entry : to_remove_) {
-    if (vclient.columns().MarkForDeletion(*thd, entry.key())) {
+    if (guard.columns().MarkForDeletion(*thd, entry.key())) {
       return true;  // Error marking for deletion
     }
     marked_column = true;
@@ -1163,12 +1163,12 @@ bool Metadata_modifier::mark_victionary_modifications(THD *thd,
   // under the new one. All deletes come first, so renames that swap or chain
   // names in one statement never insert a name another row still holds.
   for (const auto &[new_entry, old_key] : to_rename_) {
-    if (vclient.columns().MarkForDeletion(*thd, old_key)) {
+    if (guard.columns().MarkForDeletion(*thd, old_key)) {
       return true;
     }
   }
   for (auto &[new_entry, old_key] : to_rename_) {
-    if (vclient.columns().MarkForInsertion(*thd, std::move(new_entry))) {
+    if (guard.columns().MarkForInsertion(*thd, std::move(new_entry))) {
       return true;
     }
     marked_column = true;
@@ -1177,7 +1177,7 @@ bool Metadata_modifier::mark_victionary_modifications(THD *thd,
 
   // 3. Process additions.
   for (ColumnEntry &entry : to_add_) {
-    if (vclient.columns().MarkForInsertion(*thd, std::move(entry))) {
+    if (guard.columns().MarkForInsertion(*thd, std::move(entry))) {
       return true;  // Error marking for insertion
     }
     marked_column = true;
@@ -1186,7 +1186,7 @@ bool Metadata_modifier::mark_victionary_modifications(THD *thd,
 
   // 4. Process custom index column removals (child before parent).
   for (const IndexColumnEntry &entry : to_remove_index_columns_) {
-    if (vclient.custom_index_columns().MarkForDeletion(*thd, entry.key())) {
+    if (guard.custom_index_columns().MarkForDeletion(*thd, entry.key())) {
       return true;
     }
     marked_index = true;
@@ -1195,7 +1195,7 @@ bool Metadata_modifier::mark_victionary_modifications(THD *thd,
 
   // 5. Process custom index removals.
   for (const IndexEntry &entry : to_remove_indexes_) {
-    if (vclient.custom_indexes().MarkForDeletion(*thd, entry.key())) {
+    if (guard.custom_indexes().MarkForDeletion(*thd, entry.key())) {
       return true;
     }
     marked_index = true;
@@ -1207,12 +1207,12 @@ bool Metadata_modifier::mark_victionary_modifications(THD *thd,
   // first, so renames that swap or chain names in one statement never insert
   // a name another row still holds.
   for (const auto &[new_entry, old_key] : to_rename_indexes_) {
-    if (vclient.custom_indexes().MarkForDeletion(*thd, old_key)) {
+    if (guard.custom_indexes().MarkForDeletion(*thd, old_key)) {
       return true;
     }
   }
   for (auto &[new_entry, old_key] : to_rename_indexes_) {
-    if (vclient.custom_indexes().MarkForInsertion(*thd, std::move(new_entry))) {
+    if (guard.custom_indexes().MarkForInsertion(*thd, std::move(new_entry))) {
       return true;
     }
     marked_index = true;
@@ -1222,7 +1222,7 @@ bool Metadata_modifier::mark_victionary_modifications(THD *thd,
   // 6. Process custom index additions. custom_indexes must be staged before
   // custom_index_columns so the parent row exists when child rows reference it.
   for (IndexEntry &entry : to_add_indexes_) {
-    if (vclient.custom_indexes().MarkForInsertion(*thd, std::move(entry))) {
+    if (guard.custom_indexes().MarkForInsertion(*thd, std::move(entry))) {
       return true;
     }
     marked_index = true;
@@ -1231,8 +1231,7 @@ bool Metadata_modifier::mark_victionary_modifications(THD *thd,
 
   // 7. Process custom index column additions.
   for (IndexColumnEntry &entry : to_add_index_columns_) {
-    if (vclient.custom_index_columns().MarkForInsertion(*thd,
-                                                        std::move(entry))) {
+    if (guard.custom_index_columns().MarkForInsertion(*thd, std::move(entry))) {
       return true;
     }
     marked_index = true;
@@ -1575,12 +1574,12 @@ bool Metadata_modifier::store(THD *thd) {
   bool has_custom_indexes = false;
   bool has_sp_params = false;
   {
-    auto guard = vclient.get_read_lock();
-    has_columns = vclient.columns().has_uncommitted(thd);
-    has_custom_indexes = vclient.custom_indexes().has_uncommitted(thd);
-    has_sp_params = vclient.sp_params().has_uncommitted(thd);
+    auto guard = vclient.get_read_guard();
+    has_columns = guard.columns().has_uncommitted(thd);
+    has_custom_indexes = guard.custom_indexes().has_uncommitted(thd);
+    has_sp_params = guard.sp_params().has_uncommitted(thd);
     if (!has_columns && !has_custom_indexes && !has_sp_params) {
-      assert(!vclient.custom_index_columns().has_uncommitted(thd));
+      assert(!guard.custom_index_columns().has_uncommitted(thd));
       return false;
     }
   }
@@ -1721,9 +1720,9 @@ static bool lock_and_check_routine_types(
   }
 
   auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
   for (const TypeContext *tc : types) {
-    if (vclient.type_contexts().get_committed(tc->key()) != tc) {
+    if (guard.type_contexts().get_committed(tc->key()) != tc) {
       const TypeDescriptorKey &key = tc->key().descriptor_key();
       villagesql_error(
           "Custom type '%s' from extension '%s' version '%s' not found", MYF(0),
@@ -1761,7 +1760,7 @@ bool PersistCustomSpParams(THD *thd, sp_head *sp) {
 
   bool any_custom = false;
   {
-    auto guard = vclient.get_write_lock();
+    auto guard = vclient.get_write_guard();
 
     // Persist custom-typed params and DECLARE vars.
     List_iterator_fast<Create_field> it(field_def_lst);
@@ -1773,7 +1772,7 @@ bool PersistCustomSpParams(THD *thd, sp_head *sp) {
           SpParamKey(sp->m_db.str, sp->m_name.str, cdef->field_name),
           tc->extension_name(), tc->extension_version(), tc->type_name(),
           tc->parameters().to_json());
-      if (vclient.sp_params().MarkForInsertion(*thd, std::move(entry)))
+      if (guard.sp_params().MarkForInsertion(*thd, std::move(entry)))
         return true;
       any_custom = true;
     }
@@ -1785,7 +1784,7 @@ bool PersistCustomSpParams(THD *thd, sp_head *sp) {
           SpParamKey(sp->m_db.str, sp->m_name.str, SP_RETURNS_SENTINEL),
           tc.extension_name(), tc.extension_version(), tc.type_name(),
           tc.parameters().to_json());
-      if (vclient.sp_params().MarkForInsertion(*thd, std::move(entry)))
+      if (guard.sp_params().MarkForInsertion(*thd, std::move(entry)))
         return true;
       any_custom = true;
     }
@@ -1793,11 +1792,11 @@ bool PersistCustomSpParams(THD *thd, sp_head *sp) {
     // Verify that only sp_params has uncommitted entries for this THD. This
     // matters because write_all_uncommitted_entries() only opens
     // custom_sp_params — if another table had pending entries it would fail.
-    assert(!vclient.columns().has_uncommitted(thd));
-    assert(!vclient.properties().has_uncommitted(thd));
-    assert(!vclient.extensions().has_uncommitted(thd));
-    assert(!vclient.custom_indexes().has_uncommitted(thd));
-    assert(!vclient.custom_index_columns().has_uncommitted(thd));
+    assert(!guard.columns().has_uncommitted(thd));
+    assert(!guard.properties().has_uncommitted(thd));
+    assert(!guard.extensions().has_uncommitted(thd));
+    assert(!guard.custom_indexes().has_uncommitted(thd));
+    assert(!guard.custom_index_columns().has_uncommitted(thd));
   }
   if (!any_custom) return false;
 
@@ -1832,8 +1831,8 @@ static bool DeleteCustomSpParamsByPrefix(THD *thd,
 
   std::vector<SpParamKey> keys_to_delete;
   {
-    auto guard = vclient.get_read_lock();
-    auto entries = vclient.sp_params().get_prefix_committed(prefix);
+    auto guard = vclient.get_read_guard();
+    auto entries = guard.sp_params().get_prefix_committed(prefix);
     for (const SpParamEntry *entry : entries) {
       if (entry) keys_to_delete.push_back(entry->key());
     }
@@ -1841,9 +1840,9 @@ static bool DeleteCustomSpParamsByPrefix(THD *thd,
   if (keys_to_delete.empty()) return false;
 
   {
-    auto guard = vclient.get_write_lock();
+    auto guard = vclient.get_write_guard();
     for (const SpParamKey &key : keys_to_delete) {
-      if (vclient.sp_params().MarkForDeletion(*thd, key)) return true;
+      if (guard.sp_params().MarkForDeletion(*thd, key)) return true;
     }
   }
 

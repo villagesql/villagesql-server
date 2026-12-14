@@ -64,6 +64,7 @@ namespace villagesql {
 
 class IndexContext;
 class IndexProfileDescriptor;
+class VictionaryWriteGuard;
 
 // Check if Field should be marked as a custom type by checking the
 // VictionaryClient. If the Field is supposed to be a custom type, then fill the
@@ -296,9 +297,10 @@ extern bool HasCustomTypeColumns(const List<Create_field> &create_list);
 // Handle custom column metadata updates when renaming a table
 // Marks all custom columns for the table for UPDATE with new db/table names
 // Queries VictionaryClient cache and marks MarkForUpdate operations
-// Requires write lock to be held for the VictionaryClient before calling
+// The caller holds the VictionaryClient write lock and passes its guard
 // Returns false on success, true on error
-extern bool HandleCustomColumnsForTableRename(THD &thd, const char *old_db,
+extern bool HandleCustomColumnsForTableRename(const VictionaryWriteGuard &guard,
+                                              THD &thd, const char *old_db,
                                               const char *old_table,
                                               const char *new_db,
                                               const char *new_table);
