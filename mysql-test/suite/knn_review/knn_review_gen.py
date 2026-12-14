@@ -39,6 +39,8 @@ KNOWN_ISSUES = {
     "delete/hnsw_purge_scattered": "KNN-27 With HNSW, after purge a KNN query can return wrong rows or too few rows",
     "delete/hnsw_purge_locking": "KNN-27 With HNSW, after purge a KNN query can return wrong rows or too few rows",
     "delete/hnsw_purge_then_restart": "KNN-27 With HNSW, after purge a KNN query can return wrong rows or too few rows",
+    "delete/hnsw_purge_restart": "KNN-29 Purge of an HNSW node that links parts of the graph makes other rows unreachable",
+    "delete/hnsw_purge_bridge_node": "KNN-29 Purge of an HNSW node that links parts of the graph makes other rows unreachable",
     "delete/hnsw_purge_locking_stress": "KNN-27 With HNSW, after purge a KNN query can return wrong rows or too few rows",
     "delete/hnsw_purge_again_after_restart": "KNN-31 Purge run again after a restart asserts on the custom index entry of a row that reused the slot",
     "delete/purge_again_after_restart": "KNN-45 Purge run again after a restart asserts on the mapping B-tree record of a row that reused the column reference",
@@ -3014,6 +3016,23 @@ t.sql("SET GLOBAL innodb_monitor_disable = 'purge_del_mark_records'")
 t.sql("SET GLOBAL innodb_monitor_reset = 'purge_del_mark_records'")
 for var in ("enable", "disable", "reset"):
     t.sql(f"SET GLOBAL innodb_monitor_{var} = default", warnings=MONITOR_DEFAULT)
+tests.append(t)
+
+t = T("delete", "hnsw_purge_bridge_node", """
+With an HNSW index (vsql-vector) on the 8 rows, row 1 links the other rows
+together: in the graph built for them, 2-4, 3-8 and 5-6 are linked in pairs
+and 7 only to row 1. Row 1 is deleted and purged. KNN reads from two query
+vectors must still return every remaining row.""")
+t.raw(["--source include/have_debug.inc", ""])
+hnsw_install(t)
+t.sql("DELETE FROM t WHERE id = 1")
+t.raw(["--source include/villagesql/wait_innodb_history_purged.inc"])
+t.echo("Purged")
+m_bridge = model(r1=None)
+hknn(t, 7, rows=near(m_bridge, 7))
+t.sql(f"SELECT id FROM t ORDER BY {HD}(v, '[0,0,0,3]') LIMIT 7",
+      rows=near(m_bridge, 7, q=(0, 0, 0, 3)))
+hnsw_uninstall(t)
 tests.append(t)
 
 t = T("delete", "hnsw_purge_then_restart", """
