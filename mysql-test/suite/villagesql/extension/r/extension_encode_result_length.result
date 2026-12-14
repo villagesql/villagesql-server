@@ -1,0 +1,72 @@
+call mtr.add_suppression("Orphaned expansion directory found but not removed");
+# restart: --veb-dir=MYSQLTEST_VARDIR/veb
+Creating extension encode_len using SDK...
+Created encode_len.veb
+INSTALL EXTENSION encode_len;
+CREATE TABLE fixed_values (id INT PRIMARY KEY, val encode_len.FIXED);
+INSERT INTO fixed_values VALUES (1, '8');
+INSERT INTO fixed_values VALUES (2, '3');
+ERROR HY000: Encode for custom type 'encode_len.FIXED' returned 3 bytes; expected 8 bytes
+INSERT INTO fixed_values VALUES (2, '0');
+ERROR HY000: Encode for custom type 'encode_len.FIXED' returned 0 bytes; expected 8 bytes
+INSERT INTO fixed_values VALUES (2, '9');
+ERROR HY000: Encode for custom type 'encode_len.FIXED' returned 9 bytes; expected 8 bytes
+INSERT IGNORE INTO fixed_values VALUES (2, '3');
+ERROR HY000: Encode for custom type 'encode_len.FIXED' returned 3 bytes; expected 8 bytes
+SET sql_mode = '';
+INSERT INTO fixed_values VALUES (2, '3');
+ERROR HY000: Encode for custom type 'encode_len.FIXED' returned 3 bytes; expected 8 bytes
+SET sql_mode = DEFAULT;
+INSERT INTO fixed_values VALUES (2, X'38');
+INSERT INTO fixed_values VALUES (3, X'33');
+ERROR HY000: Encode for custom type 'encode_len.FIXED' returned 3 bytes; expected 8 bytes
+INSERT INTO fixed_values VALUES (3, X'39');
+ERROR HY000: Encode for custom type 'encode_len.FIXED' returned 9 bytes; expected 8 bytes
+SELECT * FROM fixed_values ORDER BY id;
+id	val
+1	8
+2	8
+SET @bad = '3';
+PREPARE ps FROM 'SELECT encode_len.FIXED::to_string(?)';
+EXECUTE ps USING @bad;
+ERROR HY000: Encode for custom type 'encode_len.FIXED' returned 3 bytes; expected 8 bytes
+DEALLOCATE PREPARE ps;
+CREATE TABLE param_values (val encode_len.PARAM(4));
+INSERT INTO param_values VALUES ('4');
+INSERT INTO param_values VALUES ('3');
+ERROR HY000: Encode for custom type 'encode_len.PARAM(4)' returned 3 bytes; expected 4 bytes
+INSERT INTO param_values VALUES ('8');
+ERROR HY000: Encode for custom type 'encode_len.PARAM(4)' returned 8 bytes; expected 4 bytes
+SELECT * FROM param_values;
+val
+4
+CREATE TABLE variable_values (id INT PRIMARY KEY, val encode_len.VARIABLE);
+INSERT INTO variable_values VALUES (1, '1'), (2, '3'), (3, '8'), (4, X'33');
+INSERT INTO variable_values VALUES (5, '0');
+INSERT INTO variable_values VALUES (6, '9');
+ERROR HY000: Encode for custom type 'encode_len.VARIABLE' returned 9 bytes; expected 0..8 bytes
+SELECT * FROM variable_values ORDER BY id;
+id	val
+1	1
+2	3
+3	8
+4	3
+5	0
+DROP TABLE fixed_values, param_values, variable_values;
+UNINSTALL EXTENSION encode_len;
+Creating extension encode_len_v1 using SDK...
+Created encode_len_v1.veb
+INSTALL EXTENSION encode_len_v1;
+CREATE TABLE raw_values (val encode_len_v1.V1_REGTEST);
+INSERT INTO raw_values VALUES ('valid');
+INSERT INTO raw_values VALUES ('LEN_0');
+ERROR HY000: Encode for custom type 'encode_len_v1.V1_REGTEST' returned 0 bytes; expected 8 bytes
+INSERT INTO raw_values VALUES ('LEN_3');
+ERROR HY000: Encode for custom type 'encode_len_v1.V1_REGTEST' returned 3 bytes; expected 8 bytes
+INSERT INTO raw_values VALUES ('LEN_9');
+ERROR HY000: Encode for custom type 'encode_len_v1.V1_REGTEST' returned 9 bytes; expected 8 bytes
+SELECT * FROM raw_values;
+val
+valid***
+DROP TABLE raw_values;
+UNINSTALL EXTENSION encode_len_v1;

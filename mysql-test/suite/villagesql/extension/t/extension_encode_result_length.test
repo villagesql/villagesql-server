@@ -1,0 +1,84 @@
+# A successful encode must still obey the type's storage-length contract.
+--let $veb_dir = $MYSQLTEST_VARDIR/veb
+--exec mkdir -p $veb_dir
+call mtr.add_suppression("Orphaned expansion directory found but not removed");
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--let $restart_parameters = restart: --veb-dir=$veb_dir
+--source include/restart_mysqld.inc
+
+--let $extension_name = encode_len
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/encode_result_length.cc
+--source include/villagesql/create_extension_sdk.inc
+
+INSTALL EXTENSION encode_len;
+CREATE TABLE fixed_values (id INT PRIMARY KEY, val encode_len.FIXED);
+INSERT INTO fixed_values VALUES (1, '8');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO fixed_values VALUES (2, '3');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO fixed_values VALUES (2, '0');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO fixed_values VALUES (2, '9');
+
+# IGNORE and non-strict mode cannot store malformed bytes either.
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT IGNORE INTO fixed_values VALUES (2, '3');
+SET sql_mode = '';
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO fixed_values VALUES (2, '3');
+SET sql_mode = DEFAULT;
+
+# The binary-form encoder has the same contract.
+INSERT INTO fixed_values VALUES (2, X'38');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO fixed_values VALUES (3, X'33');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO fixed_values VALUES (3, X'39');
+
+SELECT * FROM fixed_values ORDER BY id;
+
+# Prepared expression arguments must preserve the length diagnostic.
+SET @bad = '3';
+PREPARE ps FROM 'SELECT encode_len.FIXED::to_string(?)';
+--error ER_VILLAGESQL_GENERIC_ERROR
+EXECUTE ps USING @bad;
+DEALLOCATE PREPARE ps;
+
+# Resolved parameter lengths are exact, even below max_persisted_length.
+CREATE TABLE param_values (val encode_len.PARAM(4));
+INSERT INTO param_values VALUES ('4');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO param_values VALUES ('3');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO param_values VALUES ('8');
+SELECT * FROM param_values;
+
+# Variable types accept any result up to their maximum, including zero.
+CREATE TABLE variable_values (id INT PRIMARY KEY, val encode_len.VARIABLE);
+INSERT INTO variable_values VALUES (1, '1'), (2, '3'), (3, '8'), (4, X'33');
+INSERT INTO variable_values VALUES (5, '0');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO variable_values VALUES (6, '9');
+SELECT * FROM variable_values ORDER BY id;
+
+DROP TABLE fixed_values, param_values, variable_values;
+UNINSTALL EXTENSION encode_len;
+
+# Protocol-1 raw encode callbacks must obey the same exact-length rule.
+--let $extension_name = encode_len_v1
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/protocol_v1_intrinsic_default.cc
+--source include/villagesql/create_extension_sdk.inc
+INSTALL EXTENSION encode_len_v1;
+CREATE TABLE raw_values (val encode_len_v1.V1_REGTEST);
+INSERT INTO raw_values VALUES ('valid');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO raw_values VALUES ('LEN_0');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO raw_values VALUES ('LEN_3');
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO raw_values VALUES ('LEN_9');
+SELECT * FROM raw_values;
+DROP TABLE raw_values;
+UNINSTALL EXTENSION encode_len_v1;
