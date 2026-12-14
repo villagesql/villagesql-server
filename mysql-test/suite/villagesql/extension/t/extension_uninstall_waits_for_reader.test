@@ -1,0 +1,83 @@
+# UNINSTALL EXTENSION must not unload the extension's library while a
+# statement can still reach the extension's descriptors.
+#
+# Readers take no lock: a reader reads one snapshot of the victionary for as
+# long as it holds its guard. UNINSTALL commits a snapshot without the
+# extension's entries, but a reader that began before the commit still reads
+# the older snapshot, whose descriptors point into the library. So UNINSTALL
+# waits for the readers of older snapshots between its commit and the unload.
+#
+# The villagesql_extension_registration_reading sync point parks a SELECT on
+# INFORMATION_SCHEMA.EXTENSION_REGISTRATION after it has taken its guard and
+# before it reads the registrations, which live in the libraries. The
+# villagesql_waiting_for_victionary_readers sync point is reached only when
+# UNINSTALL has committed and finds a reader to wait for.
+#
+# Expected: UNINSTALL commits, so that other sessions no longer see the
+# extension, and then waits. The parked reader still returns vsql_complex,
+# read from the library, which is therefore still loaded. Only then does
+# UNINSTALL finish. Without the wait the reader would read unloaded memory.
+
+--source include/have_debug_sync.inc
+--source include/count_sessions.inc
+--source include/villagesql/install_complex_extension.inc
+
+connect (con_reader,localhost,root,,test);
+connect (con_uninstall,localhost,root,,test);
+
+--echo #
+--echo # Park a reader before it reads the extension's registration
+--echo #
+connection con_reader;
+SET DEBUG_SYNC = 'villagesql_extension_registration_reading SIGNAL reading WAIT_FOR resume';
+--send SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME
+
+connection default;
+SET DEBUG_SYNC = 'now WAIT_FOR reading';
+
+--echo #
+--echo # UNINSTALL commits, then waits for the reader
+--echo #
+connection con_uninstall;
+SET DEBUG_SYNC = 'villagesql_waiting_for_victionary_readers SIGNAL waiting';
+--send UNINSTALL EXTENSION vsql_complex
+
+connection default;
+SET DEBUG_SYNC = 'now WAIT_FOR waiting';
+
+--echo #
+--echo # Other sessions no longer see the extension
+--echo #
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS ORDER BY extension_name;
+SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+
+--echo #
+--echo # The reader still reads the registration, from the loaded library
+--echo #
+SET DEBUG_SYNC = 'now SIGNAL resume';
+
+connection con_reader;
+--reap
+SET DEBUG_SYNC = 'RESET';
+
+--echo #
+--echo # UNINSTALL finishes once the reader is done
+--echo #
+connection con_uninstall;
+--reap
+SET DEBUG_SYNC = 'RESET';
+
+--echo #
+--echo # The extension can be installed and used again
+--echo #
+connection default;
+disconnect con_reader;
+disconnect con_uninstall;
+SET DEBUG_SYNC = 'RESET';
+--source include/villagesql/install_complex_extension.inc
+CREATE TABLE t1 (id INT PRIMARY KEY, c COMPLEX);
+INSERT INTO t1 VALUES (1, '(1,2)');
+SELECT id, c FROM t1;
+DROP TABLE t1;
+--source include/villagesql/uninstall_complex_extension.inc
+--source include/wait_until_count_sessions.inc
