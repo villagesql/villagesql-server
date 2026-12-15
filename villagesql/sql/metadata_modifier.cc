@@ -356,17 +356,25 @@ bool Metadata_modifier::add_indexes(THD *thd [[maybe_unused]], const char *db,
             return true;
         }
 
-        // Reject a direction the user wrote explicitly that the profile does
-        // not support. With no direction written, the profile's own ordering
-        // applies.
-        if (kp->is_explicit()) {
+        // Reject a direction the profile does not support. With no direction
+        // written, the key part is ascending, so an ordered profile must
+        // support ASC. An unordered profile has no order to check.
+        if (kp->is_explicit() ||
+            prof_desc->ordering() != VEF_INDEX_ORDERING_NONE) {
           const uint8_t dir_bit = kp->is_ascending() ? VEF_INDEX_ORDERING_ASC
                                                      : VEF_INDEX_ORDERING_DESC;
           if ((prof_desc->ordering() & dir_bit) == 0) {
-            villagesql_error(
-                "Index profile '%s' does not support %s order on column '%s'",
-                MYF(0), profile_name.c_str(),
-                kp->is_ascending() ? "ASC" : "DESC", kp->get_field_name());
+            if (kp->is_explicit()) {
+              villagesql_error(
+                  "Index profile '%s' does not support %s order on column '%s'",
+                  MYF(0), profile_name.c_str(),
+                  kp->is_ascending() ? "ASC" : "DESC", kp->get_field_name());
+            } else {
+              villagesql_error(
+                  "Index profile '%s' does not support the default ASC order"
+                  " on column '%s'",
+                  MYF(0), profile_name.c_str(), kp->get_field_name());
+            }
             return true;
           }
         }

@@ -1,6 +1,6 @@
-# A direction written explicitly on a custom index key part (ASC or DESC) must
-# be one the key part's index profile declares. Writing no direction is always
-# accepted.
+# A direction on a custom index key part must be one the key part's index
+# profile declares. With no direction written the key part is ASC, so a
+# DESC-only profile rejects it, while an unordered (NONE) profile accepts it.
 #
 # Profiles from vsql_index_test, all binding dummy_index_hnsw to
 # dummy_type_vector:
@@ -8,14 +8,7 @@
 #   dummy_profile_hnsw_desc - DESC
 #   dummy_profile_hnsw_none - NONE (unordered)
 
-# TODO(villagesql-indexing): Remove have_debug.inc and the debug flag below once
-# custom index execution is fully implemented and the guard in
-# PT_custom_index_type::do_contextualize() is removed.
---source include/have_debug.inc
-
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
-SET SESSION debug='+d,villagesql_custom_index_proceed';
 
 CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_vector, b dummy_type_vector);
 
@@ -29,7 +22,8 @@ CREATE INDEX i_asc_none ON t (a dummy_profile_hnsw_l2) USING EXTENDED(dummy_inde
 --error ER_VILLAGESQL_GENERIC_ERROR
 CREATE INDEX i ON t (a dummy_profile_hnsw_desc ASC) USING EXTENDED(dummy_index_hnsw);
 CREATE INDEX i_desc ON t (a dummy_profile_hnsw_desc DESC) USING EXTENDED(dummy_index_hnsw);
-CREATE INDEX i_desc_none ON t (a dummy_profile_hnsw_desc) USING EXTENDED(dummy_index_hnsw);
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX i ON t (a dummy_profile_hnsw_desc) USING EXTENDED(dummy_index_hnsw);
 
 --echo # --- NONE profile ---
 --error ER_VILLAGESQL_GENERIC_ERROR
@@ -51,6 +45,8 @@ CREATE INDEX i ON t (a ASC, b dummy_profile_hnsw_none DESC)
 --echo # --- ALTER TABLE ADD INDEX ---
 --error ER_VILLAGESQL_GENERIC_ERROR
 ALTER TABLE t ADD INDEX i (b dummy_profile_hnsw_desc ASC) USING EXTENDED(dummy_index_hnsw);
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t ADD INDEX i (b dummy_profile_hnsw_desc) USING EXTENDED(dummy_index_hnsw);
 ALTER TABLE t ADD INDEX i_alter (b dummy_profile_hnsw_desc DESC) USING EXTENDED(dummy_index_hnsw);
 
 --echo # Only the accepted indexes were recorded.
@@ -66,7 +62,4 @@ CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_vector,
 --source include/villagesql/query_custom_indexes.inc
 DROP TABLE t;
 
-SET SESSION debug='-d,villagesql_custom_index_proceed';
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
