@@ -31,6 +31,67 @@
 
 namespace villagesql {
 
+// Builds the next snapshot from the published one and publishes it. This is
+// the only way the committed victionary state changes.
+//
+// A writer holds the writer mutex for as long as it lives, so that it
+// starts from the snapshot the previous writer published. Until it
+// publishes, nothing it does is visible to anyone else, and a writer that is
+// destroyed without publishing changes nothing.
+//
+// Until readers stop taking the victionary lock, the caller also holds that
+// lock in write mode: readers use the published snapshot without keeping it
+// alive themselves, so it cannot be replaced while one of them is reading.
+class VictionarySnapshotWriter {
+ public:
+  explicit VictionarySnapshotWriter(VictionaryClient &client)
+      : m_client(client),
+        m_writer_lock(client.m_writer_mutex),
+        m_next(new VictionarySnapshot(*client.m_snapshot)) {
+    m_client.assert_write_lock_held();
+  }
+
+  // The next snapshot as built so far: the published one with this writer's
+  // changes.
+  const VictionarySnapshot &next() const { return *m_next; }
+
+  // The map held by member, to change. The first call for a map replaces it,
+  // in the next snapshot, with a copy of its own; the maps that are never
+  // edited stay shared with the published snapshot.
+  template <typename Map>
+  Map &edit(std::shared_ptr<const Map> VictionarySnapshot::*member) {
+    std::shared_ptr<const Map> &map = (*m_next).*member;
+    if (map == (*m_client.m_snapshot).*member) map = map->clone();
+    // The map is this writer's own copy, made non-const above or in
+    // replace_with_empty() and not published yet, so it can be changed.
+    return const_cast<Map &>(*map);
+  }
+
+  // As edit(), but the map starts out empty instead of as a copy.
+  template <typename Map>
+  Map &replace_with_empty(
+      std::shared_ptr<const Map> VictionarySnapshot::*member) {
+    std::shared_ptr<Map> empty = std::make_shared<Map>(&m_client.m_lock);
+    (*m_next).*member = empty;
+    return *empty;
+  }
+
+  // Makes the next snapshot the published one. entries_changed says whether
+  // a committed entry was added, changed or removed, which starts a new
+  // victionary generation; creating a context on first use does not.
+  // The writer must not be used afterwards.
+  void publish(bool entries_changed) {
+    if (entries_changed) BumpVictionaryGeneration();
+    m_next->m_generation = VictionaryGeneration();
+    m_client.m_snapshot = std::move(m_next);
+  }
+
+ private:
+  VictionaryClient &m_client;
+  std::lock_guard<std::mutex> m_writer_lock;
+  std::shared_ptr<VictionarySnapshot> m_next;
+};
+
 // ===== VictionaryClient implementation =====
 
 VictionaryClient &VictionaryClient::instance() {
@@ -124,23 +185,23 @@ void VictionaryClient::destroy() {
   LogVSQL(INFORMATION_LEVEL, "VictionaryClient destroyed");
 }
 
-std::vector<const ColumnEntry *> VictionaryClient::GetCustomColumnsForTable(
+std::vector<const ColumnEntry *> VictionaryReadView::GetCustomColumnsForTable(
     const std::string &db_name, const std::string &table_name) const {
-  if (!m_initialized.load()) {
+  if (!m_client.is_initialized()) {
     return {};
   }
 
   // Use get_prefix_committed to find all columns for this table
-  return m_columns.get_prefix_committed(ColumnKeyPrefix(db_name, table_name));
+  return columns().get_prefix_committed(ColumnKeyPrefix(db_name, table_name));
 }
 
-std::vector<const SpParamEntry *> VictionaryClient::GetCustomSpParamsForSP(
+std::vector<const SpParamEntry *> VictionaryReadView::GetCustomSpParamsForSP(
     const std::string &db_name, const std::string &sp_name) const {
-  if (!m_initialized.load()) {
+  if (!m_client.is_initialized()) {
     return {};
   }
 
-  return m_sp_params.get_prefix_committed(SpParamKeyPrefix(db_name, sp_name));
+  return sp_params().get_prefix_committed(SpParamKeyPrefix(db_name, sp_name));
 }
 
 void VictionaryClient::commit_all_tables(VictionarySessionRef session) {
@@ -155,29 +216,41 @@ void VictionaryClient::commit_all_tables(VictionarySessionRef session) {
   if (!session.has_uncommitted()) return;
 
   auto guard = get_write_guard();
+  VictionarySnapshotWriter writer(*this);
 
   const bool changes_type_descriptors =
-      m_type_descriptors.has_uncommitted(session);
+      writer.next().type_descriptors().has_uncommitted(session);
   const bool changes_index_type_descriptors =
-      m_index_type_descriptors.has_uncommitted(session);
+      writer.next().index_type_descriptors().has_uncommitted(session);
 
-  for_each_table([&](auto &table) { table.commit(session); });
+  // Apply the session's operations to a copy of each map it changed.
+  VictionarySnapshot::for_each_map([&](auto member) {
+    if ((writer.next().*member)->has_uncommitted(session)) {
+      writer.edit(member).commit(session);
+    }
+  });
 
   // A TypeContext or an IndexContext holds a raw pointer to its descriptor.
   // Remove the ones whose descriptor this commit deleted, including those
   // created after the deletion was marked, which nothing marked for deletion.
   if (changes_type_descriptors) {
-    m_type_contexts.erase_committed_if([this](const TypeContext &tc) {
-      return m_type_descriptors.get_committed(tc.key().descriptor_key()) !=
-             tc.descriptor();
-    });
+    const auto &descriptors = writer.next().type_descriptors();
+    writer.edit(&VictionarySnapshot::m_type_contexts)
+        .erase_committed_if([&](const TypeContext &tc) {
+          return descriptors.get_committed(tc.key().descriptor_key()) !=
+                 tc.descriptor();
+        });
   }
   if (changes_index_type_descriptors) {
-    m_index_contexts.erase_committed_if([this](const IndexContext &ic) {
-      return m_index_type_descriptors.get_committed(
-                 ic.key().descriptor_key()) != ic.descriptor();
-    });
+    const auto &descriptors = writer.next().index_type_descriptors();
+    writer.edit(&VictionarySnapshot::m_index_contexts)
+        .erase_committed_if([&](const IndexContext &ic) {
+          return descriptors.get_committed(ic.key().descriptor_key()) !=
+                 ic.descriptor();
+        });
   }
+
+  writer.publish(/*entries_changed=*/true);
 }
 
 void VictionaryClient::rollback_all_tables(VictionarySessionRef session) {
@@ -191,46 +264,50 @@ void VictionaryClient::rollback_all_tables(VictionarySessionRef session) {
 
   auto guard = get_write_guard();
 
-  for_each_table([&](auto &table) { table.rollback(session); });
+  // Only the session's own operations change, so there is nothing to
+  // publish.
+  VictionarySnapshot::for_each_map(
+      [&](auto member) { ((*m_snapshot).*member)->rollback(session); });
 }
 
-VictionaryClient::Savepoint VictionaryClient::savepoint_all_tables(
+VictionaryClient::Savepoint VictionaryReadView::savepoint_all_tables(
     VictionarySessionRef session) const {
-  assert_read_or_write_lock_held();
-  return {.properties = m_properties.savepoint(session),
-          .columns = m_columns.savepoint(session),
-          .sp_params = m_sp_params.savepoint(session),
-          .extensions = m_extensions.savepoint(session),
-          .type_descriptors = m_type_descriptors.savepoint(session),
-          .extension_descriptors = m_extension_descriptors.savepoint(session),
-          .type_contexts = m_type_contexts.savepoint(session),
-          .funcs = m_funcs.savepoint(session),
-          .index_contexts = m_index_contexts.savepoint(session),
-          .custom_indexes = m_custom_indexes.savepoint(session),
-          .custom_index_columns = m_custom_index_columns.savepoint(session),
-          .index_type_descriptors = m_index_type_descriptors.savepoint(session),
+  m_client.assert_read_or_write_lock_held();
+  return {.properties = properties().savepoint(session),
+          .columns = columns().savepoint(session),
+          .sp_params = sp_params().savepoint(session),
+          .extensions = extensions().savepoint(session),
+          .type_descriptors = type_descriptors().savepoint(session),
+          .extension_descriptors = extension_descriptors().savepoint(session),
+          .type_contexts = type_contexts().savepoint(session),
+          .funcs = funcs().savepoint(session),
+          .index_contexts = index_contexts().savepoint(session),
+          .custom_indexes = custom_indexes().savepoint(session),
+          .custom_index_columns = custom_index_columns().savepoint(session),
+          .index_type_descriptors = index_type_descriptors().savepoint(session),
           .index_profile_descriptors =
-              m_index_profile_descriptors.savepoint(session)};
+              index_profile_descriptors().savepoint(session)};
 }
 
-void VictionaryClient::rollback_all_tables_to(VictionarySessionRef session,
-                                              const Savepoint &savepoint) {
-  assert_write_lock_held();
+void VictionaryWriteGuard::rollback_all_tables_to(
+    VictionarySessionRef session,
+    const VictionaryClient::Savepoint &savepoint) const {
+  m_client.assert_write_lock_held();
 
-  m_properties.rollback_to(session, savepoint.properties);
-  m_columns.rollback_to(session, savepoint.columns);
-  m_sp_params.rollback_to(session, savepoint.sp_params);
-  m_extensions.rollback_to(session, savepoint.extensions);
-  m_type_descriptors.rollback_to(session, savepoint.type_descriptors);
-  m_extension_descriptors.rollback_to(session, savepoint.extension_descriptors);
-  m_type_contexts.rollback_to(session, savepoint.type_contexts);
-  m_funcs.rollback_to(session, savepoint.funcs);
-  m_index_contexts.rollback_to(session, savepoint.index_contexts);
-  m_custom_indexes.rollback_to(session, savepoint.custom_indexes);
-  m_custom_index_columns.rollback_to(session, savepoint.custom_index_columns);
-  m_index_type_descriptors.rollback_to(session,
+  properties().rollback_to(session, savepoint.properties);
+  columns().rollback_to(session, savepoint.columns);
+  sp_params().rollback_to(session, savepoint.sp_params);
+  extensions().rollback_to(session, savepoint.extensions);
+  type_descriptors().rollback_to(session, savepoint.type_descriptors);
+  extension_descriptors().rollback_to(session, savepoint.extension_descriptors);
+  type_contexts().rollback_to(session, savepoint.type_contexts);
+  funcs().rollback_to(session, savepoint.funcs);
+  index_contexts().rollback_to(session, savepoint.index_contexts);
+  custom_indexes().rollback_to(session, savepoint.custom_indexes);
+  custom_index_columns().rollback_to(session, savepoint.custom_index_columns);
+  index_type_descriptors().rollback_to(session,
                                        savepoint.index_type_descriptors);
-  m_index_profile_descriptors.rollback_to(session,
+  index_profile_descriptors().rollback_to(session,
                                           savepoint.index_profile_descriptors);
 }
 
@@ -259,34 +336,34 @@ bool VictionaryClient::write_all_uncommitted_entries(THD *thd) {
   bool error = false;
 
   // Write uncommitted entries for each system table
-  if (m_properties.write_uncommitted_to_table(
+  if (guard.properties().write_uncommitted_to_table(
           thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
           SchemaManager::PROPERTIES_TABLE_NAME)) {
     error = true;
   }
-  if (m_columns.write_uncommitted_to_table(
+  if (guard.columns().write_uncommitted_to_table(
           thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
           SchemaManager::COLUMNS_TABLE_NAME)) {
     error = true;
   }
-  if (m_sp_params.write_uncommitted_to_table(
+  if (guard.sp_params().write_uncommitted_to_table(
           thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
           SchemaManager::SP_PARAMS_TABLE_NAME)) {
     error = true;
   }
-  if (m_extensions.write_uncommitted_to_table(
+  if (guard.extensions().write_uncommitted_to_table(
           thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
           SchemaManager::EXTENSIONS_TABLE_NAME)) {
     error = true;
   }
   // custom_indexes must be written before custom_index_columns so the parent
   // row exists when the per-column rows reference it.
-  if (m_custom_indexes.write_uncommitted_to_table(
+  if (guard.custom_indexes().write_uncommitted_to_table(
           thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
           SchemaManager::INDEXES_TABLE_NAME)) {
     error = true;
   }
-  if (m_custom_index_columns.write_uncommitted_to_table(
+  if (guard.custom_index_columns().write_uncommitted_to_table(
           thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
           SchemaManager::INDEX_COLUMNS_TABLE_NAME)) {
     error = true;
@@ -309,22 +386,28 @@ bool VictionaryClient::reload_all_tables(THD *thd) {
 
   // Acquire write lock for reloading
   auto guard = get_write_guard();
+  VictionarySnapshotWriter writer(*this);
 
   bool error = false;
 
   // Reload each system table
-  if (m_properties.reload_from_table(thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-                                     SchemaManager::PROPERTIES_TABLE_NAME)) {
+  if (writer.replace_with_empty(&VictionarySnapshot::m_properties)
+          .reload_from_table(thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+                             SchemaManager::PROPERTIES_TABLE_NAME)) {
     error = true;
   }
-  if (m_extensions.reload_from_table(thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-                                     SchemaManager::EXTENSIONS_TABLE_NAME)) {
+  if (writer.replace_with_empty(&VictionarySnapshot::m_extensions)
+          .reload_from_table(thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+                             SchemaManager::EXTENSIONS_TABLE_NAME)) {
     error = true;
   }
-  if (reload_ddl_tables_locked(thd)) {
+  if (reload_ddl_tables_locked(thd, writer)) {
     error = true;
   }
 
+  // As before snapshots, a failed reload leaves what it did load in place:
+  // the caller fails startup.
+  writer.publish(/*entries_changed=*/true);
   return error;
 }
 
@@ -339,62 +422,72 @@ bool VictionaryClient::reload_ddl_tables(THD *thd) {
   LogVSQL(INFORMATION_LEVEL, "Reloading DDL system table metadata");
 
   auto guard = get_write_guard();
-  return reload_ddl_tables_locked(thd);
+  VictionarySnapshotWriter writer(*this);
+  const bool error = reload_ddl_tables_locked(thd, writer);
+  // See reload_all_tables(): published even after an error.
+  writer.publish(/*entries_changed=*/true);
+  return error;
 }
 
-bool VictionaryClient::reload_ddl_tables_locked(THD *thd) {
+bool VictionaryClient::reload_ddl_tables_locked(
+    THD *thd, VictionarySnapshotWriter &writer) {
   bool error = false;
 
-  if (m_columns.reload_from_table(thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-                                  SchemaManager::COLUMNS_TABLE_NAME)) {
+  if (writer.replace_with_empty(&VictionarySnapshot::m_columns)
+          .reload_from_table(thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+                             SchemaManager::COLUMNS_TABLE_NAME)) {
     error = true;
   }
-  if (m_sp_params.reload_from_table(thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-                                    SchemaManager::SP_PARAMS_TABLE_NAME)) {
+  if (writer.replace_with_empty(&VictionarySnapshot::m_sp_params)
+          .reload_from_table(thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+                             SchemaManager::SP_PARAMS_TABLE_NAME)) {
     error = true;
   }
-  if (m_custom_indexes.reload_from_table(thd,
-                                         SchemaManager::VILLAGESQL_SCHEMA_NAME,
-                                         SchemaManager::INDEXES_TABLE_NAME)) {
+  auto &custom_indexes =
+      writer.replace_with_empty(&VictionarySnapshot::m_custom_indexes);
+  if (custom_indexes.reload_from_table(thd,
+                                       SchemaManager::VILLAGESQL_SCHEMA_NAME,
+                                       SchemaManager::INDEXES_TABLE_NAME)) {
     error = true;
   }
   // Seed the index_id counter from the maximum existing id so that
   // allocate_index_id() always produces a value greater than any persisted id.
-  init_index_id_counter();
-  if (m_custom_index_columns.reload_from_table(
-          thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-          SchemaManager::INDEX_COLUMNS_TABLE_NAME)) {
+  init_index_id_counter(custom_indexes);
+  if (writer.replace_with_empty(&VictionarySnapshot::m_custom_index_columns)
+          .reload_from_table(thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+                             SchemaManager::INDEX_COLUMNS_TABLE_NAME)) {
     error = true;
   }
 
   return error;
 }
 
-std::vector<const IndexEntry *> VictionaryClient::GetCustomIndexesForTable(
+std::vector<const IndexEntry *> VictionaryReadView::GetCustomIndexesForTable(
     const std::string &db_name, const std::string &table_name) const {
-  if (!m_initialized.load()) return {};
-  return m_custom_indexes.get_prefix_committed(
+  if (!m_client.is_initialized()) return {};
+  return custom_indexes().get_prefix_committed(
       IndexKeyPrefix(db_name, table_name));
 }
 
-std::vector<const IndexColumnEntry *> VictionaryClient::GetColumnsForIndex(
+std::vector<const IndexColumnEntry *> VictionaryReadView::GetColumnsForIndex(
     uint64_t index_id) const {
-  if (!m_initialized.load()) return {};
-  return m_custom_index_columns.get_prefix_committed(
+  if (!m_client.is_initialized()) return {};
+  return custom_index_columns().get_prefix_committed(
       IndexColumnKeyPrefix(index_id));
 }
 
-std::vector<const IndexColumnEntry *> VictionaryClient::GetColumnsForIndex(
+std::vector<const IndexColumnEntry *> VictionaryReadView::GetColumnsForIndex(
     VictionarySessionRef session, uint64_t index_id) const {
-  if (!m_initialized.load()) return {};
-  return m_custom_index_columns.get_prefix(session,
+  if (!m_client.is_initialized()) return {};
+  return custom_index_columns().get_prefix(session,
                                            IndexColumnKeyPrefix(index_id));
 }
 
-void VictionaryClient::init_index_id_counter() {
+void VictionaryClient::init_index_id_counter(
+    const SystemTableMap<IndexEntry> &custom_indexes) {
   assert_write_lock_held();
   uint64_t max_id = 0;
-  for (const IndexEntry *entry : m_custom_indexes.get_all_committed()) {
+  for (const IndexEntry *entry : custom_indexes.get_all_committed()) {
     if (entry->index_id > max_id) max_id = entry->index_id;
   }
   m_next_index_id.store(max_id);
@@ -409,10 +502,110 @@ void VictionaryClient::clear_all_tables() {
   }
 
   auto guard = get_write_guard();
+  VictionarySnapshotWriter writer(*this);
 
-  for_each_table([&](auto &table) { table.clear(); });
+  VictionarySnapshot::for_each_map(
+      [&](auto member) { writer.replace_with_empty(member); });
+  writer.publish(/*entries_changed=*/true);
 
   LogVSQL(INFORMATION_LEVEL, "Cleared all system table metadata");
+}
+
+// The writer path of creating a TypeContext or an IndexContext on first use.
+// With the writer mutex held, looks key up again in the current snapshot,
+// since another writer may have created the context since the caller looked.
+// If it is still missing, creates it and publishes a snapshot that has it.
+//
+// TODO(villagesql-performance): Once readers no longer take the victionary
+// lock, the caller's descriptor can come from an older snapshot than the
+// current one. Check here that it is still the committed descriptor before
+// creating a context that points at it.
+template <typename Context, PersistenceMode Mode, typename Descriptor>
+static std::shared_ptr<const Context> GetOrCreateContext(
+    VictionarySnapshotWriter &writer,
+    std::shared_ptr<const SystemTableMap<Context, Mode>> VictionarySnapshot::*
+        contexts,
+    const typename Context::key_type &key, const Descriptor *descriptor) {
+  std::shared_ptr<const Context> existing =
+      (writer.next().*contexts)->acquire_client_managed(key);
+  if (existing) return existing;
+
+  std::shared_ptr<Context> created =
+      TableTraits<Context>::create(key, descriptor);
+  if (!created) return nullptr;
+
+  writer.edit(contexts).insert(key.str(), created);
+  writer.publish(/*entries_changed=*/false);
+  return created;
+}
+
+std::shared_ptr<const TypeContext> VictionaryClient::get_or_create_type_context(
+    const TypeContextKey &key, const TypeDescriptor *descriptor) {
+  VictionarySnapshotWriter writer(*this);
+  return GetOrCreateContext(writer, &VictionarySnapshot::m_type_contexts, key,
+                            descriptor);
+}
+
+std::shared_ptr<const IndexContext>
+VictionaryClient::get_or_create_index_context(
+    const IndexContextKey &key, const IndexTypeDescriptor *descriptor) {
+  VictionarySnapshotWriter writer(*this);
+  return GetOrCreateContext(writer, &VictionarySnapshot::m_index_contexts, key,
+                            descriptor);
+}
+
+// Ties a reference to context to cleanup_scope, as SystemTableMap::acquire()
+// does. Returns the context, or nullptr if it is null or on error.
+template <typename Context>
+static const Context *AcquireForScope(std::shared_ptr<const Context> context,
+                                      MEM_ROOT &cleanup_scope) {
+  if (!context) return nullptr;
+
+  // Debug flag to skip reference counting (for testing scenarios where
+  // we want to simulate missing refcount protection)
+  DBUG_EXECUTE_IF("skip_victionary_refcount", return context.get(););
+
+  // Register shared_ptr to release the ref when the MEM_ROOT clears
+  const Context *result = context.get();
+  if (cleanup_scope.register_cleanup(std::move(context))) {
+    return nullptr;
+  }
+  return result;
+}
+
+std::shared_ptr<const TypeContext>
+VictionaryWriteGuard::get_or_create_type_context(
+    const TypeContextKey &key, const TypeDescriptor *descriptor) {
+  // The usual case: the context exists, and there is nothing to write.
+  std::shared_ptr<const TypeContext> context =
+      type_contexts().acquire_client_managed(key);
+  if (context) return context;
+
+  context = m_mutable_client.get_or_create_type_context(key, descriptor);
+  // Read the snapshot this call may have published.
+  m_snapshot = m_mutable_client.m_snapshot.get();
+  return context;
+}
+
+const TypeContext *VictionaryWriteGuard::acquire_or_create_type_context(
+    const TypeContextKey &key, MEM_ROOT &cleanup_scope,
+    const TypeDescriptor *descriptor) {
+  return AcquireForScope(get_or_create_type_context(key, descriptor),
+                         cleanup_scope);
+}
+
+const IndexContext *VictionaryWriteGuard::acquire_or_create_index_context(
+    const IndexContextKey &key, MEM_ROOT &cleanup_scope,
+    const IndexTypeDescriptor *descriptor) {
+  // The usual case: the context exists, and there is nothing to write.
+  std::shared_ptr<const IndexContext> context =
+      index_contexts().acquire_client_managed(key);
+  if (!context) {
+    context = m_mutable_client.get_or_create_index_context(key, descriptor);
+    // Read the snapshot this call may have published.
+    m_snapshot = m_mutable_client.m_snapshot.get();
+  }
+  return AcquireForScope(std::move(context), cleanup_scope);
 }
 
 }  // namespace villagesql

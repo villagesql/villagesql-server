@@ -124,7 +124,7 @@ template <typename EntryType, PersistenceMode Mode>
 template <PersistenceMode M,
           std::enable_if_t<M == PersistenceMode::PERSISTENT, int>>
 bool SystemTableMap<EntryType, Mode>::write_uncommitted_to_table(
-    THD *thd, const char *schema_name, const char *table_name) {
+    THD *thd, const char *schema_name, const char *table_name) const {
   assert_read_or_write_lock_held();  // Caller must hold at least read lock
 
   if (!thd || !schema_name || !table_name) {

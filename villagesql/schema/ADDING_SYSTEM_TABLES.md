@@ -133,21 +133,51 @@ in custom_columns.h for an example).
 
 **In .cc file**, implement following the pattern in custom_columns.cc.
 
-### 4. Add to VictionaryClient (villagesql/schema/victionary_client.h)
+### 4. Add to the victionary (villagesql/schema/victionary_client.h)
 
-Add member variable, accessor methods, and initializer:
+The committed entries of every table live in a `VictionarySnapshot`, one map
+per table. Add your map to it: the accessor, the member, the constructor
+initializer and `for_each_map()`.
 
-Search for: `SystemTableMap<ExtensionEntry> m_extensions;` to find where to add
-your table
+Search for: `m_extensions` to find where to add your table
 
 ```cpp
-class VictionaryClient {
+class VictionarySnapshot {
+ public:
+  const SystemTableMap<YourTableEntry> &your_table() const {
+    return *m_your_table;
+  }
+
  private:
-  SystemTableMap<YourTableEntry> m_your_table;
+  explicit VictionarySnapshot(mysql_rwlock_t *lock)
+      : ...,
+        m_your_table(std::make_shared<SystemTableMap<YourTableEntry>>(lock)) {}
+
+  template <typename Fn>
+  static void for_each_map(Fn &&fn) {
+    ...
+    fn(&VictionarySnapshot::m_your_table);
+  }
+
+  MapPtr<SystemTableMap<YourTableEntry>> m_your_table;
 };
 ```
 
-And in the constructor initializer list, add: `m_your_table(&m_lock)`
+`for_each_map()` is what commit, rollback and `clear_all_tables()` walk, so a
+map listed there needs no other change for them.
+
+Callers reach the maps only through a guard, from `get_read_guard()` or
+`get_write_guard()`, so add the accessor to `VictionaryReadView` in the same
+header (follow the pattern from `extensions()`):
+
+```cpp
+class VictionaryReadView {
+ public:
+  const SystemTableMap<YourTableEntry> &your_table() const {
+    return m_snapshot->your_table();
+  }
+};
+```
 
 A session keeps its uncommitted operations on each map in its
 `VictionarySession` (villagesql/schema/victionary_session.h). Include your
@@ -159,39 +189,16 @@ entry's header there and add its list to the `m_uncommitted` tuple:
       m_uncommitted;
 ```
 
-The maps are private to `VictionaryClient`. Callers reach them only through a
-guard, from `get_read_guard()` or `get_write_guard()`, so add the accessors to
-the guard classes in the same header (follow the pattern from `extensions()`):
+Savepoints list the maps by name: add yours to `VictionaryClient::Savepoint`,
+`VictionaryReadView::savepoint_all_tables()` and
+`VictionaryWriteGuard::rollback_all_tables_to()`.
 
-```cpp
-class VictionaryReadView {
- public:
-  const SystemTableMap<YourTableEntry> &your_table() const {
-    return m_client.m_your_table;
-  }
-};
+### 5. Load and write the table (villagesql/schema/victionary_client.cc)
 
-class VictionaryWriteGuard : public VictionaryReadView {
- public:
-  SystemTableMap<YourTableEntry> &your_table() const {
-    return m_mutable_client.m_your_table;
-  }
-};
-```
-
-### 5. Add clear() Call (villagesql/schema/victionary_client.cc)
-
-In `VictionaryClient::clear_all_tables()`, add the clear call:
-
-Search for: `m_properties.clear();` and add your table's clear() call:
-
-```cpp
-m_properties.clear();
-m_columns.clear();
-m_types.clear();
-m_extensions.clear();
-m_your_table.clear();  // Add this
-```
+Load the table at startup, in `VictionaryClient::reload_all_tables()` (or in
+`reload_ddl_tables_locked()` if DDL writes it), and write its uncommitted
+operations in `VictionaryClient::write_all_uncommitted_entries()`. Follow the
+pattern of the tables already there.
 
 ### 6. Add to Schema Manager (villagesql/schema/schema_manager.cc)
 

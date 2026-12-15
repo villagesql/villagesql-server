@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -66,11 +67,13 @@ class CustomIndexesVictionaryTest;
 namespace villagesql {
 
 // Generation of the committed victionary state. Changes whenever a commit
-// applies staged operations to any committed map, and on clear() and reload.
-// Code that keeps something derived from committed entries past the lock that
-// read them records the generation it read under the lock and uses what it
-// kept only while the generation is unchanged. Read without any victionary
-// lock.
+// applies staged operations to any committed map, and on clear and reload,
+// when the snapshot with the changes is published. Creating a TypeContext or
+// an IndexContext on first use does not change it.
+// Code that keeps something derived from committed entries past the guard
+// that read them records the generation of what it read
+// (VictionaryReadView::generation()) and uses what it kept only while that is
+// still the current generation. Read without any victionary lock.
 inline std::atomic<uint64_t> g_victionary_generation{1};
 
 inline uint64_t VictionaryGeneration() {
@@ -90,6 +93,9 @@ struct TableTraits;
 class VictionaryReadView;
 class VictionaryReadGuard;
 class VictionaryWriteGuard;
+
+// Builds and publishes snapshots; defined in victionary_client.cc.
+class VictionarySnapshotWriter;
 
 // Persistence mode for SystemTableMap
 // PERSISTENT: Default behavior - loads from and writes to backing system table
@@ -152,6 +158,12 @@ class VictionarySessionRef {
 // A session's uncommitted operations on the map live in that session's
 // VictionarySession; the methods here that take a VictionarySessionRef read or
 // change them.
+//
+// A map is one part of a VictionarySnapshot, and does not change once its
+// snapshot is published: readers get it const. The methods that change the
+// committed entries (commit(), clear(), insert(), erase_committed_if(),
+// reload_from_table()) are for the writer, which calls them on a copy of its
+// own (clone()) and then publishes that copy in the next snapshot.
 // Note: All methods assume caller holds VictionaryClient's lock, including
 // those that only touch the session's own operations.
 //
@@ -169,9 +181,14 @@ class SystemTableMap {
   // Constructor takes pointer to parent's lock for assertions
   explicit SystemTableMap(mysql_rwlock_t *lock) : m_parent_lock(lock) {}
 
-  // Disable copy/move
-  SystemTableMap(const SystemTableMap &) = delete;
+  // No implicit copies: use clone().
   SystemTableMap &operator=(const SystemTableMap &) = delete;
+
+  // A copy that the writer can change and publish in place of this map. The
+  // copy shares the entries; only the map of pointers to them is copied.
+  std::shared_ptr<SystemTableMap> clone() const {
+    return std::shared_ptr<SystemTableMap>(new SystemTableMap(*this));
+  }
 
   // ===== Core lookup operations =====
   // Note: Caller must hold VictionaryClient lock. Callers reach a map only
@@ -225,10 +242,8 @@ class SystemTableMap {
     assert_read_or_write_lock_held();
     auto it = m_committed.find(key_str);
     if (it == m_committed.end()) {
-      m_misses++;
       return nullptr;
     }
-    m_hits++;
     return it->second.get();
   }
 
@@ -300,75 +315,12 @@ class SystemTableMap {
     return it->second.use_count();
   }
 
-  // Acquire an entry, creating it if it doesn't exist.
-  // If the entry exists, acquires it with reference counting (like acquire()).
-  // If the entry doesn't exist, creates it using TableTraits::create() with the
-  // provided arguments, stores it, and then acquires it.
-  //
-  // The create_args are forwarded to TableTraits<EntryType>::create(key, ...).
-  // For example, for TypeContext:
-  //   acquire_or_create(key, cleanup_scope, type_entry, type_descriptor)
-  //
-  // REQUIRES: Caller must hold write lock (needed to potentially insert).
-  // Returns: Pointer to the entry, or nullptr on error.
-  template <typename... Args>
-  const EntryType *acquire_or_create(const typename EntryType::key_type &key,
-                                     MEM_ROOT &cleanup_scope,
-                                     Args &&...create_args) {
+  // Adds an entry to the committed entries, replacing one with the same key.
+  // For the writer, on its own copy of the map.
+  // Requires write lock
+  void insert(const std::string &key_str, std::shared_ptr<EntryType> entry) {
     assert_write_lock_held();
-
-    const std::string key_str = key.str();
-    auto it = m_committed.find(key_str);
-
-    if (it == m_committed.end()) {
-      // Entry doesn't exist - create it
-      auto new_entry = TableTraits<EntryType>::create(
-          key, std::forward<Args>(create_args)...);
-      if (!new_entry) {
-        return nullptr;
-      }
-
-      // Store in committed map
-      it = m_committed.emplace(key_str, std::move(new_entry)).first;
-    }
-
-    // Debug flag to skip reference counting (for testing scenarios where
-    // we want to simulate missing refcount protection)
-    DBUG_EXECUTE_IF("skip_victionary_refcount", return it->second.get(););
-
-    // Register shared_ptr to release the ref when the MEM_ROOT clears
-    if (cleanup_scope.register_cleanup(it->second)) {
-      return nullptr;
-    }
-
-    return it->second.get();
-  }
-
-  // Get or create an entry and return a client-managed shared_ptr to it.
-  // Creates the entry if it does not exist. Does not register any mem_root
-  // cleanup — the caller is responsible for releasing the shared_ptr.
-  //
-  // REQUIRES: Caller must hold write lock (needed to potentially insert).
-  // Returns: shared_ptr to the entry, or empty shared_ptr on OOM (the only
-  // possible error — all other preconditions are enforced by assertions).
-  template <typename... Args>
-  std::shared_ptr<const EntryType> get_or_create_client_managed(
-      const typename EntryType::key_type &key, Args &&...create_args) {
-    assert_write_lock_held();
-
-    const std::string key_str = key.str();
-    auto it = m_committed.find(key_str);
-
-    if (it == m_committed.end()) {
-      auto new_entry = TableTraits<EntryType>::create(
-          key, std::forward<Args>(create_args)...);
-      if (!new_entry) {
-        return std::shared_ptr<const EntryType>();
-      }
-      it = m_committed.emplace(key_str, std::move(new_entry)).first;
-    }
-
-    return it->second;
+    m_committed[key_str] = std::move(entry);
   }
 
   bool has_uncommitted(VictionarySessionRef session) const {
@@ -387,7 +339,7 @@ class SystemTableMap {
   using key_type = typename EntryType::key_type;
 
   // Mark an entry for insertion
-  bool MarkForInsertion(VictionarySessionRef session, EntryType &&entry) {
+  bool MarkForInsertion(VictionarySessionRef session, EntryType &&entry) const {
     return add_uncommitted_insert_or_update(session, OperationType::INSERT,
                                             std::move(entry));
   }
@@ -397,7 +349,7 @@ class SystemTableMap {
   // renames)
   // Pass by value to enable move semantics
   bool MarkForUpdate(VictionarySessionRef session, EntryType &&entry,
-                     key_type old_key) {
+                     key_type old_key) const {
     return add_uncommitted_insert_or_update(
         session, OperationType::UPDATE, std::move(entry), std::move(old_key));
   }
@@ -405,7 +357,7 @@ class SystemTableMap {
   // Mark an entry for deletion by key
   // DELETE only needs the key - no entry required
   // Pass by value to enable move semantics
-  bool MarkForDeletion(VictionarySessionRef session, key_type key) {
+  bool MarkForDeletion(VictionarySessionRef session, key_type key) const {
     return add_uncommitted_delete(session, std::move(key));
   }
 
@@ -417,7 +369,8 @@ class SystemTableMap {
   // Caller must hold write lock
   bool add_uncommitted_insert_or_update(VictionarySessionRef session,
                                         OperationType op_type,
-                                        EntryType &&entry, key_type key = {}) {
+                                        EntryType &&entry,
+                                        key_type key = {}) const {
     assert_write_lock_held();
     assert(op_type == OperationType::INSERT ||
            op_type == OperationType::UPDATE);
@@ -442,7 +395,8 @@ class SystemTableMap {
 
   // Internal: mark DELETE operation (by key, no entry needed)
   // Caller must hold write lock
-  bool add_uncommitted_delete(VictionarySessionRef session, key_type key) {
+  bool add_uncommitted_delete(VictionarySessionRef session,
+                              key_type key) const {
     assert_write_lock_held();
 
     // entry is nullptr for DELETE-by-key
@@ -455,7 +409,8 @@ class SystemTableMap {
   // ===== Transaction lifecycle =====
 
   // Applies the session's uncommitted operations on this map to the
-  // committed entries, and empties its list.
+  // committed entries, and empties its list. For the writer, on its own copy
+  // of the map.
   // Requires write lock
   void commit(VictionarySessionRef session) {
     assert_write_lock_held();
@@ -491,19 +446,19 @@ class SystemTableMap {
     }
 
     list->clear();
-    BumpVictionaryGeneration();
   }
 
   // Discards the session's uncommitted operations on this map.
   // Requires write lock
-  void rollback(VictionarySessionRef session) {
+  void rollback(VictionarySessionRef session) const {
     assert_write_lock_held();
 
     if (UncommittedList *list = uncommitted_list(session)) list->clear();
   }
 
   // Removes the committed entries for which pred returns true. References
-  // already handed out keep their entries alive.
+  // already handed out keep their entries alive. For the writer, on its own
+  // copy of the map.
   // Requires write lock
   template <typename Pred>
   void erase_committed_if(Pred pred) {
@@ -526,7 +481,8 @@ class SystemTableMap {
   }
 
   // Requires write lock
-  void rollback_to(VictionarySessionRef session, SavepointPosition savepoint) {
+  void rollback_to(VictionarySessionRef session,
+                   SavepointPosition savepoint) const {
     assert_write_lock_held();
 
     UncommittedList *list = uncommitted_list(session);
@@ -542,19 +498,19 @@ class SystemTableMap {
   // ===== Bulk operations =====
 
   // Removes every committed entry. Uncommitted operations belong to their
-  // sessions and stay with them.
+  // sessions and stay with them. For the writer, on its own copy of the map.
   // Requires write lock
   void clear() {
     assert_write_lock_held();
     m_committed.clear();
-    BumpVictionaryGeneration();
   }
 
   // ===== Table I/O (PERSISTENT mode only) =====
   // These methods are only available when Mode == PersistenceMode::PERSISTENT.
   // For MEMORY_ONLY maps, these methods do not exist (compile error if called).
 
-  // Reload all entries from the backing system table
+  // Reload all entries from the backing system table. For the writer, on
+  // its own copy of the map.
   // Caller must hold write lock
   // Returns false on success, true on error
   template <PersistenceMode M = Mode,
@@ -568,7 +524,7 @@ class SystemTableMap {
   template <PersistenceMode M = Mode,
             std::enable_if_t<M == PersistenceMode::PERSISTENT, int> = 0>
   bool write_uncommitted_to_table(THD *thd, const char *schema_name,
-                                  const char *table_name);
+                                  const char *table_name) const;
 
   // ===== Prefix queries =====
   // These methods use the EntryType's key_prefix_type for type safety.
@@ -740,14 +696,12 @@ class SystemTableMap {
 
   struct Stats {
     size_t committed_entries;
-    uint64_t hits;
-    uint64_t misses;
   };
 
   // Requires read lock
   Stats get_stats() const {
     assert_read_or_write_lock_held();
-    return {m_committed.size(), m_hits.load(), m_misses.load()};
+    return {m_committed.size()};
   }
 
  private:
@@ -765,9 +719,8 @@ class SystemTableMap {
     return &state->uncommitted<EntryType>();
   }
 
-  // Per-map statistics
-  mutable std::atomic<uint64_t> m_hits{0};
-  mutable std::atomic<uint64_t> m_misses{0};
+  // For clone().
+  SystemTableMap(const SystemTableMap &) = default;
 
   // Pointer to parent's lock for assertions
   mysql_rwlock_t *m_parent_lock;
@@ -801,6 +754,134 @@ class SystemTableMap {
 template <typename EntryType>
 using ExtensionObjectMap =
     SystemTableMap<EntryType, PersistenceMode::MEMORY_ONLY>;
+
+// The committed state of the whole victionary at one moment: every map, and
+// the generation their entries belong to.
+//
+// A snapshot never changes once it is published. A writer builds the next
+// one from the current one, with its own copy of each map it changes and the
+// other maps shared with the current one, and then publishes it in one step.
+// So whoever reads a snapshot sees every map as of the same moment, and what
+// it reads stays as it is for as long as the snapshot is kept alive.
+//
+// Update this class when a map is added: the accessor, the member, the
+// constructor and for_each_map().
+class VictionarySnapshot {
+ public:
+  const SystemTableMap<PropertyEntry> &properties() const {
+    return *m_properties;
+  }
+  const SystemTableMap<ColumnEntry> &columns() const { return *m_columns; }
+  const SystemTableMap<SpParamEntry> &sp_params() const { return *m_sp_params; }
+  const SystemTableMap<ExtensionEntry> &extensions() const {
+    return *m_extensions;
+  }
+  const ExtensionObjectMap<TypeDescriptor> &type_descriptors() const {
+    return *m_type_descriptors;
+  }
+  const ExtensionObjectMap<ExtensionDescriptor> &extension_descriptors() const {
+    return *m_extension_descriptors;
+  }
+  const ExtensionObjectMap<TypeContext> &type_contexts() const {
+    return *m_type_contexts;
+  }
+  const ExtensionObjectMap<FuncDescriptor> &funcs() const { return *m_funcs; }
+  const ExtensionObjectMap<IndexContext> &index_contexts() const {
+    return *m_index_contexts;
+  }
+  const SystemTableMap<IndexEntry> &custom_indexes() const {
+    return *m_custom_indexes;
+  }
+  const SystemTableMap<IndexColumnEntry> &custom_index_columns() const {
+    return *m_custom_index_columns;
+  }
+  const ExtensionObjectMap<IndexTypeDescriptor> &index_type_descriptors()
+      const {
+    return *m_index_type_descriptors;
+  }
+  const ExtensionObjectMap<IndexProfileDescriptor> &index_profile_descriptors()
+      const {
+    return *m_index_profile_descriptors;
+  }
+
+  // The victionary generation (see VictionaryGeneration()) that the entries
+  // of this snapshot belong to.
+  uint64_t generation() const { return m_generation; }
+
+  VictionarySnapshot &operator=(const VictionarySnapshot &) = delete;
+
+ private:
+  template <typename Map>
+  using MapPtr = std::shared_ptr<const Map>;
+
+  // A snapshot of empty maps. lock is the victionary lock, which the maps
+  // check their lock assertions against.
+  explicit VictionarySnapshot(mysql_rwlock_t *lock)
+      : m_properties(std::make_shared<SystemTableMap<PropertyEntry>>(lock)),
+        m_columns(std::make_shared<SystemTableMap<ColumnEntry>>(lock)),
+        m_sp_params(std::make_shared<SystemTableMap<SpParamEntry>>(lock)),
+        m_extensions(std::make_shared<SystemTableMap<ExtensionEntry>>(lock)),
+        m_type_descriptors(
+            std::make_shared<ExtensionObjectMap<TypeDescriptor>>(lock)),
+        m_extension_descriptors(
+            std::make_shared<ExtensionObjectMap<ExtensionDescriptor>>(lock)),
+        m_type_contexts(
+            std::make_shared<ExtensionObjectMap<TypeContext>>(lock)),
+        m_funcs(std::make_shared<ExtensionObjectMap<FuncDescriptor>>(lock)),
+        m_index_contexts(
+            std::make_shared<ExtensionObjectMap<IndexContext>>(lock)),
+        m_custom_indexes(std::make_shared<SystemTableMap<IndexEntry>>(lock)),
+        m_custom_index_columns(
+            std::make_shared<SystemTableMap<IndexColumnEntry>>(lock)),
+        m_index_type_descriptors(
+            std::make_shared<ExtensionObjectMap<IndexTypeDescriptor>>(lock)),
+        m_index_profile_descriptors(
+            std::make_shared<ExtensionObjectMap<IndexProfileDescriptor>>(
+                lock)) {}
+
+  // The start of the next snapshot: it shares every map with this one.
+  VictionarySnapshot(const VictionarySnapshot &) = default;
+
+  // Calls fn(member) for every map, where member is the pointer to the
+  // snapshot member that holds the map, in a fixed order.
+  template <typename Fn>
+  static void for_each_map(Fn &&fn) {
+    fn(&VictionarySnapshot::m_properties);
+    fn(&VictionarySnapshot::m_columns);
+    fn(&VictionarySnapshot::m_sp_params);
+    fn(&VictionarySnapshot::m_extensions);
+    fn(&VictionarySnapshot::m_type_descriptors);
+    fn(&VictionarySnapshot::m_extension_descriptors);
+    fn(&VictionarySnapshot::m_type_contexts);
+    fn(&VictionarySnapshot::m_funcs);
+    fn(&VictionarySnapshot::m_index_contexts);
+    fn(&VictionarySnapshot::m_custom_indexes);
+    fn(&VictionarySnapshot::m_custom_index_columns);
+    fn(&VictionarySnapshot::m_index_type_descriptors);
+    fn(&VictionarySnapshot::m_index_profile_descriptors);
+  }
+
+  MapPtr<SystemTableMap<PropertyEntry>> m_properties;
+  MapPtr<SystemTableMap<ColumnEntry>> m_columns;
+  MapPtr<SystemTableMap<SpParamEntry>> m_sp_params;
+  MapPtr<SystemTableMap<ExtensionEntry>> m_extensions;
+  MapPtr<ExtensionObjectMap<TypeDescriptor>> m_type_descriptors;
+  MapPtr<ExtensionObjectMap<ExtensionDescriptor>> m_extension_descriptors;
+  MapPtr<ExtensionObjectMap<TypeContext>> m_type_contexts;
+  MapPtr<ExtensionObjectMap<FuncDescriptor>> m_funcs;
+  MapPtr<ExtensionObjectMap<IndexContext>> m_index_contexts;
+  MapPtr<SystemTableMap<IndexEntry>> m_custom_indexes;
+  MapPtr<SystemTableMap<IndexColumnEntry>> m_custom_index_columns;
+  MapPtr<ExtensionObjectMap<IndexTypeDescriptor>> m_index_type_descriptors;
+  MapPtr<ExtensionObjectMap<IndexProfileDescriptor>>
+      m_index_profile_descriptors;
+
+  // Set by the writer when it publishes the snapshot.
+  uint64_t m_generation{VictionaryGeneration()};
+
+  friend class VictionaryClient;
+  friend class VictionarySnapshotWriter;
+};
 
 // VictionaryClient: In-memory registry of all VillageSQL extension
 // objects/system table metadata. This is the authoritative source for system
@@ -914,86 +995,33 @@ class VictionaryClient {
   }
 
  private:
-  VictionaryClient()
-      : m_properties(&m_lock),  // Pass lock pointer to map
-        m_columns(&m_lock),
-        m_sp_params(&m_lock),
-        m_extensions(&m_lock),
-        m_type_descriptors(&m_lock),
-        m_extension_descriptors(&m_lock),
-        m_type_contexts(&m_lock),
-        m_index_contexts(&m_lock),
-        m_funcs(&m_lock),
-        m_index_type_descriptors(&m_lock),
-        m_index_profile_descriptors(&m_lock),
-        m_custom_indexes(&m_lock),
-        m_custom_index_columns(&m_lock) {}
+  // The maps of every snapshot check their lock assertions against m_lock.
+  VictionaryClient() : m_snapshot(new VictionarySnapshot(&m_lock)) {}
   ~VictionaryClient();
 
   // Disable copy and assignment
   VictionaryClient(const VictionaryClient &) = delete;
   VictionaryClient &operator=(const VictionaryClient &) = delete;
 
-  // Calls fn(table) for every table map, in a fixed order. Commit, rollback
-  // and clear use it. Update it when a map is added.
-  // TODO(villagesql-general): Use it for savepoint, rollback_to, write and
-  // reload too.
-  template <typename Fn>
-  void for_each_table(Fn &&fn) {
-    for_each_table_of(*this, fn);
-  }
-  template <typename Fn>
-  void for_each_table(Fn &&fn) const {
-    for_each_table_of(*this, fn);
-  }
-  // Self is VictionaryClient or const VictionaryClient, so fn gets each map
-  // with the matching constness.
-  template <typename Self, typename Fn>
-  static void for_each_table_of(Self &self, Fn &fn) {
-    fn(self.m_properties);
-    fn(self.m_columns);
-    fn(self.m_sp_params);
-    fn(self.m_extensions);
-    fn(self.m_type_descriptors);
-    fn(self.m_extension_descriptors);
-    fn(self.m_type_contexts);
-    fn(self.m_funcs);
-    fn(self.m_index_contexts);
-    fn(self.m_custom_indexes);
-    fn(self.m_custom_index_columns);
-    fn(self.m_index_type_descriptors);
-    fn(self.m_index_profile_descriptors);
-  }
-
-  // ===== Queries behind VictionaryReadView and VictionaryWriteGuard =====
-  // Callers use the guard methods of the same names, documented there.
-
-  // Requires at least the read lock.
-  std::vector<const ColumnEntry *> GetCustomColumnsForTable(
-      const std::string &db_name, const std::string &table_name) const;
-  std::vector<const SpParamEntry *> GetCustomSpParamsForSP(
-      const std::string &db_name, const std::string &sp_name) const;
-  std::vector<const IndexEntry *> GetCustomIndexesForTable(
-      const std::string &db_name, const std::string &table_name) const;
-  std::vector<const IndexColumnEntry *> GetColumnsForIndex(
-      uint64_t index_id) const;
-  std::vector<const IndexColumnEntry *> GetColumnsForIndex(
-      VictionarySessionRef session, uint64_t index_id) const;
-  Savepoint savepoint_all_tables(VictionarySessionRef session) const;
-
-  // Requires the write lock.
-  void rollback_all_tables_to(VictionarySessionRef session,
-                              const Savepoint &savepoint);
+  // Returns the TypeContext or IndexContext for key from the current
+  // snapshot. If there is none yet, creates it from descriptor and publishes
+  // a snapshot that has it. Callers use the VictionaryWriteGuard methods.
+  // Requires the write lock. Returns nullptr on error.
+  std::shared_ptr<const TypeContext> get_or_create_type_context(
+      const TypeContextKey &key, const TypeDescriptor *descriptor);
+  std::shared_ptr<const IndexContext> get_or_create_index_context(
+      const IndexContextKey &key, const IndexTypeDescriptor *descriptor);
 
   // Reload all tables from their backing system tables, which happens during
   // init(). Returns false on success, true on error.
   bool reload_all_tables(THD *thd);
 
-  // Reload the tables listed at reload_ddl_tables(). Requires the write lock.
-  bool reload_ddl_tables_locked(THD *thd);
+  // Reload the tables listed at reload_ddl_tables() into the snapshot that
+  // writer is building. Requires the write lock.
+  bool reload_ddl_tables_locked(THD *thd, VictionarySnapshotWriter &writer);
 
-  // Seed m_next_index_id from the maximum index_id present in m_custom_indexes.
-  // Called after m_custom_indexes is loaded in reload_ddl_tables_locked().
+  // Seed m_next_index_id from the maximum index_id present in custom_indexes.
+  // Called after custom_indexes is loaded in reload_ddl_tables_locked().
   // Requires write lock (already held by reload_ddl_tables_locked).
   //
   // We manage the counter explicitly rather than using an AUTO_INCREMENT column
@@ -1004,7 +1032,7 @@ class VictionaryClient {
   // first, read the generated id back from uncommitted storage, and then
   // stage custom_index_columns — adding complexity and a mid-transaction read.
   // Pre-allocating via allocate_index_id() avoids that entirely.
-  void init_index_id_counter();
+  void init_index_id_counter(const SystemTableMap<IndexEntry> &custom_indexes);
 
   // Initialize for unit testing without loading from database tables.
   // This only initializes the lock and marks the client as initialized.
@@ -1017,6 +1045,7 @@ class VictionaryClient {
   friend class VictionaryReadView;
   friend class VictionaryReadGuard;
   friend class VictionaryWriteGuard;
+  friend class VictionarySnapshotWriter;
 
   // ===== Private locking methods (use the public guards instead) =====
   // Neither acquire method allows the lock to be already held by this thread:
@@ -1057,9 +1086,11 @@ class VictionaryClient {
     assert(result == 0 && "Failed to release lock");
   }
 
-  // Single lock protecting ALL maps. Lock and unlock it only through
-  // acquire_read_lock(), acquire_write_lock() and release_lock(), so that
-  // the debug ownership tracking below stays accurate.
+  // Single lock protecting the published snapshot and, with it, ALL maps:
+  // a reader holds it for as long as it reads the snapshot, and a writer
+  // holds it in write mode to publish the next one. Lock and unlock it only
+  // through acquire_read_lock(), acquire_write_lock() and release_lock(), so
+  // that the debug ownership tracking below stays accurate.
   //
   // A thread may hold it at most once, in one mode. Taking the write lock
   // while holding any lock deadlocks. Taking a second read lock usually
@@ -1079,24 +1110,16 @@ class VictionaryClient {
   std::atomic<bool> m_initialized{false};
   std::atomic<bool> m_initializing{false};
 
-  // Hard-coded map instances - one per system table
-  SystemTableMap<PropertyEntry> m_properties;
-  SystemTableMap<ColumnEntry> m_columns;
-  SystemTableMap<SpParamEntry> m_sp_params;
-  SystemTableMap<ExtensionEntry> m_extensions;
+  // Serializes writers: whoever builds the next snapshot holds it from
+  // reading the current snapshot until publishing the next one, so that no
+  // change is lost between two writers. See VictionarySnapshotWriter.
+  // Taken after m_lock, never before it.
+  std::mutex m_writer_mutex;
 
-  // In-memory descriptor maps (MEMORY_ONLY - no backing table)
-  ExtensionObjectMap<TypeDescriptor> m_type_descriptors;
-  ExtensionObjectMap<ExtensionDescriptor> m_extension_descriptors;
-  ExtensionObjectMap<TypeContext> m_type_contexts;
-  ExtensionObjectMap<IndexContext> m_index_contexts;
-  ExtensionObjectMap<FuncDescriptor> m_funcs;
-  ExtensionObjectMap<IndexTypeDescriptor> m_index_type_descriptors;
-  ExtensionObjectMap<IndexProfileDescriptor> m_index_profile_descriptors;
-
-  // Custom index maps
-  SystemTableMap<IndexEntry> m_custom_indexes;
-  SystemTableMap<IndexColumnEntry> m_custom_index_columns;
+  // The published snapshot: the committed state of every map. Readers reach
+  // it through a guard. Replaced, never changed, by VictionarySnapshotWriter,
+  // which holds m_writer_mutex and, in write mode, m_lock.
+  std::shared_ptr<const VictionarySnapshot> m_snapshot;
 
   // Server-assigned surrogate key counter for custom_indexes.index_id.
   // Initialized from MAX(index_id) in custom_indexes at startup.
@@ -1105,11 +1128,15 @@ class VictionaryClient {
   std::atomic<uint64_t> m_next_index_id{0};
 };
 
-// Read access to the victionary: const views of every map, and the queries
+// Read access to the victionary: the maps of one snapshot, and the queries
 // built on them. It is the base of VictionaryReadGuard and
 // VictionaryWriteGuard and cannot be created on its own, so having one proves
 // that the lock is held. A function that reads the victionary under a lock its
 // caller holds takes a const VictionaryReadView &, which accepts either guard.
+//
+// Every map is const: nothing reached through a view changes the committed
+// entries. Marking a change (MarkForInsertion() and the like, on a map) adds
+// it to the session's own uncommitted operations.
 //
 // Pointers returned through a view are valid only while the guard it belongs
 // to is alive. To keep an entry longer, pin it with acquire() or
@@ -1117,87 +1144,79 @@ class VictionaryClient {
 class VictionaryReadView {
  public:
   const SystemTableMap<PropertyEntry> &properties() const {
-    return m_client.m_properties;
+    return m_snapshot->properties();
   }
   const SystemTableMap<ColumnEntry> &columns() const {
-    return m_client.m_columns;
+    return m_snapshot->columns();
   }
   const SystemTableMap<SpParamEntry> &sp_params() const {
-    return m_client.m_sp_params;
+    return m_snapshot->sp_params();
   }
   const SystemTableMap<ExtensionEntry> &extensions() const {
-    return m_client.m_extensions;
+    return m_snapshot->extensions();
   }
   const ExtensionObjectMap<TypeDescriptor> &type_descriptors() const {
-    return m_client.m_type_descriptors;
+    return m_snapshot->type_descriptors();
   }
   const ExtensionObjectMap<ExtensionDescriptor> &extension_descriptors() const {
-    return m_client.m_extension_descriptors;
+    return m_snapshot->extension_descriptors();
   }
   const ExtensionObjectMap<TypeContext> &type_contexts() const {
-    return m_client.m_type_contexts;
+    return m_snapshot->type_contexts();
   }
   const ExtensionObjectMap<IndexContext> &index_contexts() const {
-    return m_client.m_index_contexts;
+    return m_snapshot->index_contexts();
   }
   const ExtensionObjectMap<FuncDescriptor> &funcs() const {
-    return m_client.m_funcs;
+    return m_snapshot->funcs();
   }
   const ExtensionObjectMap<IndexTypeDescriptor> &index_type_descriptors()
       const {
-    return m_client.m_index_type_descriptors;
+    return m_snapshot->index_type_descriptors();
   }
   const ExtensionObjectMap<IndexProfileDescriptor> &index_profile_descriptors()
       const {
-    return m_client.m_index_profile_descriptors;
+    return m_snapshot->index_profile_descriptors();
   }
   const SystemTableMap<IndexEntry> &custom_indexes() const {
-    return m_client.m_custom_indexes;
+    return m_snapshot->custom_indexes();
   }
   const SystemTableMap<IndexColumnEntry> &custom_index_columns() const {
-    return m_client.m_custom_index_columns;
+    return m_snapshot->custom_index_columns();
   }
+
+  // The victionary generation of the entries this view reads. See
+  // VictionaryGeneration().
+  uint64_t generation() const { return m_snapshot->generation(); }
 
   // ===== Convenience query methods =====
 
   // Get all custom columns for a table.
   std::vector<const ColumnEntry *> GetCustomColumnsForTable(
-      const std::string &db_name, const std::string &table_name) const {
-    return m_client.GetCustomColumnsForTable(db_name, table_name);
-  }
+      const std::string &db_name, const std::string &table_name) const;
 
   // Get all custom SP params for a stored procedure/function.
   std::vector<const SpParamEntry *> GetCustomSpParamsForSP(
-      const std::string &db_name, const std::string &sp_name) const {
-    return m_client.GetCustomSpParamsForSP(db_name, sp_name);
-  }
+      const std::string &db_name, const std::string &sp_name) const;
 
   // Get all custom indexes for a table.
   std::vector<const IndexEntry *> GetCustomIndexesForTable(
-      const std::string &db_name, const std::string &table_name) const {
-    return m_client.GetCustomIndexesForTable(db_name, table_name);
-  }
+      const std::string &db_name, const std::string &table_name) const;
 
   // Get all per-column profile bindings for a custom index.
   std::vector<const IndexColumnEntry *> GetColumnsForIndex(
-      uint64_t index_id) const {
-    return m_client.GetColumnsForIndex(index_id);
-  }
+      uint64_t index_id) const;
 
   // Same, but also sees the rows staged (uncommitted) by this session. Use
   // this on DDL paths, where the index and its column bindings are staged
   // together and are not yet committed.
   std::vector<const IndexColumnEntry *> GetColumnsForIndex(
-      VictionarySessionRef session, uint64_t index_id) const {
-    return m_client.GetColumnsForIndex(session, index_id);
-  }
+      VictionarySessionRef session, uint64_t index_id) const;
 
   // The current position in the session's uncommitted entries across all
   // tables. See VictionaryClient::Savepoint.
   VictionaryClient::Savepoint savepoint_all_tables(
-      VictionarySessionRef session) const {
-    return m_client.savepoint_all_tables(session);
-  }
+      VictionarySessionRef session) const;
 
   // Disable copy and move
   VictionaryReadView(const VictionaryReadView &) = delete;
@@ -1211,6 +1230,11 @@ class VictionaryReadView {
   ~VictionaryReadView() = default;
 
   const VictionaryClient &m_client;
+
+  // The snapshot this view reads: the published one. The guard sets it once
+  // it holds the lock, and the lock is what keeps the snapshot alive, because
+  // a snapshot is replaced only under the write lock.
+  const VictionarySnapshot *m_snapshot{nullptr};
 };
 
 // Holds the victionary read lock for as long as it lives. Get one from
@@ -1224,6 +1248,7 @@ class VictionaryReadGuard : public VictionaryReadView {
   explicit VictionaryReadGuard(const VictionaryClient &client)
       : VictionaryReadView(client) {
     m_client.acquire_read_lock();
+    m_snapshot = m_client.m_snapshot.get();
   }
 
   friend class VictionaryClient;
@@ -1233,68 +1258,50 @@ class VictionaryReadGuard : public VictionaryReadView {
 // VictionaryClient::get_write_guard(); a thread may hold only one guard at a
 // time (see VictionaryClient::m_lock).
 //
-// Adds write access to what VictionaryReadView offers: the map accessors here
-// hide the const ones of the view and return the maps themselves. They are
-// const members because the guard is a handle: a function that changes the
-// victionary under a lock its caller holds takes a
-// const VictionaryWriteGuard &.
+// Adds to what VictionaryReadView offers the operations that need the write
+// lock: creating a TypeContext or an IndexContext on first use, and rolling
+// the session's uncommitted entries back to a savepoint.
 class VictionaryWriteGuard : public VictionaryReadView {
  public:
   ~VictionaryWriteGuard() { m_mutable_client.release_lock(); }
 
-  SystemTableMap<PropertyEntry> &properties() const {
-    return m_mutable_client.m_properties;
-  }
-  SystemTableMap<ColumnEntry> &columns() const {
-    return m_mutable_client.m_columns;
-  }
-  SystemTableMap<SpParamEntry> &sp_params() const {
-    return m_mutable_client.m_sp_params;
-  }
-  SystemTableMap<ExtensionEntry> &extensions() const {
-    return m_mutable_client.m_extensions;
-  }
-  ExtensionObjectMap<TypeDescriptor> &type_descriptors() const {
-    return m_mutable_client.m_type_descriptors;
-  }
-  ExtensionObjectMap<ExtensionDescriptor> &extension_descriptors() const {
-    return m_mutable_client.m_extension_descriptors;
-  }
-  ExtensionObjectMap<TypeContext> &type_contexts() const {
-    return m_mutable_client.m_type_contexts;
-  }
-  ExtensionObjectMap<IndexContext> &index_contexts() const {
-    return m_mutable_client.m_index_contexts;
-  }
-  ExtensionObjectMap<FuncDescriptor> &funcs() const {
-    return m_mutable_client.m_funcs;
-  }
-  ExtensionObjectMap<IndexTypeDescriptor> &index_type_descriptors() const {
-    return m_mutable_client.m_index_type_descriptors;
-  }
-  ExtensionObjectMap<IndexProfileDescriptor> &index_profile_descriptors()
-      const {
-    return m_mutable_client.m_index_profile_descriptors;
-  }
-  SystemTableMap<IndexEntry> &custom_indexes() const {
-    return m_mutable_client.m_custom_indexes;
-  }
-  SystemTableMap<IndexColumnEntry> &custom_index_columns() const {
-    return m_mutable_client.m_custom_index_columns;
-  }
+  // Acquire the TypeContext for key, creating it from descriptor if it
+  // doesn't exist. As acquire() on the map, the reference is tied to
+  // cleanup_scope: the returned pointer remains valid until cleanup_scope is
+  // cleared.
+  //
+  // Creating the context publishes a new snapshot, which this guard reads
+  // from then on. Entries read through the guard before stay valid, but a
+  // reference to the type_contexts() map itself does not: get it again.
+  //
+  // Returns: Pointer to the entry, or nullptr on error.
+  const TypeContext *acquire_or_create_type_context(
+      const TypeContextKey &key, MEM_ROOT &cleanup_scope,
+      const TypeDescriptor *descriptor);
+
+  // Same, but returns a client-managed shared_ptr and registers no cleanup:
+  // the caller is responsible for releasing the shared_ptr.
+  // Returns: shared_ptr to the entry, or empty shared_ptr on error.
+  std::shared_ptr<const TypeContext> get_or_create_type_context(
+      const TypeContextKey &key, const TypeDescriptor *descriptor);
+
+  // As acquire_or_create_type_context(), for the IndexContext of an index
+  // type and the index_contexts() map.
+  const IndexContext *acquire_or_create_index_context(
+      const IndexContextKey &key, MEM_ROOT &cleanup_scope,
+      const IndexTypeDescriptor *descriptor);
 
   // Discards the entries the session marked after savepoint and keeps the
   // earlier ones. See VictionaryClient::Savepoint.
   void rollback_all_tables_to(
       VictionarySessionRef session,
-      const VictionaryClient::Savepoint &savepoint) const {
-    m_mutable_client.rollback_all_tables_to(session, savepoint);
-  }
+      const VictionaryClient::Savepoint &savepoint) const;
 
  private:
   explicit VictionaryWriteGuard(VictionaryClient &client)
       : VictionaryReadView(client), m_mutable_client(client) {
     m_mutable_client.acquire_write_lock();
+    m_snapshot = m_mutable_client.m_snapshot.get();
   }
 
   // The same client as the view's m_client, for write access.

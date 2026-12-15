@@ -223,7 +223,7 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
   TypeContextKey type_context_key =
       MakeTypeContextKey(*type_descriptor, parameters);
 
-  const TypeContext *tc = guard.type_contexts().acquire_or_create(
+  const TypeContext *tc = guard.acquire_or_create_type_context(
       type_context_key, share.mem_root, type_descriptor);
   if (should_assert_if_null(tc)) {
     if (thd->is_error()) return true;
@@ -311,7 +311,7 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
   }
   IndexContextKey ctx_key(type_key, std::move(parameters));
 
-  const IndexContext *ic = guard.index_contexts().acquire_or_create(
+  const IndexContext *ic = guard.acquire_or_create_index_context(
       ctx_key, share.mem_root, type_descriptor);
   if (should_assert_if_null(ic)) {
     if (thd->is_error()) return true;
@@ -413,7 +413,7 @@ bool resolve_type_descriptor_locked(const VictionaryReadView &view,
 // Acquire (create if necessary) the cached TypeContext for a descriptor and
 // its parameters, through guard, the caller's victionary write lock.
 // Returns true on error (and sets the SQL error).
-bool acquire_or_create_type_context_locked(const VictionaryWriteGuard &guard,
+bool acquire_or_create_type_context_locked(VictionaryWriteGuard &guard,
                                            const TypeDescriptor *descriptor,
                                            const TypeParameters &parameters,
                                            MEM_ROOT &mem_root,
@@ -430,8 +430,8 @@ bool acquire_or_create_type_context_locked(const VictionaryWriteGuard &guard,
 
   TypeContextKey type_context_key = MakeTypeContextKey(*descriptor, parameters);
 
-  result = guard.type_contexts().acquire_or_create(type_context_key, mem_root,
-                                                   descriptor);
+  result = guard.acquire_or_create_type_context(type_context_key, mem_root,
+                                                descriptor);
   if (result == nullptr) {
     // nullptr means OOM (SQL error already set) or TypeContext initialization
     // failure (only logged to error log). Set the SQL error if not already set.
@@ -2991,7 +2991,7 @@ bool InjectCustomSpParamsImpl(
   //     Hot path — all cached (every CALL after the first post-restart call):
   //       read lock + acquire_client_managed, no writes needed.
   //     Cold path — some missing (first CALL after server start or extension
-  //       reload): write lock + get_or_create_client_managed to populate the
+  //       reload): write lock + get_or_create_type_context to populate the
   //       cache. After this, the hot path is always taken.
   struct Match {
     const SpParamEntry *param_entry;
@@ -3006,9 +3006,8 @@ bool InjectCustomSpParamsImpl(
     // TODO(villagesql-performance): consider ways in which we would not need to
     // grab victionary locks on every call.
     auto guard = vclient.get_read_guard();
-    // Every change to committed entries happens under the write lock, so the
-    // generation read here matches the entries read below.
-    generation = VictionaryGeneration();
+    // The generation of the entries read below, through the same guard.
+    generation = guard.generation();
 
     auto sp_params = guard.GetCustomSpParamsForSP(std::string(db_name),
                                                   std::string(sp_name));
@@ -3129,11 +3128,11 @@ bool InjectCustomSpParamsImpl(
 
   if (needs_create) {
     auto guard = vclient.get_write_guard();
-    return inject(
-        guard, [&](const TypeContextKey &key, const TypeDescriptor *td) {
-          // Cold path: populate the cache for future calls.
-          return guard.type_contexts().get_or_create_client_managed(key, td);
-        });
+    return inject(guard,
+                  [&](const TypeContextKey &key, const TypeDescriptor *td) {
+                    // Cold path: populate the cache for future calls.
+                    return guard.get_or_create_type_context(key, td);
+                  });
   } else {
     auto guard = vclient.get_read_guard();
     return inject(guard,
