@@ -1,0 +1,63 @@
+# The extension functions a statement calls are recorded on the arena of the
+# statement that parses it. When outer_p's CALL loads inner_p, that arena is
+# outer_p's memory. A view DDL between the two loads makes outer_p obsolete
+# but not inner_p: the next CALL frees outer_p and keeps inner_p. The branch
+# of inner_p that has not run yet still has its list from the first parse,
+# which must not point at outer_p's freed memory. Both the qualified and the
+# unqualified function names are checked.
+#
+# A debug or ASAN build catches a read of the freed memory; a release build
+# does not reuse it yet.
+
+--source include/villagesql/install_complex_extension.inc
+
+CREATE TABLE t (id INT PRIMARY KEY, v vsql_complex.COMPLEX);
+INSERT INTO t VALUES (1, '(1.0, 2.0)'), (2, '(2.0, 3.0)');
+CREATE VIEW v1 AS SELECT 1 AS a;
+
+DELIMITER //;
+CREATE PROCEDURE inner_p(b INT)
+BEGIN
+  IF b = 1 THEN
+    SELECT vsql_complex.complex_real(vsql_complex.complex_sum(v)) AS re FROM t;
+  ELSEIF b = 2 THEN
+    SELECT vsql_complex.complex_imag(vsql_complex.complex_sum(v)) AS im FROM t;
+  ELSE
+    SELECT complex_imag(complex_sum(v)) AS im_unqualified FROM t;
+  END IF;
+END//
+CREATE PROCEDURE outer_p(b INT)
+BEGIN
+  DO GET_LOCK('l', 60);
+  DO RELEASE_LOCK('l');
+  CALL inner_p(b);
+END//
+DELIMITER ;//
+
+--connect (con1, localhost, root,,)
+--connection default
+SELECT GET_LOCK('l', 60);
+
+--connection con1
+--echo # con1: outer_p is loaded now and waits; inner_p is loaded after the view DDL
+--send CALL outer_p(1)
+
+--connection default
+let $wait_condition= SELECT COUNT(*) = 1 FROM information_schema.processlist
+  WHERE state = 'User lock' AND info LIKE 'DO GET_LOCK%';
+--source include/wait_condition.inc
+CREATE OR REPLACE VIEW v1 AS SELECT 2 AS a;
+SELECT RELEASE_LOCK('l');
+
+--connection con1
+--reap
+--echo # con1: outer_p is obsolete and is freed; inner_p stays cached
+CALL outer_p(3);
+CALL outer_p(2);
+--disconnect con1
+--connection default
+DROP PROCEDURE outer_p;
+DROP PROCEDURE inner_p;
+DROP VIEW v1;
+DROP TABLE t;
+--source include/villagesql/uninstall_complex_extension.inc

@@ -132,8 +132,9 @@ bool try_itemize_custom_vdf(Parse_context *pc, const LEX_STRING &extension_name,
     return true;
   }
 
-  // Add custom function to the list of used custom routines for MDL tracking
-  custom_add_used_routine(pc->thd->lex, pc->thd->stmt_arena, extension_name.str,
+  // Add custom function to the list of used custom routines for MDL tracking.
+  // The THD arena allocates on thd->mem_root, which holds the parsed LEX.
+  custom_add_used_routine(pc->thd->lex, pc->thd, extension_name.str,
                           extension_name.length, func.str, func.length);
 
   // Create udf_func wrapper from FuncDescriptor (allocated on mem_root)
@@ -197,7 +198,7 @@ bool try_itemize_unqualified_vdf(Parse_context *pc, const LEX_STRING &func,
     return true;
   }
 
-  custom_add_used_routine(pc->thd->lex, pc->thd->stmt_arena, ext_name.c_str(),
+  custom_add_used_routine(pc->thd->lex, pc->thd, ext_name.c_str(),
                           ext_name.length(), func.str, func.length);
 
   udf_func *udf =
