@@ -1,0 +1,24 @@
+# A table whose stored type parameters fail to load can still be dropped.
+--source include/have_debug.inc
+INSTALL EXTENSION vsql_test_only;
+CREATE TABLE t_drop (v LENIENT_PARAM_TYPE('length=3,label=abc'));
+CREATE DATABASE db_drop;
+CREATE TABLE db_drop.t_drop (v LENIENT_PARAM_TYPE('length=3,label=abc'));
+
+# A comma is never valid in a stored value.
+--source include/villagesql/internal_schema_test.inc
+UPDATE villagesql.custom_columns
+  SET type_parameters = JSON_OBJECT('length', '3', 'label', 'a,b')
+  WHERE db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop';
+--source include/restart_mysqld.inc
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT COUNT(*) FROM t_drop;
+DROP TABLE t_drop;
+DROP DATABASE db_drop;
+
+--source include/villagesql/internal_schema_test.inc
+SELECT COUNT(*) FROM villagesql.custom_columns
+  WHERE db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop';
+
+UNINSTALL EXTENSION vsql_test_only;
