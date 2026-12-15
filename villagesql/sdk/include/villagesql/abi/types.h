@@ -376,15 +376,17 @@ typedef struct {
   // number instead of reading the strings on every call.
   //
   // 0 means there is no token: use keys and values. Otherwise, until the
-  // server shuts down, two vef_type_params_t have the same token exactly when
-  // they have the same keys and values. A token is never given a second
-  // meaning, also not across an uninstall and install of the extension. The
-  // server numbers the distinct parameter strings in the order it first sees
-  // them, across all types and extensions, so tokens are small numbers but an
-  // extension does not see all of them. The server may stop handing out
-  // tokens (and pass 0) once it has seen very many distinct strings.
+  // server shuts down, two vef_type_params_t with the same token have the same
+  // keys and values. Different tokens do not mean different parameters. A
+  // token is never given a second meaning, also not across an uninstall and
+  // install of the extension. Tokens are shared across all types and
+  // extensions, so an extension does not see all of them. The server may stop
+  // handing out tokens (and pass 0) once it has seen very many distinct
+  // parameters.
   //
-  // keys and values are always filled as well, token or not.
+  // keys and values are always filled as well, token or not. The server does
+  // not read the token in parameters the extension writes (the type_params of
+  // vef_vdf_result_t), because an older extension leaves it unset there.
   //
   // This field occupies what was alignment padding before `keys`, so it does
   // not change the size of this struct or the offset of any field, in this

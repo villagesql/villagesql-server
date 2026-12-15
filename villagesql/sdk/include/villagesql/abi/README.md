@@ -48,13 +48,15 @@ and accent-insensitive). Extensions cannot configure this collation.
 
 From `VEF_PROTOCOL_6`, `vef_type_params_t` also carries a `token`: a number
 that stands for the parameter names and values. Until the server shuts down,
-two `vef_type_params_t` have the same non-zero token exactly when their names
-and values are the same, so an extension can keep what it parsed from the
-parameters under that number and skip the strings on later calls. A token of 0
-means there is none; the names and values are always passed as well. The field
-sits in what was padding, so no layout changed, but a server at a lower
-protocol leaves it unset: read it only when `vef_register_arg_t::protocol` is
-`VEF_PROTOCOL_6` or later.
+two `vef_type_params_t` with the same non-zero token have the same names and
+values, so an extension can keep what it parsed from the parameters under that
+number and skip the strings on later calls. Different tokens do not mean
+different parameters. A token of 0 means there is none; the names and values
+are always passed as well. The field sits in what was padding, so no layout
+changed, but a server at a lower protocol leaves it unset: read it only when
+`vef_register_arg_t::protocol` is `VEF_PROTOCOL_6` or later. The server does
+not read the token in parameters the extension writes (the `type_params` of
+`vef_vdf_result_t`), because an older extension leaves it unset there.
 
 ## STRING and BINARY values
 

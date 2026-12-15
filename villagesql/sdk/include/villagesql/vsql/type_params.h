@@ -240,9 +240,11 @@ class TypeParamsCache {
     const T value;
     const Node *const next;
     // The server's token for `key`, or 0 while no call has brought one. The
-    // only field that changes after the node is published: it goes from 0 to
-    // the token, and every writer writes the same number, because the server
-    // gives one parameter string one token.
+    // only field that changes after the node is published. The ABI does not
+    // promise one token per parameter string: if a second token for the same
+    // string arrives, it replaces the first here, and a slot that still holds
+    // this node for the first token then misses and that token is looked up
+    // from its strings, as for token 0. Still correct, only slower.
     mutable std::atomic<unsigned int> token{0};
   };
   static constexpr size_t kBucketCount = 64;
