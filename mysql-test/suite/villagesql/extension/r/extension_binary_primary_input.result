@@ -76,7 +76,7 @@ BEGIN
 INSERT INTO t VALUES (i, q);
 END|
 CALL p(11, 0x0000C03F000000400000504000008040);
-ERROR HY000: Incorrect BVECTOR value: '' for column 'v' at row 1
+ERROR HY000: Incorrect BVECTOR value: '0x0000C03F000000400000504000008040' for column 'v' at row 1
 DROP PROCEDURE p;
 SELECT id, BVECTOR::to_string(v) AS v FROM t WHERE id IN (9, 10) ORDER BY id;
 id	v

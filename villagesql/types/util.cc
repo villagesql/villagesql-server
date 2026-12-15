@@ -1451,7 +1451,15 @@ bool ValidateAndReportCustomFieldStore(const Item *item, const Field *field) {
   // this decodes the binary representation; for others it behaves like val_str.
   String str_value;
   String *item_str = const_cast<Item *>(item)->val_external_str(&str_value);
-  const char *value_str = item_str ? item_str->c_ptr_safe() : "<null>";
+  ErrConvString errmsg("<null>", 6);
+  if (item_str != nullptr) {
+    // val_str() gives a number's digits in the binary charset, so only a
+    // string's value can be a binary value to show as hex.
+    if (item->result_type() == STRING_RESULT)
+      errmsg = ErrValue(*item_str);
+    else
+      errmsg = ErrConvString(item_str->ptr(), item_str->length());
+  }
   const THD *thd = current_thd;
   const Diagnostics_area *da = thd->get_stmt_da();
 
@@ -1496,7 +1504,7 @@ bool ValidateAndReportCustomFieldStore(const Item *item, const Field *field) {
     // Generic error for other cases (invalid format, etc.)
     villagesql_error("Incorrect %s value: '%s' for column '%s' at row %ld",
                      MYF(0), field->get_type_context()->type_name().c_str(),
-                     value_str, field->field_name,
+                     errmsg.ptr(), field->field_name,
                      da->current_row_for_condition());
   }
 
