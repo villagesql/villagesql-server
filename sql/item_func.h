@@ -1723,6 +1723,11 @@ class Item_rollup_group_item final : public Item_func {
   }
   Item *inner_item() { return args[0]; }
   const Item *inner_item() const { return args[0]; }
+  // VillageSQL: the value has the custom type of the wrapped item.
+  bool has_type_context() const override { return args[0]->has_type_context(); }
+  const villagesql::TypeContext *get_type_context() const override {
+    return args[0]->get_type_context();
+  }
   bool rollup_null() const {
     return m_current_rollup_level <= m_min_rollup_level;
   }

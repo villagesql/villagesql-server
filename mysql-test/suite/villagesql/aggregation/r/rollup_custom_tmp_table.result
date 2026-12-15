@@ -1,0 +1,97 @@
+CREATE TABLE t (a INT, c COMPLEX);
+INSERT INTO t VALUES (1, '(1,1)'), (1, '(2,2)'), (2, '(3,3)'), (2, '(4,4)'),
+(2, '(5,5)');
+# Directly.
+SELECT a, MIN(c) AS lo, MAX(c) AS hi FROM t GROUP BY a WITH ROLLUP;
+a	lo	hi
+1	(1,1)	(2,2)
+2	(3,3)	(5,5)
+NULL	(1,1)	(5,5)
+# With ORDER BY.
+SELECT a, MIN(c) AS lo, MAX(c) AS hi FROM t GROUP BY a WITH ROLLUP
+ORDER BY a;
+a	lo	hi
+NULL	(1,1)	(5,5)
+1	(1,1)	(2,2)
+2	(3,3)	(5,5)
+# In a derived table.
+SELECT s.a, s.lo, s.hi
+FROM (SELECT a, MIN(c) AS lo, MAX(c) AS hi FROM t GROUP BY a WITH ROLLUP) s
+ORDER BY s.a;
+a	lo	hi
+NULL	(1,1)	(5,5)
+1	(1,1)	(2,2)
+2	(3,3)	(5,5)
+# CREATE TABLE ... AS, directly and from a derived table.
+CREATE TABLE t1 AS
+SELECT a, MIN(c) AS lo, MAX(c) AS hi, vsql_complex.complex_sum(c) AS total
+FROM t GROUP BY a WITH ROLLUP;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `a` int DEFAULT NULL,
+  `lo` vsql_complex.COMPLEX DEFAULT NULL,
+  `hi` vsql_complex.COMPLEX DEFAULT NULL,
+  `total` vsql_complex.COMPLEX DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT a, lo, hi FROM t1 ORDER BY a;
+a	lo	hi
+NULL	(1,1)	(5,5)
+1	(1,1)	(2,2)
+2	(3,3)	(5,5)
+DROP TABLE t1;
+CREATE TABLE t1 AS
+SELECT s.a, s.lo, s.hi, s.total
+FROM (SELECT a, MIN(c) AS lo, MAX(c) AS hi,
+vsql_complex.complex_sum(c) AS total
+FROM t GROUP BY a WITH ROLLUP) s;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `a` bigint DEFAULT NULL,
+  `lo` vsql_complex.COMPLEX DEFAULT NULL,
+  `hi` vsql_complex.COMPLEX DEFAULT NULL,
+  `total` vsql_complex.COMPLEX DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT a, lo, hi FROM t1 ORDER BY a;
+a	lo	hi
+NULL	(1,1)	(5,5)
+1	(1,1)	(2,2)
+2	(3,3)	(5,5)
+DROP TABLE t1;
+# A custom type column in GROUP BY ... WITH ROLLUP.
+SELECT c, COUNT(*) AS n FROM t GROUP BY c WITH ROLLUP;
+c	n
+(1,1)	1
+(2,2)	1
+(3,3)	1
+(4,4)	1
+(5,5)	1
+NULL	5
+SELECT s.c, s.n
+FROM (SELECT c, COUNT(*) AS n FROM t GROUP BY c WITH ROLLUP) s
+ORDER BY s.c;
+c	n
+NULL	5
+(1,1)	1
+(2,2)	1
+(3,3)	1
+(4,4)	1
+(5,5)	1
+CREATE TABLE t1 AS SELECT c, COUNT(*) AS n FROM t GROUP BY c WITH ROLLUP;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `c` vsql_complex.COMPLEX DEFAULT NULL,
+  `n` bigint NOT NULL DEFAULT '0'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT c, n FROM t1 ORDER BY c;
+c	n
+NULL	5
+(1,1)	1
+(2,2)	1
+(3,3)	1
+(4,4)	1
+(5,5)	1
+DROP TABLE t1;
+DROP TABLE t;

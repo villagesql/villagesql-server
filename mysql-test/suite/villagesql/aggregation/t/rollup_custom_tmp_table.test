@@ -1,0 +1,54 @@
+# Aggregates of a custom type under WITH ROLLUP keep their type and values
+# when the query also sorts the result or runs in a derived table, and when
+# CREATE TABLE ... AS stores the result.
+#
+# MIN and MAX are checked by value. complex_sum is checked by type only: the
+# ROLLUP totals of any UDF or VDF aggregate are wrong, as in upstream MySQL
+# (issue 1799).
+
+--source include/villagesql/install_complex_extension.inc
+
+CREATE TABLE t (a INT, c COMPLEX);
+INSERT INTO t VALUES (1, '(1,1)'), (1, '(2,2)'), (2, '(3,3)'), (2, '(4,4)'),
+                     (2, '(5,5)');
+
+--echo # Directly.
+SELECT a, MIN(c) AS lo, MAX(c) AS hi FROM t GROUP BY a WITH ROLLUP;
+
+--echo # With ORDER BY.
+SELECT a, MIN(c) AS lo, MAX(c) AS hi FROM t GROUP BY a WITH ROLLUP
+  ORDER BY a;
+
+--echo # In a derived table.
+SELECT s.a, s.lo, s.hi
+  FROM (SELECT a, MIN(c) AS lo, MAX(c) AS hi FROM t GROUP BY a WITH ROLLUP) s
+  ORDER BY s.a;
+
+--echo # CREATE TABLE ... AS, directly and from a derived table.
+CREATE TABLE t1 AS
+  SELECT a, MIN(c) AS lo, MAX(c) AS hi, vsql_complex.complex_sum(c) AS total
+    FROM t GROUP BY a WITH ROLLUP;
+SHOW CREATE TABLE t1;
+SELECT a, lo, hi FROM t1 ORDER BY a;
+DROP TABLE t1;
+CREATE TABLE t1 AS
+  SELECT s.a, s.lo, s.hi, s.total
+    FROM (SELECT a, MIN(c) AS lo, MAX(c) AS hi,
+                 vsql_complex.complex_sum(c) AS total
+            FROM t GROUP BY a WITH ROLLUP) s;
+SHOW CREATE TABLE t1;
+SELECT a, lo, hi FROM t1 ORDER BY a;
+DROP TABLE t1;
+
+--echo # A custom type column in GROUP BY ... WITH ROLLUP.
+SELECT c, COUNT(*) AS n FROM t GROUP BY c WITH ROLLUP;
+SELECT s.c, s.n
+  FROM (SELECT c, COUNT(*) AS n FROM t GROUP BY c WITH ROLLUP) s
+  ORDER BY s.c;
+CREATE TABLE t1 AS SELECT c, COUNT(*) AS n FROM t GROUP BY c WITH ROLLUP;
+SHOW CREATE TABLE t1;
+SELECT c, n FROM t1 ORDER BY c;
+DROP TABLE t1;
+
+DROP TABLE t;
+--source include/villagesql/uninstall_complex_extension.inc
