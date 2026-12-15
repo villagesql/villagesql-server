@@ -421,12 +421,12 @@ class TypeContext {
 // TableTraits specialization for TypeContext
 // TypeContext is a MEMORY_ONLY entry type - it's created on-demand rather than
 // loaded from a backing table. The create() method is used by
-// acquire_or_create().
+// VictionaryWriteGuard::acquire_or_create_type_context().
 template <>
 struct TableTraits<TypeContext> {
   // Create a new TypeContext from its key and its required dependency (the
   // TypeDescriptor, which must come from the victionary under lock).
-  // Called by SystemTableMap::acquire_or_create() when the entry doesn't exist.
+  // Called when the victionary has no entry for the key yet.
   // Returns a shared_ptr to the new entry, or nullptr on error.
   static std::shared_ptr<TypeContext> create(const TypeContextKey &key,
                                              const TypeDescriptor *descriptor) {
