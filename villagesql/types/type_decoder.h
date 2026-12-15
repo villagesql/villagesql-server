@@ -106,6 +106,9 @@ class TypeDecoder {
   // The type's binary-form decode, when it has one.
   std::optional<SpecialVdfCall<BinaryResult, CustomArg>> binary_call_{};
 
+  // Whether the type is binary_primary; only then is decode_binary() called.
+  bool binary_primary_{false};
+
   // Points to a string literal, vdf_call_->error_msg() or
   // binary_call_->error_msg() after a failed decode() or decode_binary().
   // Undefined when the last call returned kSuccess.
