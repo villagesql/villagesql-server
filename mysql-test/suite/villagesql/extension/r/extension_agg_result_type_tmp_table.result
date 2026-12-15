@@ -1,0 +1,174 @@
+INSTALL EXTENSION vsql_test_only;
+CREATE TABLE src (id INT PRIMARY KEY, g INT, x INT, v PVEC(2));
+INSERT INTO src VALUES (1, 1, 10, '[1,2]'), (2, 1, NULL, NULL),
+(3, 2, 30, '[3,4]');
+# INT argument, custom result.
+CREATE TABLE t_direct AS
+SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g;
+SHOW CREATE TABLE t_direct;
+Table	Create Table
+t_direct	CREATE TABLE `t_direct` (
+  `g` int DEFAULT NULL,
+  `c` vsql_test_only.LENIENT_PARAM_TYPE(7) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+CREATE TABLE t_derived AS SELECT s.g, s.c
+FROM (SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g) s;
+SHOW CREATE TABLE t_derived;
+Table	Create Table
+t_derived	CREATE TABLE `t_derived` (
+  `g` int DEFAULT NULL,
+  `c` vsql_test_only.LENIENT_PARAM_TYPE(7) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT * FROM t_derived ORDER BY g;
+g	c
+1	(1)
+2	(1)
+SELECT s.g, s.c
+FROM (SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g) s
+ORDER BY s.g;
+g	c
+1	(1)
+2	(1)
+DROP TABLE t_direct, t_derived;
+# Without GROUP BY.
+SELECT s.c FROM (SELECT vsql_test_only.lenparam_count(x) AS c FROM src) s;
+c
+(2)
+# A CTE.
+CREATE TABLE t_cte AS
+WITH s AS (SELECT g, vsql_test_only.lenparam_count(x) AS c
+FROM src GROUP BY g)
+SELECT g, c FROM s;
+SHOW CREATE TABLE t_cte;
+Table	Create Table
+t_cte	CREATE TABLE `t_cte` (
+  `g` int DEFAULT NULL,
+  `c` vsql_test_only.LENIENT_PARAM_TYPE(7) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT * FROM t_cte ORDER BY g;
+g	c
+1	(1)
+2	(1)
+DROP TABLE t_cte;
+# A view.
+CREATE VIEW v_agg AS
+SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g;
+CREATE TABLE t_view AS SELECT g, c FROM v_agg;
+SHOW CREATE TABLE t_view;
+Table	Create Table
+t_view	CREATE TABLE `t_view` (
+  `g` int DEFAULT NULL,
+  `c` vsql_test_only.LENIENT_PARAM_TYPE(7) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT * FROM t_view ORDER BY g;
+g	c
+1	(1)
+2	(1)
+SELECT g, c FROM v_agg ORDER BY g;
+g	c
+1	(1)
+2	(1)
+DROP TABLE t_view;
+DROP VIEW v_agg;
+# ORDER BY the aggregate, SQL_BUFFER_RESULT and DISTINCT.
+SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src
+GROUP BY g ORDER BY c, g;
+g	c
+1	(1)
+2	(1)
+SELECT SQL_BUFFER_RESULT g, vsql_test_only.lenparam_count(x) AS c FROM src
+GROUP BY g ORDER BY g;
+g	c
+1	(1)
+2	(1)
+SELECT DISTINCT vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g;
+c
+(1)
+# A prepared statement over a derived table, executed twice.
+PREPARE s FROM 'SELECT s.g, s.c FROM (SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g) s ORDER BY s.g';
+EXECUTE s;
+g	c
+1	(1)
+2	(1)
+EXECUTE s;
+g	c
+1	(1)
+2	(1)
+DEALLOCATE PREPARE s;
+# Custom argument, custom result of another type.
+CREATE TABLE t_direct AS
+SELECT g, vsql_test_only.pvec_count_lenparam(v) AS c FROM src GROUP BY g;
+SHOW CREATE TABLE t_direct;
+Table	Create Table
+t_direct	CREATE TABLE `t_direct` (
+  `g` int DEFAULT NULL,
+  `c` vsql_test_only.LENIENT_PARAM_TYPE(7) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT * FROM t_direct ORDER BY g;
+g	c
+1	(1)
+2	(1)
+DROP TABLE t_direct;
+CREATE TABLE t_derived AS SELECT s.g, s.c
+FROM (SELECT g, vsql_test_only.pvec_count_lenparam(v) AS c
+FROM src GROUP BY g) s;
+SHOW CREATE TABLE t_derived;
+Table	Create Table
+t_derived	CREATE TABLE `t_derived` (
+  `g` int DEFAULT NULL,
+  `c` vsql_test_only.LENIENT_PARAM_TYPE(7) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT * FROM t_derived ORDER BY g;
+g	c
+1	(1)
+2	(1)
+DROP TABLE t_derived;
+# The derived column is a value of the result type.
+SELECT s.g, vsql_test_only.LENIENT_PARAM_TYPE::to_string(s.c) AS c
+FROM (SELECT g, vsql_test_only.pvec_count_lenparam(v) AS c
+FROM src GROUP BY g) s
+ORDER BY s.g;
+g	c
+1	(1)
+2	(1)
+CREATE TABLE t_typed (g INT, c LENIENT_PARAM_TYPE(7));
+INSERT INTO t_typed SELECT s.g, s.c
+FROM (SELECT g, vsql_test_only.pvec_count_lenparam(v) AS c
+FROM src GROUP BY g) s;
+SELECT * FROM t_typed ORDER BY g;
+g	c
+1	(1)
+2	(1)
+DROP TABLE t_typed;
+# Custom argument, STRING result.
+CREATE TABLE t_derived AS SELECT s.g, s.c
+FROM (SELECT g, vsql_test_only.pvec_count_text(v) AS c
+FROM src GROUP BY g) s;
+SHOW CREATE TABLE t_derived;
+Table	Create Table
+t_derived	CREATE TABLE `t_derived` (
+  `g` int DEFAULT NULL,
+  `c` varchar(4) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT * FROM t_derived ORDER BY g;
+g	c
+1	1
+2	1
+DROP TABLE t_derived;
+# MIN and MAX return the argument's type.
+CREATE TABLE t_derived AS SELECT s.g, s.lo, s.hi
+FROM (SELECT g, MIN(v) AS lo, MAX(v) AS hi FROM src GROUP BY g) s;
+SHOW CREATE TABLE t_derived;
+Table	Create Table
+t_derived	CREATE TABLE `t_derived` (
+  `g` int DEFAULT NULL,
+  `lo` vsql_test_only.PVEC(2) DEFAULT NULL,
+  `hi` vsql_test_only.PVEC(2) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT * FROM t_derived ORDER BY g;
+g	lo	hi
+1	[1,2]	[1,2]
+2	[3,4]	[3,4]
+DROP TABLE t_derived;
+DROP TABLE src;
+UNINSTALL EXTENSION vsql_test_only;

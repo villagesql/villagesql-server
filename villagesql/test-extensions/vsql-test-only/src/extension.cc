@@ -1634,6 +1634,28 @@ void lenparam_count_bind(vsql::BindArgs, vsql::BindResult out) {
   out.set_return(LenParam{kLenCountBindLength});
 }
 
+// pvec_count_lenparam and pvec_count_text: aggregates over PVEC that count
+// non-NULL rows, with a result of another type. pvec_count_lenparam returns
+// LENIENT_PARAM_TYPE, with the parameters of lenparam_count's bind hook, and
+// pvec_count_text returns the count as STRING.
+void pvec_count_accumulate(LenCountState &state,
+                           vsql::CustomArgWith<PVecParams> v) {
+  state.saw_row = true;
+  if (!v.is_null()) state.count++;
+}
+
+void pvec_count_text_result(const LenCountState &state,
+                            vsql::StringResult out) {
+  if (!state.saw_row) {
+    out.set_null();
+    return;
+  }
+  auto buf = out.buffer();
+  int written = snprintf(buf.data(), buf.size(), "%u", state.count);
+  if (written < 0 || static_cast<size_t>(written) >= buf.size()) return;
+  out.set_length(static_cast<size_t>(written));
+}
+
 using namespace vsql;
 
 VEF_GENERATE_ENTRY_POINTS(
@@ -1713,6 +1735,21 @@ VEF_GENERATE_ENTRY_POINTS(
                   .clear<&lenparam_count_clear>()
                   .accumulate<&lenparam_count_accumulate>()
                   .bind_and_check_types<&lenparam_count_bind>()
+                  .build())
+        .func(make_aggregate_func<LenCountState, &lenparam_count_result>(
+                  "pvec_count_lenparam")
+                  .returns(LENIENT_PARAM_TYPE)
+                  .param(PVEC)
+                  .clear<&lenparam_count_clear>()
+                  .accumulate<&pvec_count_accumulate>()
+                  .bind_and_check_types<&lenparam_count_bind>()
+                  .build())
+        .func(make_aggregate_func<LenCountState, &pvec_count_text_result>(
+                  "pvec_count_text")
+                  .returns(STRING)
+                  .param(PVEC)
+                  .clear<&lenparam_count_clear>()
+                  .accumulate<&pvec_count_accumulate>()
                   .build())
         // Hooks that break the rules the server checks. See the block comment
         // above their definitions.
