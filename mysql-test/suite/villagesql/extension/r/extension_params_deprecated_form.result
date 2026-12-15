@@ -1,0 +1,14 @@
+Creating extension params_deprecated_form using SDK...
+Created params_deprecated_form.veb
+INSTALL EXTENSION params_deprecated_form;
+CREATE TABLE t (d3 DEPRECATED_DIMS('dims=3'), d5 DEPRECATED_DIMS('dims=5'));
+INSERT INTO t VALUES ('a', 'b');
+# DimsParams::parse reads each column's own parameters
+SELECT dims_of(d3) AS d3, dims_of(d5) AS d5 FROM t;
+d3	d5
+3	5
+SELECT d3, d5 FROM t;
+d3	d5
+a	b
+DROP TABLE t;
+UNINSTALL EXTENSION params_deprecated_form;

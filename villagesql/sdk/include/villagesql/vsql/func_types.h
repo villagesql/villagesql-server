@@ -140,8 +140,8 @@ class CustomArg {
 
 // CustomArgWith<P>: input type for parameterized custom type arguments.  Use
 // instead of CustomArg when the VDF needs to access the type parameters (e.g.,
-// the dimension of a TVECTOR(N) column). Requires the parse function to be
-// registered via .params<P, &parse_fn>() in the type builder.
+// the dimension of a TVECTOR(N) column). Requires the type to be registered
+// with .params<P>() in the type builder.
 //
 // The parse result is memoized per unique canonical params string, so parsing
 // runs at most once per type instantiation.
@@ -338,8 +338,8 @@ class CustomResult {
 
 // CustomResultWith<P>: result type for parameterized custom type outputs.
 // Use instead of CustomResult when the VDF needs to access the type parameters
-// (e.g., the dimension of a TVECTOR(N) column). Requires the parse function
-// to be registered via .params<P, &parse_fn>() in the type builder.
+// (e.g., the dimension of a TVECTOR(N) column). Requires the type to be
+// registered with .params<P>() in the type builder.
 //
 // Use params() to read the type parameters of the output column.
 template <typename P>

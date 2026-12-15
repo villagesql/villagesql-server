@@ -172,15 +172,14 @@ TEST_F(TypeBuilderTest, NonParameterizedWithHash) {
 
 // Parameterized type: params() before operations.
 TEST_F(TypeBuilderTest, ParameterizedBuildsCorrectly) {
-  auto obj =
-      vsql::make_type<kParamsName>()
-          .max_persisted_length(128)
-          .params<TestParams, &TestParams::parse, &TestParams::to_strings>()
-          .resolve_params<&params_resolve>()
-          .from_string<&params_encode>()
-          .to_string<&params_decode>()
-          .compare<&params_compare>()
-          .build();
+  auto obj = vsql::make_type<kParamsName>()
+                 .max_persisted_length(128)
+                 .params<TestParams>()
+                 .resolve_params<&params_resolve>()
+                 .from_string<&params_encode>()
+                 .to_string<&params_decode>()
+                 .compare<&params_compare>()
+                 .build();
 
   EXPECT_STREQ(obj.name(), "TESTPARAMS");
   EXPECT_NE(obj.params_init_fn, nullptr);
@@ -189,16 +188,15 @@ TEST_F(TypeBuilderTest, ParameterizedBuildsCorrectly) {
 
 // Parameterized type with optional hash.
 TEST_F(TypeBuilderTest, ParameterizedWithHash) {
-  auto obj =
-      vsql::make_type<kParamsName>()
-          .max_persisted_length(128)
-          .params<TestParams, &TestParams::parse, &TestParams::to_strings>()
-          .resolve_params<&params_resolve>()
-          .from_string<&params_encode>()
-          .to_string<&params_decode>()
-          .compare<&params_compare>()
-          .hash<&params_hash>()
-          .build();
+  auto obj = vsql::make_type<kParamsName>()
+                 .max_persisted_length(128)
+                 .params<TestParams>()
+                 .resolve_params<&params_resolve>()
+                 .from_string<&params_encode>()
+                 .to_string<&params_decode>()
+                 .compare<&params_compare>()
+                 .hash<&params_hash>()
+                 .build();
 
   EXPECT_STREQ(obj.name(), "TESTPARAMS");
   EXPECT_NE(obj.params_init_fn, nullptr);
@@ -206,15 +204,14 @@ TEST_F(TypeBuilderTest, ParameterizedWithHash) {
 
 // Operations can be registered in any order after params().
 TEST_F(TypeBuilderTest, ParameterizedOperationsAnyOrder) {
-  auto obj =
-      vsql::make_type<kParamsName>()
-          .max_persisted_length(128)
-          .params<TestParams, &TestParams::parse, &TestParams::to_strings>()
-          .resolve_params<&params_resolve>()
-          .compare<&params_compare>()
-          .to_string<&params_decode>()
-          .from_string<&params_encode>()
-          .build();
+  auto obj = vsql::make_type<kParamsName>()
+                 .max_persisted_length(128)
+                 .params<TestParams>()
+                 .resolve_params<&params_resolve>()
+                 .compare<&params_compare>()
+                 .to_string<&params_decode>()
+                 .from_string<&params_encode>()
+                 .build();
 
   EXPECT_STREQ(obj.name(), "TESTPARAMS");
   EXPECT_NE(obj.params_init_fn, nullptr);

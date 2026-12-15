@@ -112,7 +112,7 @@ inline constexpr
 // Shared builder state passed by value between TypeBuilder specializations.
 //
 // params_init_fn / params_to_strings_init_fn are typed-API-side state set by
-// the two- and three-argument forms of .params<P, &Parse[, &ToStrings]>().
+// .params<P>(), which binds P::parse and P::to_strings.
 // They are forwarded into the built TypeObject and called once at extension
 // registration to bind the corresponding callbacks into TypeParamsCache<P>.
 // They live here (not on the low-level TypeDescriptor) because parameterized
