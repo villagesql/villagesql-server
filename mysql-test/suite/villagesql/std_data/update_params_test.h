@@ -105,17 +105,16 @@ int ptype_compare(vsql::CustomArgWith<PtypeParams> a,
 
 static constexpr const char kPtypeName[] = "PTYPE";
 
-constexpr auto PTYPE =
-    vsql::make_type<kPtypeName>()
-        .persisted_length(-1)
-        .max_persisted_length(kPtypeMaxPersisted)
-        .max_decode_buffer_length(kPtypeMaxPersisted)
-        .params<PtypeParams, &PtypeParams::parse, &PtypeParams::to_strings>()
-        .resolve_params<&ptype_resolve_params>()
-        .from_string<&ptype_from_string>()
-        .to_string<&ptype_to_string>()
-        .compare<&ptype_compare>()
-        .build();
+constexpr auto PTYPE = vsql::make_type<kPtypeName>()
+                           .persisted_length(-1)
+                           .max_persisted_length(kPtypeMaxPersisted)
+                           .max_decode_buffer_length(kPtypeMaxPersisted)
+                           .params<PtypeParams>()
+                           .resolve_params<&ptype_resolve_params>()
+                           .from_string<&ptype_from_string>()
+                           .to_string<&ptype_to_string>()
+                           .compare<&ptype_compare>()
+                           .build();
 
 using namespace vsql;
 

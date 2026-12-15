@@ -1,0 +1,17 @@
+# The deprecated .params<P, &P::parse, &P::to_strings>() must still build
+
+--let $extension_name = params_deprecated_form
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/params_deprecated_form.cc
+--source include/villagesql/create_extension_sdk.inc
+
+INSTALL EXTENSION params_deprecated_form;
+
+CREATE TABLE t (d3 DEPRECATED_DIMS('dims=3'), d5 DEPRECATED_DIMS('dims=5'));
+INSERT INTO t VALUES ('a', 'b');
+
+--echo # DimsParams::parse reads each column's own parameters
+SELECT dims_of(d3) AS d3, dims_of(d5) AS d5 FROM t;
+SELECT d3, d5 FROM t;
+
+DROP TABLE t;
+UNINSTALL EXTENSION params_deprecated_form;
