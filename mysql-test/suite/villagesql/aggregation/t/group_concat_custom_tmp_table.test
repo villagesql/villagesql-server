@@ -1,0 +1,49 @@
+# GROUP_CONCAT of a custom type column returns text, also when the query
+# stores the result in a temporary table: a derived table, ORDER BY the
+# result, SQL_BUFFER_RESULT and CREATE TABLE ... AS. The result column is a
+# string column, not of the argument's custom type.
+#
+# A group that has both a value and a NULL returns the stored bytes, with or
+# without a temporary table (issue 1818), so no group here has both.
+
+--source include/villagesql/install_complex_extension.inc
+
+CREATE TABLE t (id INT PRIMARY KEY, g INT, c COMPLEX);
+INSERT INTO t VALUES (1, 1, '(1,2)'), (2, 1, '(3,4)'), (3, 2, '(5,6)'),
+                     (4, 3, NULL);
+
+--echo # Directly.
+SELECT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t GROUP BY g;
+
+--echo # In a derived table.
+SELECT s.g, s.gc
+  FROM (SELECT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t GROUP BY g) s
+  ORDER BY s.g;
+
+--echo # ORDER BY the result, and SQL_BUFFER_RESULT.
+SELECT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t GROUP BY g
+  ORDER BY gc DESC, g;
+SELECT SQL_BUFFER_RESULT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t
+  GROUP BY g ORDER BY g;
+
+--echo # DISTINCT, directly and in a derived table.
+SELECT GROUP_CONCAT(DISTINCT c ORDER BY c) AS gc FROM t WHERE c IS NOT NULL;
+SELECT s.gc
+  FROM (SELECT GROUP_CONCAT(DISTINCT c ORDER BY c) AS gc FROM t
+          WHERE c IS NOT NULL) s;
+
+--echo # CREATE TABLE ... AS, directly and from a derived table.
+CREATE TABLE t1 AS
+  SELECT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t GROUP BY g;
+SHOW CREATE TABLE t1;
+SELECT g, gc FROM t1 ORDER BY g;
+DROP TABLE t1;
+CREATE TABLE t1 AS
+  SELECT s.g, s.gc
+    FROM (SELECT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t GROUP BY g) s;
+SHOW CREATE TABLE t1;
+SELECT g, gc FROM t1 ORDER BY g;
+DROP TABLE t1;
+
+DROP TABLE t;
+--source include/villagesql/uninstall_complex_extension.inc

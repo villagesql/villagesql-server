@@ -724,10 +724,9 @@ Field *Item_sum::create_tmp_field(bool, TABLE *table) {
 
 Field *Item_sum::make_string_field(TABLE *table) const {
   Field *field = Item::make_string_field(table);
-  // VillageSQL: Propagate TypeContext from aggregated argument to result field.
-  // This allows GROUP_CONCAT to decode custom type values when building output.
-  if (field && arg_count > 0 && args[0]->has_type_context()) {
-    field->set_type_context(args[0]->get_type_context());
+  // VillageSQL: the result field has the custom type of the result.
+  if (field != nullptr && has_type_context()) {
+    field->set_type_context(get_type_context());
   }
   return field;
 }

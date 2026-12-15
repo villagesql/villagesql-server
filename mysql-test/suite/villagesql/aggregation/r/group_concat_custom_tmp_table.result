@@ -1,0 +1,70 @@
+CREATE TABLE t (id INT PRIMARY KEY, g INT, c COMPLEX);
+INSERT INTO t VALUES (1, 1, '(1,2)'), (2, 1, '(3,4)'), (3, 2, '(5,6)'),
+(4, 3, NULL);
+# Directly.
+SELECT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t GROUP BY g;
+g	gc
+1	(1,2),(3,4)
+2	(5,6)
+3	NULL
+# In a derived table.
+SELECT s.g, s.gc
+FROM (SELECT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t GROUP BY g) s
+ORDER BY s.g;
+g	gc
+1	(1,2),(3,4)
+2	(5,6)
+3	NULL
+# ORDER BY the result, and SQL_BUFFER_RESULT.
+SELECT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t GROUP BY g
+ORDER BY gc DESC, g;
+g	gc
+2	(5,6)
+1	(1,2),(3,4)
+3	NULL
+SELECT SQL_BUFFER_RESULT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t
+GROUP BY g ORDER BY g;
+g	gc
+1	(1,2),(3,4)
+2	(5,6)
+3	NULL
+# DISTINCT, directly and in a derived table.
+SELECT GROUP_CONCAT(DISTINCT c ORDER BY c) AS gc FROM t WHERE c IS NOT NULL;
+gc
+(1,2),(3,4),(5,6)
+SELECT s.gc
+FROM (SELECT GROUP_CONCAT(DISTINCT c ORDER BY c) AS gc FROM t
+WHERE c IS NOT NULL) s;
+gc
+(1,2),(3,4),(5,6)
+# CREATE TABLE ... AS, directly and from a derived table.
+CREATE TABLE t1 AS
+SELECT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t GROUP BY g;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `g` int DEFAULT NULL,
+  `gc` blob
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT g, gc FROM t1 ORDER BY g;
+g	gc
+1	(1,2),(3,4)
+2	(5,6)
+3	NULL
+DROP TABLE t1;
+CREATE TABLE t1 AS
+SELECT s.g, s.gc
+FROM (SELECT g, GROUP_CONCAT(c ORDER BY id) AS gc FROM t GROUP BY g) s;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `g` int DEFAULT NULL,
+  `gc` blob
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT g, gc FROM t1 ORDER BY g;
+g	gc
+1	(1,2),(3,4)
+2	(5,6)
+3	NULL
+DROP TABLE t1;
+DROP TABLE t;

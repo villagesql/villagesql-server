@@ -1,0 +1,107 @@
+# The result of an aggregate VDF keeps its type when the query stores it in a
+# temporary table: a derived table, a CTE, a view, ORDER BY, SQL_BUFFER_RESULT
+# and DISTINCT. The type is the aggregate's result type, whatever the type of
+# its argument.
+#
+# Fixtures (vsql_test_only), each counting non-NULL rows:
+#   lenparam_count(INT)       -> LENIENT_PARAM_TYPE, parameters from a bind hook
+#   pvec_count_lenparam(PVEC) -> LENIENT_PARAM_TYPE, parameters from a bind hook
+#   pvec_count_text(PVEC)     -> STRING
+# MIN and MAX of a custom column return the column's type.
+
+INSTALL EXTENSION vsql_test_only;
+
+CREATE TABLE src (id INT PRIMARY KEY, g INT, x INT, v PVEC(2));
+INSERT INTO src VALUES (1, 1, 10, '[1,2]'), (2, 1, NULL, NULL),
+                       (3, 2, 30, '[3,4]');
+
+--echo # INT argument, custom result.
+CREATE TABLE t_direct AS
+  SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g;
+SHOW CREATE TABLE t_direct;
+CREATE TABLE t_derived AS SELECT s.g, s.c
+  FROM (SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g) s;
+SHOW CREATE TABLE t_derived;
+SELECT * FROM t_derived ORDER BY g;
+SELECT s.g, s.c
+  FROM (SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g) s
+  ORDER BY s.g;
+DROP TABLE t_direct, t_derived;
+
+--echo # Without GROUP BY.
+SELECT s.c FROM (SELECT vsql_test_only.lenparam_count(x) AS c FROM src) s;
+
+--echo # A CTE.
+CREATE TABLE t_cte AS
+  WITH s AS (SELECT g, vsql_test_only.lenparam_count(x) AS c
+               FROM src GROUP BY g)
+  SELECT g, c FROM s;
+SHOW CREATE TABLE t_cte;
+SELECT * FROM t_cte ORDER BY g;
+DROP TABLE t_cte;
+
+--echo # A view.
+CREATE VIEW v_agg AS
+  SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g;
+CREATE TABLE t_view AS SELECT g, c FROM v_agg;
+SHOW CREATE TABLE t_view;
+SELECT * FROM t_view ORDER BY g;
+SELECT g, c FROM v_agg ORDER BY g;
+DROP TABLE t_view;
+DROP VIEW v_agg;
+
+--echo # ORDER BY the aggregate, SQL_BUFFER_RESULT and DISTINCT.
+SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src
+  GROUP BY g ORDER BY c, g;
+SELECT SQL_BUFFER_RESULT g, vsql_test_only.lenparam_count(x) AS c FROM src
+  GROUP BY g ORDER BY g;
+SELECT DISTINCT vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g;
+
+--echo # A prepared statement over a derived table, executed twice.
+PREPARE s FROM 'SELECT s.g, s.c FROM (SELECT g, vsql_test_only.lenparam_count(x) AS c FROM src GROUP BY g) s ORDER BY s.g';
+EXECUTE s;
+EXECUTE s;
+DEALLOCATE PREPARE s;
+
+--echo # Custom argument, custom result of another type.
+CREATE TABLE t_direct AS
+  SELECT g, vsql_test_only.pvec_count_lenparam(v) AS c FROM src GROUP BY g;
+SHOW CREATE TABLE t_direct;
+SELECT * FROM t_direct ORDER BY g;
+DROP TABLE t_direct;
+CREATE TABLE t_derived AS SELECT s.g, s.c
+  FROM (SELECT g, vsql_test_only.pvec_count_lenparam(v) AS c
+          FROM src GROUP BY g) s;
+SHOW CREATE TABLE t_derived;
+SELECT * FROM t_derived ORDER BY g;
+DROP TABLE t_derived;
+
+--echo # The derived column is a value of the result type.
+SELECT s.g, vsql_test_only.LENIENT_PARAM_TYPE::to_string(s.c) AS c
+  FROM (SELECT g, vsql_test_only.pvec_count_lenparam(v) AS c
+          FROM src GROUP BY g) s
+  ORDER BY s.g;
+CREATE TABLE t_typed (g INT, c LENIENT_PARAM_TYPE(7));
+INSERT INTO t_typed SELECT s.g, s.c
+  FROM (SELECT g, vsql_test_only.pvec_count_lenparam(v) AS c
+          FROM src GROUP BY g) s;
+SELECT * FROM t_typed ORDER BY g;
+DROP TABLE t_typed;
+
+--echo # Custom argument, STRING result.
+CREATE TABLE t_derived AS SELECT s.g, s.c
+  FROM (SELECT g, vsql_test_only.pvec_count_text(v) AS c
+          FROM src GROUP BY g) s;
+SHOW CREATE TABLE t_derived;
+SELECT * FROM t_derived ORDER BY g;
+DROP TABLE t_derived;
+
+--echo # MIN and MAX return the argument's type.
+CREATE TABLE t_derived AS SELECT s.g, s.lo, s.hi
+  FROM (SELECT g, MIN(v) AS lo, MAX(v) AS hi FROM src GROUP BY g) s;
+SHOW CREATE TABLE t_derived;
+SELECT * FROM t_derived ORDER BY g;
+DROP TABLE t_derived;
+
+DROP TABLE src;
+UNINSTALL EXTENSION vsql_test_only;
