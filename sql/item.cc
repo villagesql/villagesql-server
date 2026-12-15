@@ -286,10 +286,10 @@ String *Item::val_str_ascii(String *str) {
 }
 
 const CHARSET_INFO *Item::charset_for_protocol() {
-  // VillageSQL: a custom type in its binary form goes to a client as binary.
-  if (has_type_context() &&
-      villagesql::PrimaryFormCharset(*get_type_context()) == &my_charset_bin) {
-    return &my_charset_bin;
+  // VillageSQL: a custom type goes to a client in its primary form, as
+  // Field::charset_for_protocol() says.
+  if (has_type_context()) {
+    return villagesql::PrimaryFormCharset(*get_type_context());
   }
   return result_type() == STRING_RESULT ? collation.collation : &my_charset_bin;
 }

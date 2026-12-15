@@ -1145,6 +1145,8 @@ static bool AppendHexLiteral(const String &binary, String *out) {
 }
 
 bool CustomValueToHexLiteral(const Field *field, String *value) {
+  // A failed decode leaves value empty in the field's charset, which is binary.
+  if (current_thd->is_error()) return false;
   // In the binary charset means in the binary form (PrimaryFormCharset()).
   if (!field->has_type_context() || value->charset() != &my_charset_bin) {
     return false;

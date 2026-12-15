@@ -2224,8 +2224,6 @@ class Item_udf_func : public Item_func {
   void print(const THD *thd, String *str,
              enum_query_type query_type) const override;
 
-  const CHARSET_INFO *charset_for_protocol() override;
-
   bool check_function_as_value_generator(uchar *checker_args) override {
     // Only allow VDFs explicitly declared deterministic by the extension
     // author. Classic UDFs are always disallowed (non-deterministic or

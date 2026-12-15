@@ -1785,6 +1785,39 @@ static villagesql::TypeDescriptor make_pair_desc(size_t max_decode_len) {
       villagesql::CompareFunction(dummy_compare));
 }
 
+// A text decode VDF, (CUSTOM)->STRING, that writes the stored bytes as hex
+// digits. A result longer than the buffer gives its length and writes nothing.
+static void sized_hex_decode_vdf(vef_context_t * /*ctx*/, vef_vdf_args_t *args,
+                                 vef_vdf_result_t *result) {
+  static const char kDigits[] = "0123456789ABCDEF";
+  const unsigned char *in = args->values[0]->bin_value;
+  const size_t len = args->values[0]->bin_len;
+  result->type = VEF_RESULT_VALUE;
+  result->actual_len = len * 2;
+  if (len * 2 > result->max_str_len) return;
+  for (size_t i = 0; i < len; ++i) {
+    result->str_buf[2 * i] = kDigits[in[i] >> 4];
+    result->str_buf[2 * i + 1] = kDigits[in[i] & 0x0F];
+  }
+}
+
+// A type whose text decode is sized_hex_decode_vdf.
+static villagesql::TypeDescriptor make_hex_desc(size_t max_decode_len) {
+  static vef_type_t param = {VEF_TYPE_CUSTOM, nullptr};
+  static vef_signature_t sig = {1, &param, {VEF_TYPE_STRING, nullptr}};
+  static vef_func_desc_t fd = {
+      VEF_PROTOCOL_5, "HEX::to_string", &sig, &sized_hex_decode_vdf,
+      nullptr,        nullptr,          0,    false,
+      nullptr,        nullptr,          0,    nullptr};
+  return villagesql::TypeDescriptor(
+      villagesql::TypeDescriptorKey("HEX", "test_ext", "1.0.0"), VEF_PROTOCOL_5,
+      /*extension_protocol=*/VEF_PROTOCOL_5, 1,
+      /*persisted_len=*/4, /*max_unpersisted_len=*/max_decode_len,
+      /*max_persisted_len=*/0, villagesql::LengthKind::Fixed,
+      villagesql::EncodeFunction(dummy_encode), villagesql::DecodeFunction(&fd),
+      villagesql::CompareFunction(dummy_compare));
+}
+
 TEST_F(TypeContextTest, NotBinaryPrimaryDecodesToText) {
   static auto fd = make_to_binary_fd("PAIR::to_binary", &reverse_to_binary_vdf);
   villagesql::TypeDescriptor desc = make_pair_desc(16);
@@ -1886,6 +1919,40 @@ TEST_F(TypeContextTest, ToBinaryLongerThanBufferGrowsIt) {
             villagesql::DecodeResult::kSuccess);
   ASSERT_EQ(out.length(), 4u);
   EXPECT_EQ(memcmp(out.ptr(), "\x04\x03\x02\x01", 4), 0);
+}
+
+TEST_F(TypeContextTest, TextDecodeLongerThanBufferGrowsIt) {
+  villagesql::TypeDescriptor desc = make_hex_desc(2);
+  villagesql::TypeContext ctx = make_context(
+      villagesql::TypeContextKey("HEX", "test_ext", "1.0.0"), &desc);
+
+  MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 512);
+  villagesql::TypeDecoder decoder(ctx, mem_root);
+  ASSERT_FALSE(decoder.Init());
+
+  const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
+  String out;
+  ASSERT_EQ(decoder.decode(stored, sizeof(stored), &out, kMaxLength),
+            villagesql::DecodeResult::kSuccess);
+  EXPECT_EQ(out.charset(), &my_charset_utf8mb4_bin);
+  ASSERT_EQ(out.length(), 8u);
+  EXPECT_EQ(memcmp(out.ptr(), "01020304", 8), 0);
+}
+
+TEST_F(TypeContextTest, TextDecodeOverMaxLengthIsExtensionError) {
+  villagesql::TypeDescriptor desc = make_hex_desc(2);
+  villagesql::TypeContext ctx = make_context(
+      villagesql::TypeContextKey("HEX", "test_ext", "1.0.0"), &desc);
+
+  MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 512);
+  villagesql::TypeDecoder decoder(ctx, mem_root);
+  ASSERT_FALSE(decoder.Init());
+
+  const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
+  String out;
+  EXPECT_EQ(decoder.decode(stored, sizeof(stored), &out, /*max_length=*/4),
+            villagesql::DecodeResult::kExtensionError);
+  EXPECT_NE(strstr(decoder.last_error_msg(), "max_allowed_packet"), nullptr);
 }
 
 }  // namespace villagesql_unittest

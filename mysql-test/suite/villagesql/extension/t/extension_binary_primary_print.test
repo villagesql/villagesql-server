@@ -110,6 +110,5 @@ SELECT COUNT(*) FROM c5;
 DROP TABLE c5;
 --source include/villagesql/uninstall_complex_extension.inc
 
-
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_binary_type_test;
