@@ -78,12 +78,14 @@ class TypeDecoder {
   // set out to point at the result, in the type's primary form, labelled with
   // PrimaryFormCharset(): for a binary_primary type its binary form
   // (to_binary); for any other type its text form. A result longer than the
-  // buffer grows the buffer to the length the decode reports, once. Returns
+  // buffer grows the buffer to the length the decode reports, once, if that
+  // length is at most max_length (the caller's max_allowed_packet). Returns
   // kSuccess on success, kInvalidData if the value is not a valid encoding for
   // this type, or kExtensionError if the extension misbehaved. out is valid
   // until the next decode() call. On any non-kSuccess result, last_error_msg()
   // is populated.
-  DecodeResult decode(const uchar *data, size_t len, String *out);
+  DecodeResult decode(const uchar *data, size_t len, String *out,
+                      size_t max_length);
 
   // Human-readable description of the most recent decode() failure.
   // Valid only after decode() returns non-kSuccess; undefined otherwise.
@@ -92,11 +94,12 @@ class TypeDecoder {
 
  private:
   // decode() for a binary_primary type, through binary_call_.
-  DecodeResult decode_binary(const uchar *data, size_t len, String *out);
+  DecodeResult decode_binary(const uchar *data, size_t len, String *out,
+                             size_t max_length);
 
-  // Replace buffer_ with one of size bytes from mem_root_. On OOM sets
-  // last_error_msg_ and returns true.
-  bool Grow(size_t size);
+  // Replace buffer_ with one of size bytes from mem_root_. If size exceeds
+  // max_length or on OOM, sets last_error_msg_ and returns true.
+  bool Grow(size_t size, size_t max_length);
 
   MEM_ROOT *mem_root_{nullptr};  // owning mem_root used for buffers
   char *buffer_{nullptr};        // pre-allocated from mem_root_

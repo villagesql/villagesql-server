@@ -826,6 +826,9 @@ class TypeContextTest : public ::testing::Test {
     system_charset_info = &my_charset_utf8mb4_0900_ai_ci;
   }
 
+  // The max_allowed_packet the decode tests pass to TypeDecoder::decode().
+  static constexpr size_t kMaxLength = 1024 * 1024;
+
   static villagesql::TypeContext make_context(
       const villagesql::TypeContextKey &key,
       const villagesql::TypeDescriptor *descriptor) {
@@ -1754,6 +1757,15 @@ static void over_reporting_to_binary_vdf(vef_context_t * /*ctx*/,
   result->actual_len = result->max_binary_len + 1;
 }
 
+// A to_binary VDF that reports a length over the decode tests' kMaxLength, and
+// writes nothing.
+static void huge_reporting_to_binary_vdf(vef_context_t * /*ctx*/,
+                                         vef_vdf_args_t * /*args*/,
+                                         vef_vdf_result_t *result) {
+  result->type = VEF_RESULT_VALUE;
+  result->actual_len = 2 * 1024 * 1024;
+}
+
 // Build a mock vef_func_desc_t for a to_binary VDF: (CUSTOM)->BINARY.
 static vef_func_desc_t make_to_binary_fd(const char *name, vef_vdf_func_t vdf) {
   static vef_type_t param = {VEF_TYPE_CUSTOM, nullptr};
@@ -1786,7 +1798,7 @@ TEST_F(TypeContextTest, NotBinaryPrimaryDecodesToText) {
 
   const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
   String out;
-  ASSERT_EQ(decoder.decode(stored, sizeof(stored), &out),
+  ASSERT_EQ(decoder.decode(stored, sizeof(stored), &out, kMaxLength),
             villagesql::DecodeResult::kSuccess);
   EXPECT_EQ(out.charset(), &my_charset_utf8mb4_bin);
 }
@@ -1807,7 +1819,7 @@ TEST_F(TypeContextTest, BinaryPrimaryDecodesToBinaryForm) {
 
   const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
   String out;
-  ASSERT_EQ(decoder.decode(stored, sizeof(stored), &out),
+  ASSERT_EQ(decoder.decode(stored, sizeof(stored), &out, kMaxLength),
             villagesql::DecodeResult::kSuccess);
   EXPECT_EQ(out.charset(), &my_charset_bin);
   ASSERT_EQ(out.length(), 4u);
@@ -1829,10 +1841,30 @@ TEST_F(TypeContextTest, ToBinaryOverrunIsExtensionError) {
 
   const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
   String out;
-  EXPECT_EQ(decoder.decode(stored, sizeof(stored), &out),
+  EXPECT_EQ(decoder.decode(stored, sizeof(stored), &out, kMaxLength),
             villagesql::DecodeResult::kExtensionError);
   EXPECT_NE(strstr(decoder.last_error_msg(), "exceeds the length it reported"),
             nullptr);
+}
+
+TEST_F(TypeContextTest, ToBinaryOverMaxAllowedPacketIsExtensionError) {
+  static auto fd =
+      make_to_binary_fd("PAIR::to_binary", &huge_reporting_to_binary_vdf);
+  villagesql::TypeDescriptor desc = make_pair_desc(8);
+  desc.set_to_binary_fn(villagesql::DecodeFunction(&fd));
+  desc.set_binary_primary(true);
+  villagesql::TypeContext ctx = make_context(
+      villagesql::TypeContextKey("PAIR", "test_ext", "1.0.0"), &desc);
+
+  MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 512);
+  villagesql::TypeDecoder decoder(ctx, mem_root);
+  ASSERT_FALSE(decoder.Init());
+
+  const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
+  String out;
+  EXPECT_EQ(decoder.decode(stored, sizeof(stored), &out, kMaxLength),
+            villagesql::DecodeResult::kExtensionError);
+  EXPECT_NE(strstr(decoder.last_error_msg(), "max_allowed_packet"), nullptr);
 }
 
 TEST_F(TypeContextTest, ToBinaryLongerThanBufferGrowsIt) {
@@ -1850,7 +1882,7 @@ TEST_F(TypeContextTest, ToBinaryLongerThanBufferGrowsIt) {
 
   const unsigned char stored[] = {0x01, 0x02, 0x03, 0x04};
   String out;
-  ASSERT_EQ(decoder.decode(stored, sizeof(stored), &out),
+  ASSERT_EQ(decoder.decode(stored, sizeof(stored), &out, kMaxLength),
             villagesql::DecodeResult::kSuccess);
   ASSERT_EQ(out.length(), 4u);
   EXPECT_EQ(memcmp(out.ptr(), "\x04\x03\x02\x01", 4), 0);

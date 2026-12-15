@@ -946,7 +946,8 @@ bool DecodeStringUncached(const TypeContext &tc, const String &from,
   TypeDecoder decoder(tc, *current_thd->mem_root);
   if (decoder.Init()) return true;
   return decoder.decode(pointer_cast<const uchar *>(from.ptr()), from.length(),
-                        out) != DecodeResult::kSuccess;
+                        out, current_thd->variables.max_allowed_packet) !=
+         DecodeResult::kSuccess;
 }
 
 // Logs a decode failure and reports an error (or warning in IGNORE mode) to
@@ -979,7 +980,8 @@ bool DecodeStringForField(const Field *field, String *out) {
     return true;  // OOM, my_error already called
   }
   DecodeResult result =
-      decoder->decode(field->data_ptr(), field->data_length(), out);
+      decoder->decode(field->data_ptr(), field->data_length(), out,
+                      current_thd->variables.max_allowed_packet);
   if (result == DecodeResult::kSuccess) return false;
   ReportDecodeError(result, field->field_name,
                     field->get_type_context()->qualified_name().c_str(),
@@ -999,7 +1001,8 @@ bool DecodeStringForItem(Item *item, const String &from, String *out) {
   // Extract ptr/len before decode() writes to out: from and *out may alias.
   const uchar *data = pointer_cast<const uchar *>(from.ptr());
   size_t len = from.length();
-  DecodeResult result = decoder->decode(data, len, out);
+  DecodeResult result = decoder->decode(
+      data, len, out, current_thd->variables.max_allowed_packet);
   if (result == DecodeResult::kSuccess) return false;
   ReportDecodeError(result, item->full_name(),
                     item->get_type_context()->qualified_name().c_str(), data,

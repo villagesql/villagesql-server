@@ -73,7 +73,11 @@ bool TypeDecoder::Init() {
   return false;
 }
 
-bool TypeDecoder::Grow(size_t size) {
+bool TypeDecoder::Grow(size_t size, size_t max_length) {
+  if (size > max_length) {
+    last_error_msg_ = "decoded length exceeds max_allowed_packet";
+    return true;
+  }
   char *buffer = new (mem_root_) char[size];
   if (buffer == nullptr) {
     last_error_msg_ = "out of memory for the decoded value";
@@ -84,14 +88,16 @@ bool TypeDecoder::Grow(size_t size) {
   return false;
 }
 
-DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out) {
-  if (binary_call_.has_value()) return decode_binary(data, len, out);
+DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out,
+                                 size_t max_length) {
+  if (binary_call_.has_value())
+    return decode_binary(data, len, out, max_length);
   if (vdf_call_.has_value()) {
     auto r = vdf_call_->invoke(BinarySlice{data, len}, buffer_, buffer_size_);
     // A longer result than the buffer holds gives its length: grow the buffer
     // and decode again.
     if (r && *r > buffer_size_) {
-      if (Grow(*r)) return DecodeResult::kExtensionError;
+      if (Grow(*r, max_length)) return DecodeResult::kExtensionError;
       r = vdf_call_->invoke(BinarySlice{data, len}, buffer_, buffer_size_);
     }
     if (!r) {
@@ -132,13 +138,13 @@ DecodeResult TypeDecoder::decode(const uchar *data, size_t len, String *out) {
 }
 
 DecodeResult TypeDecoder::decode_binary(const uchar *data, size_t len,
-                                        String *out) {
+                                        String *out, size_t max_length) {
   auto r = binary_call_->invoke(BinarySlice{data, len},
                                 pointer_cast<uchar *>(buffer_), buffer_size_);
   // A longer result than the buffer holds gives its length: grow the buffer
   // and decode again.
   if (r && *r > buffer_size_) {
-    if (Grow(*r)) return DecodeResult::kExtensionError;
+    if (Grow(*r, max_length)) return DecodeResult::kExtensionError;
     r = binary_call_->invoke(BinarySlice{data, len},
                              pointer_cast<uchar *>(buffer_), buffer_size_);
   }
