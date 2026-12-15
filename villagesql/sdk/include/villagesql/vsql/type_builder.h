@@ -216,7 +216,8 @@ class TypeBuilder {
   // Makes the type's binary form its primary form, as for MySQL's VECTOR (see
   // vef_type_desc_t::binary_primary). The type must also declare from_binary()
   // and to_binary(). binary_primary is a VEF_PROTOCOL_6 feature, so this raises
-  // the type's required protocol to VEF_PROTOCOL_6.
+  // the type's required protocol to VEF_PROTOCOL_6. The choice is permanent:
+  // a later version of the extension cannot add or remove it for the type.
   constexpr auto binary_primary() const {
     detail::TypeBuilderState s = state_;
     s.desc.vef_desc.binary_primary = true;
