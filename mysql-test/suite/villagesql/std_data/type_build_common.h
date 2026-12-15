@@ -44,6 +44,15 @@ inline void stub_decode(vsql::CustomArg /*in*/, vsql::StringResult out) {
   out.set("");
 }
 
+inline void stub_from_binary(vsql::Span<const unsigned char> /*from*/,
+                             vsql::CustomResult out) {
+  stub_encode("", out);
+}
+
+inline void stub_to_binary(vsql::CustomArg /*in*/, vsql::BinaryResult out) {
+  out.set_length(0);
+}
+
 inline int stub_compare(vsql::CustomArg a, vsql::CustomArg b) {
   auto va = a.value();
   auto vb = b.value();
