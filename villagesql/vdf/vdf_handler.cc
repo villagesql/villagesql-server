@@ -179,9 +179,11 @@ bool vdf_handler::fix_fields(THD *thd, Item_result_field *func, uint arg_count,
     // still grow the buffer further below if it requests more, and val_str
     // grows it at row time if the VDF reports its output did not fit.
     //
-    // BINARY-returning VDFs whose argument is a custom type (e.g. the type's
-    // to_binary) emit the value's binary form, bounded by the stored size of
-    // the argument: field_buffer_length() on its TypeContext.
+    // BINARY-returning VDFs whose argument is a custom type start from the
+    // argument's stored size, field_buffer_length() on its TypeContext, so the
+    // type's to_binary fits without a second call.  Another BINARY-returning
+    // VDF, such as a hash, may return something else, and val_str grows the
+    // buffer at row time if its output did not fit.
     if (return_type == VEF_TYPE_STRING || return_type == VEF_TYPE_BINARY) {
       for (uint i = 0; i < arg_count; i++) {
         const auto *tc = m_args[i]->get_type_context();

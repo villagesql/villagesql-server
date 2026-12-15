@@ -10,6 +10,8 @@
 # This test uses LARGE_BINARY_TYPE(N) from vsql_test_only, which stores N
 # bytes of 0xAB and whose to_binary fails if they do not fit the buffer.
 # N=2048 is past the 1024-byte default; N=16 stays within it.
+# LARGE_VAR_BINARY_TYPE has the same to_binary but is variable-length, so its
+# buffer comes from max_persisted_length.
 
 INSTALL EXTENSION vsql_test_only;
 
@@ -50,5 +52,46 @@ INSERT INTO t_small VALUES (1, '');
 SELECT id, HEX(LARGE_BINARY_TYPE::to_binary(val)) AS bval FROM t_small;
 
 DROP TABLE t_small;
+
+--echo # === Arguments that are not a plain column ===
+CREATE TABLE t_large (
+  id INT PRIMARY KEY,
+  val LARGE_BINARY_TYPE(2048) NULL
+);
+INSERT INTO t_large VALUES (1, ''), (2, NULL);
+
+--echo # A derived table column; the NULL row gives NULL.
+SELECT id, LENGTH(LARGE_BINARY_TYPE::to_binary(v)) AS blen
+FROM (SELECT id, val AS v FROM t_large) AS d ORDER BY id;
+
+--echo # A view column.
+CREATE VIEW v_large AS SELECT id, val FROM t_large;
+SELECT id, LENGTH(LARGE_BINARY_TYPE::to_binary(val)) AS blen
+FROM v_large ORDER BY id;
+DROP VIEW v_large;
+DROP TABLE t_large;
+
+--echo # A nested VDF result, whose params are inferred from the literal.
+SELECT LENGTH(LARGE_BINARY_TYPE::to_binary(
+  LARGE_BINARY_TYPE::from_string('2048'))) AS blen;
+
+--echo # A value whose params are known only when it runs is rejected before
+--echo # any row, so it never reaches the result buffer.
+CREATE TABLE t_len (s VARCHAR(8));
+INSERT INTO t_len VALUES ('2048');
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT LENGTH(LARGE_BINARY_TYPE::to_binary(
+  LARGE_BINARY_TYPE::from_string(s))) AS blen FROM t_len;
+DROP TABLE t_len;
+
+--echo # === Variable-length type: buffer from max_persisted_length ===
+CREATE TABLE t_var (id INT PRIMARY KEY, val LARGE_VAR_BINARY_TYPE);
+INSERT INTO t_var VALUES
+  (1, LARGE_VAR_BINARY_TYPE::from_string(REPEAT('a', 3000))),
+  (2, LARGE_VAR_BINARY_TYPE::from_string('b'));
+SELECT id, LENGTH(LARGE_VAR_BINARY_TYPE::to_binary(val)) AS blen,
+  LARGE_VAR_BINARY_TYPE::to_binary(val) = REPEAT('a', 3000) AS matches
+FROM t_var ORDER BY id;
+DROP TABLE t_var;
 
 UNINSTALL EXTENSION vsql_test_only;
