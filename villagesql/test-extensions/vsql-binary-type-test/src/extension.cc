@@ -327,8 +327,7 @@ constexpr auto BVECTOR =
         .persisted_length(-1)
         .max_decode_buffer_length(kMaxElemChars + 2)
         .max_persisted_length(kMaxDim * static_cast<int64_t>(kFloatBytes))
-        .params<BVectorParams, &BVectorParams::parse,
-                &BVectorParams::to_strings>()
+        .params<BVectorParams>()
         .int_to_params<&bvector_int_to_params>()
         .resolve_params<&bvector_resolve_params>()
         .from_string<&bvector_from_string>()

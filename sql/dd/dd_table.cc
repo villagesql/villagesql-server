@@ -112,6 +112,7 @@
 #include "string_with_len.h"
 #include "strmake.h"
 #include "typelib.h"
+#include "villagesql/types/util.h"
 
 namespace dd {
 
@@ -358,8 +359,10 @@ static void prepare_default_value_string(uchar *buf, TABLE *table,
         // For BINARY(0) and VARBINARY type with empty string as default value.
         f->val_str(&type);
     } else {
-      // VillageSQL: val_external_str handles both custom and regular types.
+      // VillageSQL: val_external_str handles both custom and regular types,
+      // and a custom value in its binary form is stored as hex.
       f->val_external_str(&type);
+      villagesql::CustomValueToHexLiteral(f.get(), &type);
     }
 
     if (type.length()) {

@@ -1,0 +1,137 @@
+# The dimension of a type whose binary form is its primary form
+# (binary_primary): BVECTOR(n) is n float32, 4n bytes in its binary form, as
+# for MySQL's VECTOR(n). A value without a dimension of its own, such as a
+# literal or a prepared-statement parameter, takes it from the column or the
+# other argument it meets.
+
+INSTALL EXTENSION vsql_binary_type_test;
+
+--echo #
+--echo # The dimension is required and goes up to 16383
+--echo #
+--error ER_PARSE_ERROR
+CREATE TABLE e (v BVECTOR);
+--error ER_PARSE_ERROR
+CREATE TABLE e (v BVECTOR(0));
+--error ER_PARSE_ERROR
+CREATE TABLE e (v BVECTOR(16384));
+CREATE TABLE e (v2 BVECTOR(2), v3 BVECTOR('dim=3'));
+SHOW CREATE TABLE e;
+DROP TABLE e;
+
+--echo #
+--echo # The implicit default has the column's dimension
+--echo #
+CREATE TABLE d (id INT PRIMARY KEY);
+INSERT INTO d VALUES (1);
+ALTER TABLE d ADD COLUMN v BVECTOR(3) NOT NULL;
+SELECT id, HEX(BVECTOR::to_binary(v)) AS b, BVECTOR::to_string(v) AS v FROM d;
+DROP TABLE d;
+
+CREATE TABLE t4 (id INT PRIMARY KEY, v BVECTOR(4));
+CREATE TABLE t2 (id INT PRIMARY KEY, v BVECTOR(2));
+INSERT INTO t4 VALUES (1, 0x0000C03F000000400000504000008040);
+INSERT INTO t2 VALUES (1, 0x0000803F00000040);
+
+--echo #
+--echo # A value of another dimension is refused
+--echo #
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+INSERT INTO t4 VALUES (2, 0x0000803F00000040);
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+INSERT INTO t4 VALUES (2, 0x0000803F000000400000404000008040000000410000104100002041);
+--echo # A BVECTOR(2) value is not cast to BVECTOR(4)
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO t4 VALUES (2, BVECTOR::from_string('[1,2]'));
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO t4 SELECT id + 1, v FROM t2;
+SELECT id, BVECTOR::to_string(v) AS v FROM t4;
+
+--echo #
+--echo # A function argument takes its dimension from the other argument
+--echo #
+SELECT bvector_l2(v, 0x0000803F000000400000404000008040) AS d FROM t4;
+SELECT bvector_l2(v, 0x0000803F00000040) AS d FROM t2;
+--error ER_WRONG_VALUE
+SELECT bvector_l2(v, 0x0000803F00000040) AS d FROM t4;
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT bvector_l2(t4.v, t2.v) AS d FROM t4, t2;
+SELECT bvector_l2(BVECTOR::from_string('[1,2,3]'),
+                  BVECTOR::from_string('[1,2,5]')) AS d;
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT bvector_l2(BVECTOR::from_string('[1,2,3]'),
+                  BVECTOR::from_string('[1,2]')) AS d;
+
+--echo #
+--echo # A prepared-statement parameter takes the dimension of the column, on
+--echo # each EXECUTE and after the table is created again
+--echo #
+PREPARE ins FROM 'INSERT INTO t2 VALUES (?, ?)';
+PREPARE sel FROM 'SELECT id, bvector_l2(v, ?) AS d FROM t2 ORDER BY id';
+SET @id = 2, @v = 0x0000404000008040;
+EXECUTE ins USING @id, @v;
+EXECUTE sel USING @v;
+SET @id = 3, @v4 = 0x0000803F000000400000404000008040;
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+EXECUTE ins USING @id, @v4;
+--error ER_VILLAGESQL_GENERIC_ERROR
+EXECUTE sel USING @v4;
+--echo # A column cannot change its dimension, even when empty
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t2 MODIFY v BVECTOR(4);
+DELETE FROM t2;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t2 MODIFY v BVECTOR(4);
+--echo # The table again, with BVECTOR(4)
+DROP TABLE t2;
+CREATE TABLE t2 (id INT PRIMARY KEY, v BVECTOR(4));
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+EXECUTE ins USING @id, @v;
+EXECUTE ins USING @id, @v4;
+EXECUTE sel USING @v4;
+DEALLOCATE PREPARE ins;
+DEALLOCATE PREPARE sel;
+DROP TABLE t2, t4;
+
+--echo #
+--echo # A value whose dimension is known only when it runs, from an expression
+--echo #
+--echo # The client gets its binary form, longer than the type's base text length
+SELECT BVECTOR::from_binary(REPEAT(0x41424344, 4)) AS v;
+--echo # A function or a column of a known dimension does not take it, as for
+--echo # TVECTOR
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT BVECTOR::to_string(BVECTOR::from_binary(REPEAT(0x0000803F, 3))) AS v;
+CREATE TABLE t3 (id INT PRIMARY KEY, v BVECTOR(3));
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO t3 VALUES (1, BVECTOR::from_binary(REPEAT(0x0000803F, 3)));
+DROP TABLE t3;
+
+--echo #
+--echo # Large values
+--echo #
+CREATE TABLE big (id INT PRIMARY KEY, v BVECTOR(16000));
+--echo # A string expression, even a binary one, needs an explicit conversion
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO big VALUES (1, REPEAT(0x0000803F, 16000));
+SET @v = REPEAT(0x0000803F, 16000);
+INSERT INTO big VALUES (1, @v);
+SELECT LENGTH(BVECTOR::to_binary(v)) AS len,
+       BVECTOR::to_binary(v) = @v AS same,
+       LENGTH(BVECTOR::to_string(v)) AS text_len,
+       LEFT(BVECTOR::to_string(v), 12) AS text_start,
+       bvector_l2(v, v) AS d
+FROM big;
+SET @v = REPEAT(0x0000803F, 15999);
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+INSERT INTO big VALUES (2, @v);
+SET @v = REPEAT(0x0000803F, 16001);
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+INSERT INTO big VALUES (2, @v);
+SET @v = NULL;
+DROP TABLE big;
+--echo # The largest dimension, 65532 bytes, does not fit in a row
+--error ER_TOO_BIG_ROWSIZE
+CREATE TABLE big (id INT PRIMARY KEY, v BVECTOR(16383));
+
+UNINSTALL EXTENSION vsql_binary_type_test;

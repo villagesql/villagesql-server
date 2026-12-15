@@ -89,6 +89,7 @@
 #include "string_with_len.h"
 #include "template_utils.h"  // pointer_cast
 #include "typelib.h"
+#include "villagesql/types/type_decoder.h"
 #include "villagesql/types/util.h"
 
 namespace dd {
@@ -10645,6 +10646,14 @@ const char *get_field_name_or_expression(THD *thd, const Field *field) {
   }
 
   return field->field_name;
+}
+
+const CHARSET_INFO *Field::charset_for_protocol() const {
+  // VillageSQL: a custom type goes to a client in its primary form.
+  if (has_type_context()) {
+    return villagesql::PrimaryFormCharset(*get_type_context());
+  }
+  return binary() ? &my_charset_bin : charset();
 }
 
 String *Field::val_external_str(String *buf) const {
