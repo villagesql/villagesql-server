@@ -2599,10 +2599,7 @@ class Item : public Parse_tree_node {
     For backward compatibility, to make numeric
     data types return "binary" charset in client-side metadata.
   */
-  virtual const CHARSET_INFO *charset_for_protocol() {
-    return result_type() == STRING_RESULT ? collation.collation
-                                          : &my_charset_bin;
-  }
+  virtual const CHARSET_INFO *charset_for_protocol();
 
   /**
     Traverses a tree of Items in prefix and/or postfix order.
