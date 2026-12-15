@@ -1,11 +1,10 @@
-# Issue #1559: a routine that was called and then dropped stays in the
-# session's routine cache until its next lookup, and the cached copy kept
-# references to the extension's functions, so UNINSTALL EXTENSION reported
-# them as in use. UNINSTALL now clears the session's own routine caches
-# before it checks for uses.
+# A routine that was called and then dropped stays in the session's routine
+# cache until its next lookup, with references to the extension's functions.
+# UNINSTALL EXTENSION clears the session's own routine caches before it
+# checks for uses, so those references don't block it.
 
 --echo #
---echo # Case 1: the reproducer from #1559 (DROP DATABASE of a called routine).
+--echo # Case 1: DROP DATABASE of a called routine.
 --echo #
 
 INSTALL EXTENSION vsql_complex;
@@ -44,3 +43,15 @@ INSTALL EXTENSION vsql_complex;
 CALL p3();
 DROP PROCEDURE p3;
 UNINSTALL EXTENSION vsql_complex;
+
+--echo #
+--echo # Case 4: UNINSTALL EXTENSION run from inside a procedure. The caches are
+--echo # not cleared there, so the procedure being executed is not freed.
+--echo #
+
+INSTALL EXTENSION vsql_complex;
+CREATE PROCEDURE u() UNINSTALL EXTENSION vsql_complex;
+CALL u();
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS
+  WHERE EXTENSION_NAME = 'vsql_complex';
+DROP PROCEDURE u;

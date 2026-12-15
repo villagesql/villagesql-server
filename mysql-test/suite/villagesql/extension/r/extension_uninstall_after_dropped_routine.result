@@ -1,5 +1,5 @@
 #
-# Case 1: the reproducer from #1559 (DROP DATABASE of a called routine).
+# Case 1: DROP DATABASE of a called routine.
 #
 INSTALL EXTENSION vsql_complex;
 CREATE DATABASE d1;
@@ -43,3 +43,15 @@ r
 5
 DROP PROCEDURE p3;
 UNINSTALL EXTENSION vsql_complex;
+#
+# Case 4: UNINSTALL EXTENSION run from inside a procedure. The caches are
+# not cleared there, so the procedure being executed is not freed.
+#
+INSTALL EXTENSION vsql_complex;
+CREATE PROCEDURE u() UNINSTALL EXTENSION vsql_complex;
+CALL u();
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE EXTENSION_NAME = 'vsql_complex';
+COUNT(*)
+0
+DROP PROCEDURE u;

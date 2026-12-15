@@ -978,13 +978,13 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
   }
   DEBUG_SYNC_C("uninstall_after_extension_lock");
 
-  // A routine in this session's routine cache keeps references to the
-  // extension's functions and types even after the routine was dropped (for
-  // example by DROP DATABASE): the cache removes an obsolete routine only at
-  // the next lookup of that routine. Such references would make the checks
-  // below report the extension as in use. Clear this session's routine caches
-  // first; they are refilled on the next CALL. Not when running inside a
-  // routine, where clearing would free the routine being executed.
+  // A cached routine keeps references to the extension's functions and types
+  // until its next lookup, even after it was dropped, and those references
+  // would fail the in-use checks below. Clear this session's routine caches;
+  // they refill on the next CALL. Skip this inside a routine, where clearing
+  // would free the routine being executed.
+  // TODO(villagesql-general): Other sessions' cached routines still block
+  // UNINSTALL until those sessions look the routine up again or disconnect.
   if (thd->sp_runtime_ctx == nullptr) {
     sp_cache_clear(&thd->sp_proc_cache);
     sp_cache_clear(&thd->sp_func_cache);
