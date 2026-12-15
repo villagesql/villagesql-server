@@ -1037,13 +1037,17 @@ class Field {
   // types always decode binary data to a new string (never returning existing
   // string data), so the two-buffer optimization doesn't apply.
   String *val_external_str(String *buf) const;
+  // VillageSQL: the value at new_ptr is not NULL. The null flag belongs to the
+  // record the field reads, not to the value at new_ptr, so it is not checked.
   String *val_external_str(String *str, uchar *new_ptr) {
     uchar *old_ptr = ptr;
     ptr = new_ptr;
-    String *result = val_external_str(str);
+    String *result = decode_external_str(str);
     ptr = old_ptr;
     return result;
   }
+  // VillageSQL: decodes the value at ptr without checking the null flag.
+  String *decode_external_str(String *buf) const;
   String *val_int_as_str(String *val_buffer, bool unsigned_flag) const;
   /*
    str_needs_quotes() returns true if the value returned by val_str() needs
