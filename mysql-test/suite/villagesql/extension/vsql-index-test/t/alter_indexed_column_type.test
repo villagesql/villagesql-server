@@ -48,6 +48,28 @@ ALTER TABLE t2 DROP INDEX idx_a, MODIFY a VARBINARY(16);
 SHOW CREATE TABLE t2;
 DROP TABLE t2;
 
+--echo # An index added in the same statement checks the column as changed
+CREATE TABLE t4 (id INT PRIMARY KEY, a dummy_type_vector);
+INSERT INTO t4 VALUES (1, '[1,2,3,4]');
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t4 ADD INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw),
+  MODIFY a VARBINARY(16);
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t4 ADD INDEX idx_a (a dummy_profile_hnsw_l2)
+  USING EXTENDED(dummy_index_hnsw), MODIFY a VARBINARY(16);
+DELETE FROM t4;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t4 ADD INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw),
+  MODIFY a VARBINARY(16);
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t4 ADD INDEX idx_a (a dummy_profile_hnsw_l2)
+  USING EXTENDED(dummy_index_hnsw), MODIFY a VARBINARY(16);
+SHOW CREATE TABLE t4;
+ALTER TABLE t4 ADD INDEX idx_b (b) USING EXTENDED(dummy_index_hnsw),
+  CHANGE a b dummy_type_vector;
+SHOW CREATE TABLE t4;
+DROP TABLE t4;
+
 --echo # --- A custom type with column storage ---
 CREATE TABLE t3 (id INT PRIMARY KEY, a ext_index_wide_blob,
   INDEX idx_a (a ext_index_default) USING EXTENDED(ext_index));
