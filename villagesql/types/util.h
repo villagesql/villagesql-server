@@ -394,6 +394,11 @@ inline std::optional<size_t> TryComputeHash(const T &obj, const uchar *data,
 // Returns false on success, true on error (my_error already called if needed)
 extern bool InjectAndEncodeCustomType(Item *item, const TypeContext &tc);
 
+// Give an item the custom type of the value it holds, nullptr for none. An
+// item with a custom type has the field type and width of the type's backing
+// field.
+extern void SetItemCustomType(Item *item, const TypeContext *tc);
+
 // Append the text form of a value encoded by InjectAndEncodeCustomType, quoted
 // and escaped so the printed query parses back to the same value.
 extern void PrintEncodedLiteral(const TypeContext &tc, const String &encoded,
