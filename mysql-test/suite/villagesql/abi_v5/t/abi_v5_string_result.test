@@ -1,0 +1,31 @@
+# A protocol 5 extension built against the stable SDK has its STRING result's
+# bytes passed through, valid utf8mb4 or not, as it did when it was built.
+#
+# Requires: cmake in PATH, C++ compiler in PATH
+
+--let $veb_dir = `SELECT @@veb_dir`
+--let $test_dir = $MYSQLTEST_VARDIR/tmp/abi_v5_string_result
+
+--exec mkdir -p $MYSQLTEST_VARDIR/tmp
+--source abi_v5_find_sdk.inc
+
+--exec rm -rf $test_dir
+--exec mkdir -p $test_dir/build
+# unset LD_PRELOAD for the sanitizer builds; see abi_v5_bin_compat.test.
+--exec sh -c "unset LD_PRELOAD && stable_sdk=\$(cat $MYSQLTEST_VARDIR/tmp/vsql_stable_sdk.txt) && cmake -S $MYSQL_TEST_DIR/suite/villagesql/abi_v5/std_data/abi_v5_str -B $test_dir/build -DCMAKE_PREFIX_PATH=\$stable_sdk > $test_dir/cmake_out.txt 2>&1"
+--exec sh -c "unset LD_PRELOAD && cmake --build $test_dir/build > $test_dir/make_out.txt 2>&1"
+--exec cp $test_dir/build/abi_v5_str.veb $veb_dir/
+
+INSTALL EXTENSION abi_v5_str;
+SELECT NEGOTIATED_PROTOCOL FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'abi_v5_str';
+
+SELECT HEX(abi_v5_str.bin_to_str(0x41FF)) AS h;
+
+UNINSTALL EXTENSION abi_v5_str;
+
+--exec rm -rf $test_dir
+--exec rm -f $veb_dir/abi_v5_str.veb
+--exec rm -f $MYSQLTEST_VARDIR/tmp/vsql_source_dir.txt
+--exec rm -f $MYSQLTEST_VARDIR/tmp/vsql_stable_sdk.txt
+--exec rm -f $MYSQLTEST_VARDIR/tmp/vsql_dev_sdk_include.txt

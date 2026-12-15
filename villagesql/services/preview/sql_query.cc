@@ -15,7 +15,6 @@
 
 #include "villagesql/services/preview/sql_query.h"
 
-#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -24,14 +23,13 @@
 #include "mysql/service_command.h"
 #include "mysql/service_srv_session.h"
 #include "mysql/strings/m_ctype.h"
-#include "mysql_com.h"
-#include "mysqld_error.h"
 #include "sql/sql_class.h"
 #include "sql/sql_error.h"
 #include "sql/srv_session.h"
 #include "sql_string.h"
 #include "villagesql/include/error.h"
 #include "villagesql/services/preview/thread_worker.h"
+#include "villagesql/types/util.h"
 
 // Full definitions of the opaque ABI types, in the global namespace to match
 // their forward declarations in abi/preview/sql_query.h.
@@ -72,7 +70,6 @@ struct vef_sql_result_t {
 // static_cast from void*.
 struct CtxBase {
   vef_sql_result_t *result{nullptr};
-  bool conversion_failed{false};
 };
 
 // Context for the streaming for_each_row path.
@@ -175,7 +172,7 @@ static int cb_get_null(void *ctx) {
   return 0;
 }
 
-static int copy_result_text(CtxBase *ctx, const char *value, size_t length,
+static int copy_result_text(const char *value, size_t length,
                             const CHARSET_INFO *cs, std::string *out) {
   const auto status = copy_query_result_text(value, length, cs, out);
   if (status == QueryTextStatus::kOk) return 0;
@@ -183,24 +180,8 @@ static int copy_result_text(CtxBase *ctx, const char *value, size_t length,
   // The server stops the query when a callback fails, and expects the error in
   // its diagnostics area. It then reports the error through cb_handle_error.
   // An allocation failure has already been reported by the allocator.
-  ctx->conversion_failed = true;
-  if (status == QueryTextStatus::kInvalid) {
-    // As MySQL does for this error, show up to 3 bytes from the first invalid
-    // one. A value that is well formed but has no utf8mb4 equivalent is shown
-    // whole.
-    size_t valid_length = 0;
-    bool length_error = false;
-    if (validate_string(cs, value, length, &valid_length, &length_error)) {
-      char hex[7];
-      octet2hex(
-          hex, value + valid_length,
-          static_cast<unsigned>(std::min<size_t>(length - valid_length, 3)));
-      my_error(ER_INVALID_CHARACTER_STRING, MYF(0), cs->csname, hex);
-    } else {
-      const ErrConvString err(value, length, cs);
-      my_error(ER_INVALID_CHARACTER_STRING, MYF(0), cs->csname, err.ptr());
-    }
-  }
+  if (status == QueryTextStatus::kInvalid)
+    ReportInvalidCharacterString(cs, value, length);
   return 1;
 }
 
@@ -209,8 +190,7 @@ static int cb_get_string(void *ctx, const char *value, size_t length,
   auto *c = static_cast<ExecCtx *>(ctx);
   auto &row = c->result->rows.back();
   if (c->col_idx < row.size()) {
-    if (copy_result_text(c, value, length, cs, &row[c->col_idx].value))
-      return 1;
+    if (copy_result_text(value, length, cs, &row[c->col_idx].value)) return 1;
     row[c->col_idx].is_null = false;
     ++c->col_idx;
   }
@@ -375,8 +355,7 @@ static int fe_get_string(void *ctx, const char *value, size_t length,
                          const CHARSET_INFO *cs) {
   auto *c = static_cast<ForEachCtx *>(ctx);
   if (c->col_idx < c->num_columns) {
-    if (copy_result_text(c, value, length, cs, &c->values[c->col_idx]))
-      return 1;
+    if (copy_result_text(value, length, cs, &c->values[c->col_idx])) return 1;
     c->is_null[c->col_idx] = false;
     ++c->col_idx;
   }
@@ -496,7 +475,8 @@ static vef_sql_result_t *sql_execute(vef_sql_session_t *session,
                               &my_charset_utf8mb4_general_ci, &kCallbacks,
                               CS_TEXT_REPRESENTATION, &ctx);
 
-  if (ctx.conversion_failed) result->rows.clear();
+  // A failed query returns no rows, only the error.
+  if (result->has_error) result->rows.clear();
   collect_warnings(session->handle->thd, result.get());
 
   return result.release();

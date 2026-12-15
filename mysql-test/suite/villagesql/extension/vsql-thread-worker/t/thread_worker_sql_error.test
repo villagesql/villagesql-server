@@ -5,6 +5,8 @@
 # - A failed query via SQL_FOR_EACH does the same.
 # - A successful query that produces a warning returns the row value in RESULT
 #   and "<errno>:<message>; ..." in WARNING.
+# - A query that fails partway: execute returns no rows, and for_each has
+#   already delivered the rows before the error.
 
 INSTALL EXTENSION vsql_thread_worker_test;
 
@@ -17,6 +19,12 @@ SET GLOBAL vsql_thread_worker_test.listener_enabled = ON;
 --exec $tw_pl "SQL_EXECUTE SELECT CAST('abc' AS UNSIGNED)"
 
 --exec $tw_pl "SQL_FOR_EACH SELECT * FROM test.no_such_table_xyz"
+
+CREATE TABLE json_rows (id INT, doc TEXT);
+INSERT INTO json_rows VALUES (1, '{"a": 1}'), (2, 'not json'), (3, '{"a": 3}');
+--exec $tw_pl "SQL_EXECUTE_HEX SELECT JSON_EXTRACT(doc, '$.a') FROM test.json_rows ORDER BY id"
+--exec $tw_pl "SQL_FOR_EACH_HEX SELECT JSON_EXTRACT(doc, '$.a') FROM test.json_rows ORDER BY id"
+DROP TABLE json_rows;
 
 SET GLOBAL vsql_thread_worker_test.listener_enabled = OFF;
 
