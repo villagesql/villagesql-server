@@ -978,12 +978,14 @@ static vef_storage_col_data_t to_col_data(const dfield_t *field) {
 }
 
 // Extracts the key and primary key columns of an index entry for the
-// extension. Sets *is_key_null to true if all the key columns are NULL.
+// extension. Sets *is_key_null to true if all the key columns are NULL, and
+// *has_empty_ref to true if any key column is an extended column with an empty
+// column reference.
 static void get_entry_columns(
     const dict_index_t *index, const dtuple_t *entry,
     std::array<vef_storage_col_data_t, MAX_REF_PARTS> &key_columns,
     std::array<vef_storage_col_data_t, MAX_REF_PARTS> &pkey_columns,
-    bool *is_key_null) {
+    bool *is_key_null, bool *has_empty_ref) {
   Custom_index *custom_index = index->custom_index;
   const auto &intf = custom_index->interface();
   const vef_index_ctx_t *index_ctx = custom_index->index_ctx();
@@ -1022,10 +1024,18 @@ static void get_entry_columns(
   }
 
   *is_key_null = true;
+  *has_empty_ref = false;
   for (uint32_t i = 0; i < num_key_columns; i++) {
-    key_columns[i] = to_col_data(dtuple_get_nth_field(entry, i));
-    if (key_columns[i].data != nullptr) {
-      *is_key_null = false;
+    dfield_t *dfield = dtuple_get_nth_field(entry, i);
+    key_columns[i] = to_col_data(dfield);
+    if (dfield_is_null(dfield)) {
+      continue;
+    }
+    *is_key_null = false;
+    // An extended column whose value was never stored has an empty reference.
+    if (dfield->is_extended() &&
+        dfield->get_extended_ref() == Custom_column::EMPTY_REF) {
+      *has_empty_ref = true;
     }
   }
 }
@@ -1054,12 +1064,15 @@ dberr_t Custom_index::insert(dict_index_t *index, trx_id_t trx_id,
   std::array<vef_storage_col_data_t, MAX_REF_PARTS> key_columns;
   std::array<vef_storage_col_data_t, MAX_REF_PARTS> pkey_columns{};
   bool is_key_null = false;
-  get_entry_columns(index, entry, key_columns, pkey_columns, &is_key_null);
+  bool has_empty_ref = false;
+  get_entry_columns(index, entry, key_columns, pkey_columns, &is_key_null,
+                    &has_empty_ref);
+  ut_ad(!has_empty_ref);
 
   // NULL keys are not inserted into the custom index, or into the mapping
   // B-tree when the index needs one. For example, an HNSW index neither indexes
   // nor returns NULL values.
-  if (is_key_null && index->has_mapping_btree()) {
+  if (has_empty_ref || (is_key_null && index->has_mapping_btree())) {
     *skip_index = true;
     return DB_SUCCESS;
   }
@@ -1259,19 +1272,25 @@ dberr_t Custom_index::mark_delete(dict_index_t *index, trx_id_t trx_id,
   std::array<vef_storage_col_data_t, MAX_REF_PARTS> key_columns;
   std::array<vef_storage_col_data_t, MAX_REF_PARTS> pkey_columns{};
   bool is_key_null = false;
-  get_entry_columns(index, entry, key_columns, pkey_columns, &is_key_null);
+  bool has_empty_ref = false;
+  get_entry_columns(index, entry, key_columns, pkey_columns, &is_key_null,
+                    &has_empty_ref);
+  ut_ad(!has_empty_ref);
 
   // NULL keys are not inserted into the mapping B-tree or the index. If the
   // entry reference is needed, it is only known after the mapping B-tree
   // lookup.
   if (index->has_mapping_btree()) {
-    if (is_key_null) {
+    if (has_empty_ref || is_key_null) {
       *skip_index = true;
       return DB_SUCCESS;
     }
     if (needs_mapping_key(index) && key_ref == EMPTY_KEY_REF) {
       return DB_SUCCESS;
     }
+  } else if (has_empty_ref) {
+    *skip_index = true;
+    return DB_SUCCESS;
   }
 
   char error_msg[ERROR_MSG_SIZE] = {};
@@ -1436,10 +1455,13 @@ dberr_t Custom_index::purge(dict_index_t *index, purge_node_t *node,
   std::array<vef_storage_col_data_t, MAX_REF_PARTS> key_columns;
   std::array<vef_storage_col_data_t, MAX_REF_PARTS> pkey_columns{};
   bool is_key_null = false;
-  get_entry_columns(index, entry, key_columns, pkey_columns, &is_key_null);
+  bool has_empty_ref = false;
+  get_entry_columns(index, entry, key_columns, pkey_columns, &is_key_null,
+                    &has_empty_ref);
+  ut_ad(!has_empty_ref);
 
   // NULL keys are not inserted into the mapping B-tree or the index.
-  if (index->has_mapping_btree() && is_key_null) {
+  if (has_empty_ref || (index->has_mapping_btree() && is_key_null)) {
     *skip_index = true;
     return DB_SUCCESS;
   }
@@ -1528,10 +1550,13 @@ dberr_t Custom_index::rollback(dict_index_t *index, trx_id_t trx_id,
   std::array<vef_storage_col_data_t, MAX_REF_PARTS> key_columns;
   std::array<vef_storage_col_data_t, MAX_REF_PARTS> pkey_columns{};
   bool is_key_null = false;
-  get_entry_columns(index, entry, key_columns, pkey_columns, &is_key_null);
+  bool has_empty_ref = false;
+  get_entry_columns(index, entry, key_columns, pkey_columns, &is_key_null,
+                    &has_empty_ref);
+  ut_ad(!has_empty_ref || op == Rollback_op::REMOVE_INSERTED);
 
   // NULL keys are not inserted into the mapping B-tree or the index.
-  if (index->has_mapping_btree() && is_key_null) {
+  if (has_empty_ref || (index->has_mapping_btree() && is_key_null)) {
     *skip_index = true;
     return DB_SUCCESS;
   }

@@ -1,0 +1,62 @@
+# KNN-41: recovery must roll back an insert that was killed before its column
+# store write.
+#
+# row_ins_clust_index_entry_low commits the mtr that inserts the clustered
+# record, and only then Custom_column::insert stores each value and writes its
+# reference into the record. A kill in between leaves the record on disk with an
+# empty column reference. The secondary index entry was never inserted, as
+# those come after the column values.
+#
+# Undo of the insert removes the custom index entry first. For an index without
+# a mapping B-tree (kvec_l2) Custom_index::rollback calls the extension's purge,
+# which asks for the column reference of the row, and the empty reference is an
+# error. Recovery then asserts in row0undo.cc.
+#
+# The INSERT parks at villagesql_ins_clust_before_column_insert. A committed
+# write from another connection flushes the redo log, so the clustered record
+# of the parked insert is durable. The server is then killed and restarted.
+#
+# Expected: recovery rolls back the insert and the row is gone.
+
+--source include/have_debug.inc
+--source include/have_debug_sync.inc
+--source include/not_valgrind.inc
+--source include/not_crashrep.inc
+
+# Start from a freshly restarted server so that the kill does not discard
+# information accumulated by preceding tests sharing this mysqld.
+--source include/restart_mysqld.inc
+
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t VALUES (1, '[1,0,0,0]');
+
+--echo # The insert stops after its clustered record is in the page, before
+--echo # the column value is stored
+--connect (con1,localhost,root,,test)
+SET DEBUG_SYNC = 'villagesql_ins_clust_before_column_insert SIGNAL parked WAIT_FOR go';
+--send INSERT INTO t VALUES (2, '[2,0,0,0]')
+
+--connection default
+SET DEBUG_SYNC = 'now WAIT_FOR parked';
+
+--echo # A committed write flushes the redo log, including the clustered record
+--echo # of the parked insert
+INSERT INTO t VALUES (3, '[3,0,0,0]');
+
+--echo # Kill the server with the insert still parked
+--source include/kill_mysqld.inc
+--disconnect con1
+
+--source include/start_mysqld.inc
+
+--echo # Recovery rolled the insert back: only the committed rows are left
+SELECT id FROM t ORDER BY id;
+
+--echo # The rolled back primary key can be inserted again
+INSERT INTO t VALUES (2, '[2,0,0,0]');
+SELECT id FROM t ORDER BY id;
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
