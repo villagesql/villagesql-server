@@ -200,10 +200,13 @@ class TypeParamsCache {
     const unsigned int token =
         detail::server_passes_type_params_token ? raw.token : 0;
     if (token != 0) {
-      const Node *n =
-          token_slots_[token % kTokenSlotCount].load(std::memory_order_acquire);
-      if (n != nullptr && n->token.load(std::memory_order_relaxed) == token) {
-        return n->value;
+      for (size_t i = 0; i < kTokenProbeCount; ++i) {
+        const Node *n = token_slots_[(token + i) % kTokenSlotCount].load(
+            std::memory_order_acquire);
+        // Slots are filled in probe order and never emptied, so an empty
+        // slot ends the probe.
+        if (n == nullptr) break;
+        if (n->token.load(std::memory_order_relaxed) == token) return n->value;
       }
     }
     const Node *node = lookup_raw(raw);
@@ -258,23 +261,35 @@ class TypeParamsCache {
   // promises that equal tokens mean equal parameters.
   //
   // A slot is written once and then kept until the cache is destroyed, so
-  // that calls on many cores only ever read it. If a second token maps to a
-  // filled slot, that token is looked up from its strings on every call,
-  // which is what happened for every call before tokens. The server numbers
-  // parameter strings 1, 2, 3, ... across all types, so that takes more
-  // distinct parameter strings in one server than there are slots.
+  // that calls on many cores only ever read it. A token whose slot is taken
+  // tries the next kTokenProbeCount - 1 slots. Tokens are numbered across all
+  // types and extensions, so two parameter sets of one extension share a slot
+  // more often than the slot count suggests; the probe keeps that from
+  // sending one of them to the strings. A token that finds all its slots
+  // taken is looked up from its strings on every call, which is what
+  // happened for every call before tokens.
   static constexpr size_t kTokenSlotCount = 256;
+  static constexpr size_t kTokenProbeCount = 4;
   std::array<std::atomic<const Node *>, kTokenSlotCount> token_slots_{};
 
   void remember_token(unsigned int token, const Node *node) {
-    std::atomic<const Node *> &slot = token_slots_[token % kTokenSlotCount];
-    if (slot.load(std::memory_order_relaxed) != nullptr) return;
-    // The token is stored before the node is published in the slot, so a
-    // reader that finds the node there also sees its token.
-    node->token.store(token, std::memory_order_relaxed);
-    const Node *expected = nullptr;
-    slot.compare_exchange_strong(expected, node, std::memory_order_release,
-                                 std::memory_order_relaxed);
+    for (size_t i = 0; i < kTokenProbeCount; ++i) {
+      std::atomic<const Node *> &slot =
+          token_slots_[(token + i) % kTokenSlotCount];
+      const Node *expected = slot.load(std::memory_order_acquire);
+      if (expected == nullptr) {
+        // The token is stored before the node is published in the slot, so a
+        // reader that finds the node there also sees its token.
+        node->token.store(token, std::memory_order_relaxed);
+        if (slot.compare_exchange_strong(expected, node,
+                                         std::memory_order_release,
+                                         std::memory_order_acquire)) {
+          return;
+        }
+        // Another thread filled the slot first; expected is its node.
+      }
+      if (expected->token.load(std::memory_order_relaxed) == token) return;
+    }
   }
 
   // FNV-1a over the key's bytes. The same hash can be fed piece by piece from

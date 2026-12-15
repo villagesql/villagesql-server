@@ -382,7 +382,7 @@ TEST_F(TypeParamsCacheRawTest, TokenAndStringsReachTheSameEntry) {
 }
 
 // Two tokens that map to the same slot: the first keeps the slot, the second
-// is found from its strings on every call. Both get their own entry.
+// takes the next one. Both get their own entry.
 TEST_F(TypeParamsCacheRawTest, TokensThatShareASlotStayDistinct) {
   const ScopedServerPassesToken server_passes_token(true);
   const char *keys[] = {"max_size"};
@@ -400,6 +400,40 @@ TEST_F(TypeParamsCacheRawTest, TokensThatShareASlotStayDistinct) {
     EXPECT_EQ(&b, &Get(Raw(keys, values_b, 1, token_b)));
   }
   EXPECT_EQ(parses_, 2);
+}
+
+// Tokens that share a slot are found by number while the probe has room: the
+// later one does not read the strings. Beyond the probe, a token is found from
+// its strings. Every token keeps its own entry.
+TEST_F(TypeParamsCacheRawTest, TokensThatShareASlotAreFoundByNumber) {
+  const ScopedServerPassesToken server_passes_token(true);
+  const char *keys[] = {"max_size"};
+  // More tokens on one slot than the probe covers. Their differences are
+  // multiples of every power of two up to 2^20, so they share a slot for any
+  // slot count the cache is likely to use, and the probe has to reach past it.
+  static constexpr int kTokens = 8;
+  std::string value_text[kTokens];
+  const char *values[kTokens][1];
+  unsigned tokens[kTokens];
+  const CacheTestParams *entries[kTokens];
+  for (int i = 0; i < kTokens; ++i) {
+    value_text[i] = std::to_string(15 + i);
+    values[i][0] = value_text[i].c_str();
+    tokens[i] = 3 + (static_cast<unsigned>(i) << 20);
+    entries[i] = &Get(Raw(keys, values[i], 1, tokens[i]));
+  }
+  EXPECT_EQ(parses_, kTokens);
+  for (int i = 0; i < kTokens; ++i) {
+    for (int j = 0; j < i; ++j) EXPECT_NE(entries[i], entries[j]);
+    // From the strings: always the same entry.
+    EXPECT_EQ(entries[i], &Get(Raw(keys, values[i], 1, tokens[i])));
+  }
+  // The first tokens fit in the probe and are found without the strings.
+  // How many fit is the cache's business; at least two must, or the probe
+  // does nothing.
+  EXPECT_EQ(entries[0], &Get(Raw(nullptr, nullptr, 1, tokens[0])));
+  EXPECT_EQ(entries[1], &Get(Raw(nullptr, nullptr, 1, tokens[1])));
+  EXPECT_EQ(parses_, kTokens);
 }
 
 // A server before VEF_PROTOCOL_6 leaves the token's bytes unset. Whatever is
