@@ -1,0 +1,41 @@
+CREATE TABLE t (id INT PRIMARY KEY, v vsql_complex.COMPLEX);
+INSERT INTO t VALUES (1, '(1.0, 2.0)'), (2, '(2.0, 3.0)');
+CREATE VIEW v1 AS SELECT 1 AS a;
+CREATE PROCEDURE inner_p(b INT)
+BEGIN
+IF b = 1 THEN
+SELECT vsql_complex.complex_real(vsql_complex.complex_sum(v)) AS re FROM t;
+ELSEIF b = 2 THEN
+SELECT vsql_complex.complex_imag(vsql_complex.complex_sum(v)) AS im FROM t;
+ELSE
+SELECT complex_imag(complex_sum(v)) AS im_unqualified FROM t;
+END IF;
+END//
+CREATE PROCEDURE outer_p(b INT)
+BEGIN
+DO GET_LOCK('l', 60);
+DO RELEASE_LOCK('l');
+CALL inner_p(b);
+END//
+SELECT GET_LOCK('l', 60);
+GET_LOCK('l', 60)
+1
+# con1: outer_p is loaded now and waits; inner_p is loaded after the view DDL
+CALL outer_p(1);
+CREATE OR REPLACE VIEW v1 AS SELECT 2 AS a;
+SELECT RELEASE_LOCK('l');
+RELEASE_LOCK('l')
+1
+re
+3
+# con1: outer_p is obsolete and is freed; inner_p stays cached
+CALL outer_p(3);
+im_unqualified
+5
+CALL outer_p(2);
+im
+5
+DROP PROCEDURE outer_p;
+DROP PROCEDURE inner_p;
+DROP VIEW v1;
+DROP TABLE t;
