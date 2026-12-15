@@ -68,7 +68,7 @@ not specific to them. Scope says where an issue is:
 | KNN-42 | A READ UNCOMMITTED scan into the record buffer asserts on a row whose column store value is not written yet | Column store | 🔴 open | (villagesql/extension/vsql-knn-index-test knn_read_uncommitted_record_buffer, on tomas/knn-review-on-deb23-main) |
 | KNN-44 | An insert that reuses a delete-marked record never frees the old column store value | Column store | 🔴 open, fix on tomas/knn-review-on-deb23-main | (villagesql/extension/vsql-storage-test storage_reuse_old_value, on tomas/knn-review-on-deb23-main) |
 | KNN-45 | Purge run again after a restart asserts on the mapping B-tree record of a row that reused the column reference (index without an entry reference) | Custom index | 🔴 open, fix on tomas/knn-review-on-deb23-main | (delete/purge_again_after_restart, on tomas/knn-review-on-deb23-main) |
-| KNN-46 | A crash between the custom index insert and its mapping B-tree insert leaves an entry whose value rollback frees | Custom index | 🔴 open | rollback/hnsw_crash_before_mapping_insert (needs the debug point villagesql_crash_after_custom_index_insert, uncommitted on tomas/knn-review-on-deb23-main) |
+| KNN-46 | A crash between the custom index insert and its mapping B-tree insert leaves an entry whose value rollback frees | Custom index | 🔴 open | (rollback/hnsw_crash_before_mapping_insert, with the debug point villagesql_crash_after_custom_index_insert, on tomas/knn-review-on-deb23-main) |
 
 ## Not implemented yet
 
