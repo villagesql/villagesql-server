@@ -170,3 +170,21 @@ include reachable from a VillageSQL test does scale, so check first whether the
 test lowered `$shutdown_server_timeout`; otherwise the shutdown really is
 exceeding six minutes and that is the thing to investigate. Do not suppress the
 Valgrind report.
+
+## 4. Testing a stable protocol's behavior
+
+A stable protocol keeps its behavior on every later server (see
+`villagesql/sdk/API_ABI.md`). To test that, build an extension against that
+protocol's frozen snapshot:
+
+- Put a small extension under
+  `mysql-test/suite/villagesql/abi_v{N}/std_data/<name>/`, and build it against
+  `stable_sdk/v{N}` in its own test. `abi_v5_string_result.test` is the
+  pattern: it finds the snapshot with `abi_v5_find_sdk.inc`, builds
+  `abi_v5/std_data/abi_v5_str`, and checks `NEGOTIATED_PROTOCOL` before testing
+  the behavior.
+- Don't add to `stable_sdk/v{N}/test_extension` or to the shared
+  `abi_v{N}_test_logic.inc`. The snapshot is frozen, and the shared logic
+  checks what every build of that protocol must do.
+- Extensions built with `include/villagesql/create_extension_sdk.inc` use the
+  development SDK, so they test the protocol in development, not a stable one.

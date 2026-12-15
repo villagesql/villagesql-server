@@ -46,6 +46,12 @@ the SDK documentation in the same change:
 - Update `villagesql/sdk/API_ABI.md` when the API/ABI contract or its evolution
   rules change, and the relevant `README.md` files under
   `villagesql/sdk/include/villagesql/` (`abi/`, `preview/`).
+- Never edit anything under `villagesql/stable_sdk/`, its test extensions
+  included.
+- A stable protocol's behavior is frozen. Gate a new check or a stricter rule
+  on the protocol in development, and test that a stable protocol keeps its
+  old behavior with an extension built against `stable_sdk/v{N}` (see
+  `villagesql/sdk/API_ABI.md` and `Docs/WRITING_MTR_TESTS.md`).
 
 ## Key Development Commands
 
