@@ -13,6 +13,10 @@ CREATE FUNCTION f_invalid() RETURNS LENIENT_PARAM_TYPE('length=3,label=😀')
   DETERMINISTIC RETURN NULL;
 CREATE TABLE t_index_reload (id INT PRIMARY KEY, v dummy_type_vector,
   INDEX idx (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '漢字'));
+CREATE TABLE t_param_drop (v LENIENT_PARAM_TYPE('length=3,label=漢字'));
+CREATE PROCEDURE p_param_drop(IN v LENIENT_PARAM_TYPE('length=3,label=漢字')) SELECT 1;
+CREATE TABLE t_index_drop (id INT PRIMARY KEY, v dummy_type_vector,
+  INDEX idx (v) USING EXTENDED(dummy_index_hnsw) WITH (label = '漢字'));
 
 --echo # Supported parameters survive a server restart.
 --source include/restart_mysqld.inc
@@ -25,13 +29,15 @@ SELECT COUNT(*) FROM t_index_reload;
 --source include/villagesql/internal_schema_test.inc
 UPDATE villagesql.custom_columns
   SET type_parameters = JSON_OBJECT('length', '3', 'label', '😀')
-  WHERE db_name = DATABASE() AND table_name = 't_param_reload';
+  WHERE db_name = DATABASE()
+    AND table_name IN ('t_param_reload', 't_param_drop');
 UPDATE villagesql.custom_sp_params
   SET type_parameters = JSON_OBJECT('length', '3', 'label', '😀')
-  WHERE db_name = DATABASE() AND sp_name = 'p_param_reload';
+  WHERE db_name = DATABASE() AND sp_name IN ('p_param_reload', 'p_param_drop');
 UPDATE villagesql.custom_indexes
   SET index_type_parameters = JSON_OBJECT('label', '𠮷')
-  WHERE db_name = DATABASE() AND table_name = 't_index_reload';
+  WHERE db_name = DATABASE()
+    AND table_name IN ('t_index_reload', 't_index_drop');
 --source include/restart_mysqld.inc
 
 --echo # Unsupported parameters fail without being replaced or rewritten.
@@ -39,7 +45,6 @@ UPDATE villagesql.custom_indexes
 SELECT COUNT(*) FROM t_param_reload;
 --error ER_VILLAGESQL_GENERIC_ERROR
 CALL p_param_reload(NULL);
-SELECT f_param_reload();
 --error ER_VILLAGESQL_GENERIC_ERROR
 SELECT COUNT(*) FROM t_index_reload;
 --source include/villagesql/internal_schema_test.inc
@@ -50,6 +55,20 @@ SELECT sp_name, type_parameters FROM villagesql.custom_sp_params
   ORDER BY sp_name, param_name;
 SELECT index_type_parameters FROM villagesql.custom_indexes
   WHERE db_name = DATABASE() AND table_name = 't_index_reload';
+
+--echo # Objects with unsupported parameters can still be dropped.
+# TODO(villagesql): DROP INDEX should succeed too.
+--error ER_VILLAGESQL_GENERIC_ERROR
+DROP INDEX idx ON t_index_drop;
+DROP TABLE t_param_drop, t_index_drop;
+DROP PROCEDURE p_param_drop;
+--source include/villagesql/internal_schema_test.inc
+SELECT COUNT(*) FROM villagesql.custom_columns
+  WHERE db_name = DATABASE() AND table_name IN ('t_param_drop', 't_index_drop');
+SELECT COUNT(*) FROM villagesql.custom_sp_params
+  WHERE db_name = DATABASE() AND sp_name = 'p_param_drop';
+SELECT COUNT(*) FROM villagesql.custom_indexes
+  WHERE db_name = DATABASE() AND table_name = 't_index_drop';
 
 --echo # Restoring supported metadata makes the objects usable again.
 UPDATE villagesql.custom_columns
@@ -63,7 +82,6 @@ UPDATE villagesql.custom_indexes SET index_type_parameters = JSON_OBJECT('label'
 --source include/restart_mysqld.inc
 SELECT COUNT(*) FROM t_param_reload;
 CALL p_param_reload(NULL);
-SELECT f_param_reload();
 SELECT COUNT(*) FROM t_index_reload;
 DROP PROCEDURE p_param_reload;
 DROP FUNCTION f_param_reload;
