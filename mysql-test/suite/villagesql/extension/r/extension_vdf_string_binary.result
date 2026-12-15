@@ -127,6 +127,7 @@ name	return_type	params
 bin_const	STRING	["BINARY"]
 bin_echo	BINARY	["BINARY"]
 bin_hex	STRING	["BINARY"]
+bin_to_str	STRING	["BINARY"]
 int_const	INT	["INT"]
 int_echo	INT	["INT"]
 str_concat	STRING	["STRING", "STRING"]
@@ -211,6 +212,34 @@ SELECT * FROM text8_widths;
 ascii	accented	hooked
 6100000000000000	C3A9000000000000	6100000000000000
 DROP TABLE text8_widths;
+#
+# Test 10: a STRING result must be valid utf8mb4
+#
+# bin_to_str returns its argument's bytes as a STRING result. Bytes that
+# are not valid utf8mb4 fail the statement, showing up to 3 bytes from the
+# first invalid one.
+SELECT vdf_sb.bin_to_str(0xC3A9) AS s, HEX(vdf_sb.bin_to_str(0xC3A9)) AS h,
+CHARSET(vdf_sb.bin_to_str(0xC3A9)) AS cs, vdf_sb.bin_to_str(NULL) AS n;
+s	h	cs	n
+é	C3A9	utf8mb4	NULL
+# latin1 é
+SELECT vdf_sb.bin_to_str(0xE9);
+ERROR HY000: Invalid utf8mb4 character string: 'E9'
+SELECT vdf_sb.bin_to_str(0x41FF4243);
+ERROR HY000: Invalid utf8mb4 character string: 'FF4243'
+# A 4-byte character cut short
+SELECT vdf_sb.bin_to_str(0x41F09F98);
+ERROR HY000: Invalid utf8mb4 character string: 'F09F98'
+# One invalid row fails the statement
+CREATE TABLE result_rows (id INT, b VARBINARY(8));
+INSERT INTO result_rows VALUES (1, 0x61), (2, 0xFF), (3, 0x62);
+SELECT id, vdf_sb.bin_to_str(b) FROM result_rows ORDER BY id;
+ERROR HY000: Invalid utf8mb4 character string: 'FF'
+DROP TABLE result_rows;
+# A BINARY result is not checked
+SELECT HEX(vdf_sb.bin_echo(0xFF)) AS h;
+h
+FF
 #
 # Cleanup
 #

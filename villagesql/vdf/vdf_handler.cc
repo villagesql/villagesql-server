@@ -860,6 +860,13 @@ String *vdf_handler::val_str(String *str, String *save_str,
                   : reinterpret_cast<char *>(result.binary_buf);
       } else {
         res = result.alt_str_buf ? *result.alt_str_buf : result.str_buf;
+        // A STRING result must be utf8mb4. Before VEF_PROTOCOL_6, its bytes
+        // pass through.
+        if (m_udf->vdf_protocol >= VEF_PROTOCOL_6 &&
+            !String(res, result.actual_len, charset).is_valid_string(charset)) {
+          ReportInvalidCharacterString(charset, res, result.actual_len);
+          return nullptr;
+        }
       }
       return result_string(res, result.actual_len, str, save_str, charset);
     }

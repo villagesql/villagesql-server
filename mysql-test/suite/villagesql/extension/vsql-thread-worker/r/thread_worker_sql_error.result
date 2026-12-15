@@ -9,5 +9,14 @@ ERROR:
 RESULT: 
 WARNING: 
 ERROR: 1146:Table 'test.no_such_table_xyz' doesn't exist
+CREATE TABLE json_rows (id INT, doc TEXT);
+INSERT INTO json_rows VALUES (1, '{"a": 1}'), (2, 'not json'), (3, '{"a": 3}');
+RESULT: 
+WARNING: 
+ERROR: 3141:Invalid JSON text in argument 1 to function json_extract: "Invalid value." at position 1.
+RESULT: [1:31]
+WARNING: 
+ERROR: 3141:Invalid JSON text in argument 1 to function json_extract: "Invalid value." at position 1.
+DROP TABLE json_rows;
 SET GLOBAL vsql_thread_worker_test.listener_enabled = OFF;
 UNINSTALL EXTENSION vsql_thread_worker_test;

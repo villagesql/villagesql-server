@@ -21,6 +21,8 @@
 // the constant their bind_and_check_types hook is given: the hook rejects the
 // call with the constant's bytes in hex. TEXT8 stores the bytes its
 // from_string was given, so text8_hex shows what a constant was encoded from.
+// bin_to_str returns its BINARY argument's bytes as a STRING result, valid
+// utf8mb4 or not, so a test can see the server check the result.
 
 #include <villagesql/vsql.h>
 
@@ -70,6 +72,12 @@ void str_concat_impl(StringArg a, StringArg b, StringResult out) {
 void bin_echo_impl(BinaryArg in, BinaryResult out) {
   if (in.is_null()) return out.set_null();
   out.set(in.value());
+}
+
+void bin_to_str_impl(BinaryArg in, StringResult out) {
+  if (in.is_null()) return out.set_null();
+  out.set(std::string_view(reinterpret_cast<const char *>(in.value().data()),
+                           in.value().size()));
 }
 
 void int_echo_impl(IntArg in, IntResult out) {
@@ -149,6 +157,11 @@ VEF_GENERATE_ENTRY_POINTS(make_extension()
                                         .build())
                               .func(make_func<&bin_echo_impl>("bin_echo")
                                         .returns(BINARY)
+                                        .param(BINARY)
+                                        .max_result_length(64)
+                                        .build())
+                              .func(make_func<&bin_to_str_impl>("bin_to_str")
+                                        .returns(STRING)
                                         .param(BINARY)
                                         .max_result_length(64)
                                         .build())
