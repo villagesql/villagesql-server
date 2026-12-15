@@ -7076,7 +7076,9 @@ bool Item_func_get_user_var::resolve_type(THD *thd) {
     // Override collation for all data types
     collation.set(var_entry->collation);
 
-    set_type_context(var_entry->type_context());
+    // VillageSQL: a custom type value takes the field type and width of its
+    // type, not the LONGBLOB set above.
+    villagesql::SetItemCustomType(this, var_entry->type_context());
   } else {
     // Unknown user variable, assign expected type from context.
     null_value = true;

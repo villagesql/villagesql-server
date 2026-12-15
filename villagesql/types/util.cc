@@ -1049,6 +1049,13 @@ void AppendCustomIndexType(const THD *thd, const IndexContext *index_ctx,
   out->append(')');
 }
 
+void SetItemCustomType(Item *item, const TypeContext *tc) {
+  item->set_type_context(tc);
+  if (tc == nullptr) return;
+  item->set_data_type(tc->field_type());
+  item->max_length = static_cast<uint32>(tc->field_buffer_length());
+}
+
 bool InjectAndEncodeCustomType(Item *item, const TypeContext &tc) {
   if (item->has_type_context()) {
     // We already got one, you see?

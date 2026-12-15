@@ -57,11 +57,8 @@ class PT_custom_type : public PT_type {
   PT_custom_type(const POS &pos, THD *thd, const LEX_STRING &type_name,
                  const char *length = nullptr,
                  const TypeContext *type_context = nullptr)
-      : PT_type(pos,
-                (type_context
-                     ? static_cast<enum_field_types>(
-                           type_context->descriptor()->implementation_type())
-                     : MYSQL_TYPE_VARCHAR)),
+      : PT_type(pos, (type_context ? type_context->field_type()
+                                   : MYSQL_TYPE_VARCHAR)),
         type_name(type_name),
         thd(thd),
         type_context(type_context),

@@ -25,6 +25,7 @@
 #include <string_view>
 #include <vector>
 
+#include "field_types.h"
 #include "villagesql/include/error.h"
 #include "villagesql/schema/descriptor/type_descriptor.h"
 #include "villagesql/types/type_op.h"
@@ -330,6 +331,11 @@ class TypeContext {
   int64_t field_buffer_length() const {
     return is_variable_length() ? descriptor_->max_persisted_length()
                                 : persisted_length_;
+  }
+
+  // Field type of the backing field for this type.
+  enum_field_types field_type() const {
+    return static_cast<enum_field_types>(descriptor_->implementation_type());
   }
 
   // Bound type operations. These combine the TypeFunction from the descriptor
