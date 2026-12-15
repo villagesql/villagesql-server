@@ -1,0 +1,72 @@
+CREATE TABLE src (id INT PRIMARY KEY, c COMPLEX, v TVECTOR(3));
+INSERT INTO src VALUES (1, '(1,2)', '[1,2,3]');
+# A value from a function.
+SET @c = vsql_complex.COMPLEX::from_string('(3,4)');
+CREATE TABLE t1 AS SELECT @c AS c;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `c` vsql_complex.COMPLEX DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT c FROM t1;
+c
+(3,4)
+DROP TABLE t1;
+# Values from columns, plain and parameterized.
+SELECT c, v INTO @c, @v FROM src WHERE id = 1;
+CREATE TABLE t1 AS SELECT @c AS c, @v AS v;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `c` vsql_complex.COMPLEX DEFAULT NULL,
+  `v` vsql_tvector.TVECTOR(3) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT c, v FROM t1;
+c	v
+(1,2)	[1,2,3]
+DROP TABLE t1;
+# Through a derived table.
+CREATE TABLE t1 AS SELECT s.c FROM (SELECT @c AS c) s;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `c` vsql_complex.COMPLEX DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT c FROM t1;
+c
+(1,2)
+DROP TABLE t1;
+# A prepared statement, executed again after @c changes type.
+PREPARE s FROM 'CREATE TABLE t1 AS SELECT @c AS c';
+EXECUTE s;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `c` vsql_complex.COMPLEX DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT c FROM t1;
+c
+(1,2)
+DROP TABLE t1;
+SET @c = @v;
+EXECUTE s;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `c` vsql_tvector.TVECTOR(3) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT c FROM t1;
+c
+[1,2,3]
+DROP TABLE t1;
+DEALLOCATE PREPARE s;
+SELECT c INTO @c FROM src WHERE id = 1;
+# Into an existing column of the type.
+CREATE TABLE t1 (c COMPLEX);
+INSERT INTO t1 SELECT @c;
+SELECT c FROM t1;
+c
+(1,2)
+DROP TABLE t1;
+DROP TABLE src;
+SET @c = NULL, @v = NULL;
