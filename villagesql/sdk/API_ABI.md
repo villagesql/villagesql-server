@@ -135,22 +135,25 @@ structs in `abi/types.h` and the headers under `abi/preview/`.
 
 ### Entries and their protocol check
 
-An entry is anything appended to an ABI struct and guarded by a protocol check:
-a scalar field (`max_result_length`), a function pointer (`on_init`) or an enum
-value (`VEF_TYPE_BINARY`). The check names the protocol that adds the entry,
-for example `protocol >= VEF_PROTOCOL_6`. Never write `VEF_PROTOCOL_CURRENT` in
-a check, because its value moves at every roll.
+An entry is anything appended to an ABI struct or enum and guarded by a
+protocol check: a scalar field (`max_result_length`), a function pointer
+(`on_init`) or an enum value (`VEF_TYPE_BINARY`). The check names the protocol
+that adds the entry, for example `protocol >= VEF_PROTOCOL_6`. Never write
+`VEF_PROTOCOL_CURRENT` in a check, because its value moves at every roll.
 
 ### Dev and released
 
 An entry is **dev** until the protocol roll that releases it, and **released**
-after. Only these two terms are used.
+after.
 
-| Stage                  | Visible to                              | Can change?                            |
-| ---------------------- | --------------------------------------- | -------------------------------------- |
-| Dev                    | Extensions built against the dev SDK    | Freely, until review marks it ready    |
-| Released in protocol N | Every extension negotiating N or later  | Append only                            |
-| Retired                | Nobody, once below the minimum protocol | Its space can be reused                |
+| Stage                  | Visible to                              | Can change?                             |
+| ---------------------- | --------------------------------------- | --------------------------------------- |
+| Dev                    | Extensions built against the dev SDK    | Freely, until the roll that releases it |
+| Released in protocol N | Every extension negotiating N or later  | Append only                             |
+| Retired                | Nobody, once below the minimum protocol | Its space can be reused                 |
+
+There is no minimum protocol yet. The server accepts every released protocol
+back to `VEF_PROTOCOL_1` (see [README.md](README.md)), so nothing is retired.
 
 A dev entry can be changed in place: retyped, reordered, renamed or removed.
 A released entry cannot. New behavior for a released struct is a new entry,
@@ -180,18 +183,17 @@ See [the preview README](include/villagesql/preview/README.md).
 
 Some structs are tables of callbacks the extension provides and the server
 calls, such as `vef_type_index_intf_t`. An older extension's table lacks
-callbacks added after it was built. So after release the server may not
+callbacks added after it was built. So after release the server must not
 require a new callback. Each new callback is optional, guarded by the protocol
 that releases it and checked against the registration's protocol. The server
-works out which optional callbacks exist once, at registration, so a per-row
-call does not check the protocol.
+must work out which optional callbacks exist once, at registration, so a
+per-row call does not check the protocol.
 
 ### Arrays of structs that may grow
 
 A flat array's stride is fixed when it is released, so its element struct can
 never grow after that. An array whose element may gain fields must be an array
-of pointers before it is released. This applies today to the index profile and
-function binding arrays.
+of pointers before it is released.
 
 ### Layout checks
 
@@ -199,6 +201,9 @@ function binding arrays.
 checks each frozen snapshot, and `abi_dev_check-t.cc` checks that the dev
 headers keep every released offset. Record each new field and its struct's new
 size in `abi_dev_layout.inc`. Never edit a released `abi_v{N}_layout.inc`.
+
+A roll releases every dev entry. An entry that is not ready by then must be
+removed before the roll.
 
 ## How the API and ABI Evolve Together
 

@@ -286,7 +286,11 @@ typedef struct {
 // TODO(villagesql-windows): Export symbols with __declspec(dllexport) on
 // Windows so that extensions can link against these functions.
 
-// Storage engine interface version constants.
+// Storage engine interface version constants. Superseded by the protocol
+// check. The server fills the vtable's version field with
+// VEF_STORAGE_SE_INTF_VERSION, and nothing reads it or
+// VEF_STORAGE_MINIMUM_SE_INTF_VERSION. Do not bump them. The port to slots
+// removes them.
 #define VEF_STORAGE_SE_INTF_VERSION_1 1
 #define VEF_STORAGE_SE_INTF_VERSION VEF_STORAGE_SE_INTF_VERSION_1
 #define VEF_STORAGE_MINIMUM_SE_INTF_VERSION VEF_STORAGE_SE_INTF_VERSION_1
@@ -304,8 +308,7 @@ typedef struct {
 // earlier build wrote.
 
 // Constants defining the on-page storage format used by the storage engine.
-// These values are part of the persistent page layout and must not change
-// without an incompatible format revision.
+// These values are part of the persistent page layout.
 #define VEF_STORAGE_SEGMENT_NUM_SEGMENTS_SIZE 1
 #define VEF_STORAGE_SEGMENT_HEADER_SIZE 10
 #define VEF_STORAGE_PAGE_HEADER_SIZE 38
