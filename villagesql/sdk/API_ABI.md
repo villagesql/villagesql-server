@@ -175,6 +175,8 @@ The dev ABI changes between builds while its protocol number stays the same, and
 the server's load check compares only that number. An extension built against
 the dev SDK must therefore be built with the SDK from the same server build.
 Running it on another build may load and then misbehave.
+TODO(villagesql-beta): Decide how to enforce this coupling, for example by
+having the load check compare a build ID or commit hash.
 
 The server loads dev extensions only with `vsql_allow_preview_extensions` ON.
 See [the preview README](include/villagesql/preview/README.md).
@@ -202,8 +204,9 @@ checks each frozen snapshot, and `abi_dev_check-t.cc` checks that the dev
 headers keep every released offset. Record each new field and its struct's new
 size in `abi_dev_layout.inc`. Never edit a released `abi_v{N}_layout.inc`.
 
-A roll releases every dev entry. An entry that is not ready by then must be
-removed before the roll.
+A roll moves each dev entry it does not release to the end of its struct, after
+every entry it releases. Otherwise the released layout would fix that entry's
+size and offset.
 
 ## How the API and ABI Evolve Together
 
@@ -280,12 +283,4 @@ extension's own system variables and capability vtables exist.
 
 ### 1. Drop support for protocol v1
 
-There is very little usage of v1, and we expect the ABI and API to continue to
-evolve before Beta. Because of this we expect the cost of supporting v1 will
-outweigh the benefit of maintaining it. Sufficient notice will be given to
-extension authors.
-
-
-### 2. Controls to prevent ABI breakages
-
-Add presubmit checks to warn contributors if they have broken ABI compatibility.
+Planned for the beta cut. v1 has very little use.
