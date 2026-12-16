@@ -1,4 +1,5 @@
 /* Copyright (c) 2009, 2026, Oracle and/or its affiliates.
+   Copyright (c) 2026 VillageSQL Contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -147,6 +148,7 @@
 #include "sql_partition.h"
 #include "string_with_len.h"
 #include "thr_lock.h"
+#include "villagesql/sql/rpl_custom_types.h"
 
 class Item;
 
@@ -9657,6 +9659,14 @@ int THD::binlog_write_table_map(TABLE *table, bool is_transactional,
   }
 
   if ((error = cache_data->write_event(&the_event))) return error;
+
+  // VillageSQL: the custom type of each custom type column, after its map.
+  std::string custom_types;
+  if (villagesql::CustomTypesEventBody(table, table->s->table_map_id.id(),
+                                       &custom_types)) {
+    Custom_types_log_event custom_types_event(this, std::move(custom_types));
+    if ((error = cache_data->write_event(&custom_types_event))) return error;
+  }
 
   binlog_table_maps++;
   return 0;

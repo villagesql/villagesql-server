@@ -64,14 +64,17 @@ source_name VARCHAR(100)
 )
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.signal_readings)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 2 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.signal_readings)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 2 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.signal_readings)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 2 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	BEGIN

@@ -1,4 +1,5 @@
 /* Copyright (c) 2006, 2026, Oracle and/or its affiliates.
+   Copyright (c) 2026 VillageSQL Contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -1403,6 +1404,8 @@ void Relay_log_info::clear_tables_to_lock() {
       copying into the slave's table.
     */
     if (tables_to_lock->m_conv_table) free_blobs(tables_to_lock->m_conv_table);
+    // VillageSQL: the entries of its custom column types event.
+    my_free(tables_to_lock->m_custom_types);
 
     tables_to_lock = static_cast<RPL_Table_ref *>(tables_to_lock->next_global);
     tables_to_lock_count--;

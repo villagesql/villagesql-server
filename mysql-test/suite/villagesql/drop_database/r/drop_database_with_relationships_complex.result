@@ -52,10 +52,12 @@ Log_name	Pos	Event_type	Server_id	End_log_pos	Info
 )
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (complex_relationships_db.users)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 2 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (complex_relationships_db.orders)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 2 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	DROP DATABASE complex_relationships_db

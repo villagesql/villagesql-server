@@ -41,14 +41,17 @@ Log_name	Pos	Event_type	Server_id	End_log_pos	Info
 )
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.source_data)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 1 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.source_data)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 1 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	BEGIN
 #	#	Table_map	#	#	table_id: # (test.source_data)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 1 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
 #	#	Query	#	#	BEGIN
@@ -58,6 +61,7 @@ Log_name	Pos	Event_type	Server_id	End_log_pos	Info
   PRIMARY KEY (`id`)
 ) START TRANSACTION
 #	#	Table_map	#	#	table_id: # (test.t1)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 1 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: #
 #	#	Update_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */
@@ -68,6 +72,7 @@ Log_name	Pos	Event_type	Server_id	End_log_pos	Info
   PRIMARY KEY (`id`)
 ) START TRANSACTION
 #	#	Table_map	#	#	table_id: # (test.t2)
+#	#	Ignorable	#	#	VillageSQL custom column types for table_id: #: column 1 vsql_complex.COMPLEX
 #	#	Write_rows	#	#	table_id: #
 #	#	Update_rows	#	#	table_id: # flags: STMT_END_F
 #	#	Xid	#	#	COMMIT /* XID */

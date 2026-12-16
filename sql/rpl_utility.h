@@ -1,4 +1,5 @@
 /* Copyright (c) 2006, 2026, Oracle and/or its affiliates.
+   Copyright (c) 2026 VillageSQL Contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -540,6 +541,10 @@ struct RPL_Table_ref : public Table_ref {
   bool m_tabledef_valid;
   table_def m_tabledef;
   TABLE *m_conv_table;
+  // VillageSQL: the entries of the custom column types event that followed
+  // this table's table map, or nullptr; freed in clear_tables_to_lock().
+  char *m_custom_types{nullptr};
+  size_t m_custom_types_len{0};
 };
 
 class Deferred_log_events {

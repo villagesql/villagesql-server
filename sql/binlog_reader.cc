@@ -1,4 +1,5 @@
 /* Copyright (c) 2018, 2026, Oracle and/or its affiliates.
+   Copyright (c) 2026 VillageSQL Contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -265,6 +266,16 @@ Binlog_read_error::Error_type binlog_event_deserialize(
       break;
     case mysql::binlog::event::ROWS_QUERY_LOG_EVENT:
       ev = new Rows_query_log_event(buf, fde);
+      break;
+    case mysql::binlog::event::IGNORABLE_LOG_EVENT:
+      // VillageSQL: a custom column types event is an IGNORABLE_LOG_EVENT
+      // whose body starts with its own magic; any other one stays ignorable.
+      if (!(uint2korr(buf + FLAGS_OFFSET) & LOG_EVENT_IGNORABLE_F))
+        ev = nullptr;
+      else if (Custom_types_log_event::is_custom_types(buf, fde, event_len))
+        ev = new Custom_types_log_event(buf, fde, event_len);
+      else
+        ev = new Ignorable_log_event(buf, fde);
       break;
     case mysql::binlog::event::GTID_LOG_EVENT:
     case mysql::binlog::event::ANONYMOUS_GTID_LOG_EVENT:

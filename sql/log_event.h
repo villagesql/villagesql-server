@@ -1,4 +1,5 @@
 /* Copyright (c) 2000, 2026, Oracle and/or its affiliates.
+   Copyright (c) 2026 VillageSQL Contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -43,6 +44,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "m_string.h"     // native_strncasecmp
 #include "my_bitmap.h"    // MY_BITMAP
@@ -3795,6 +3797,54 @@ class Rows_query_log_event : public Ignorable_log_event,
     return mysql::binlog::event::Binary_log_event::IGNORABLE_HEADER_LEN + 1 +
            strlen(m_rows_query);
   }
+};
+
+/**
+  @class Custom_types_log_event
+
+  VillageSQL: the custom type of each custom type column of a table, written
+  right after its Table_map_log_event. It is an IGNORABLE_LOG_EVENT, so a
+  server or mysqlbinlog that does not know it skips it. Its body is described
+  in villagesql/sql/rpl_custom_types.h.
+*/
+class Custom_types_log_event : public Ignorable_log_event {
+ public:
+#ifdef MYSQL_SERVER
+  Custom_types_log_event(THD *thd_arg, std::string body)
+      : Ignorable_log_event(thd_arg), m_body(std::move(body)) {}
+  int pack_info(Protocol *) override;
+  int do_apply_event(Relay_log_info const *rli) override;
+  bool write_data_body(Basic_ostream *ostream) override;
+#endif
+
+  // buf holds an IGNORABLE_LOG_EVENT of event_len bytes, not counting its
+  // checksum, for which is_custom_types() holds.
+  Custom_types_log_event(
+      const char *buf,
+      const mysql::binlog::event::Format_description_event *descr_event,
+      size_t event_len);
+
+  // Whether the IGNORABLE_LOG_EVENT in buf, of event_len bytes not counting
+  // its checksum, is a custom column types event.
+  static bool is_custom_types(
+      const char *buf,
+      const mysql::binlog::event::Format_description_event *descr_event,
+      size_t event_len);
+
+#ifndef MYSQL_SERVER
+  void print(FILE *file, PRINT_EVENT_INFO *print_event_info) const override;
+#endif
+
+  size_t get_data_size() override {
+    return mysql::binlog::event::Binary_log_event::IGNORABLE_HEADER_LEN +
+           m_body.size();
+  }
+
+ private:
+  // The event as text, for mysqlbinlog and SHOW BINLOG EVENTS.
+  std::string text() const;
+
+  std::string m_body;
 };
 
 static inline bool copy_event_cache_to_file_and_reinit(IO_CACHE *cache,

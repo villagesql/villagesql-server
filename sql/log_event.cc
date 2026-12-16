@@ -1,5 +1,6 @@
 /*
    Copyright (c) 2000, 2026, Oracle and/or its affiliates.
+   Copyright (c) 2026 VillageSQL Contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -186,6 +187,7 @@ Error_log_throttle slave_ignored_err_throttle(
 #include "sql/rpl_record.h"  // enum_row_image_type, Bit_reader
 #include "sql/rpl_utility.h"
 #include "sql/xa_aux.h"
+#include "villagesql/sql/rpl_custom_types.h"
 
 struct mysql_mutex_t;
 
@@ -10066,6 +10068,13 @@ int Rows_log_event::do_apply_event(Relay_log_info const *rli) {
                              ptr->table->s->db.str,
                              ptr->table->s->table_name.str, conv_table));
         ptr->m_conv_table = conv_table;
+        // VillageSQL: a column the source sent with a custom type must have
+        // that type here.
+        if (villagesql::CheckReplicatedCustomTypes(
+                thd, const_cast<Relay_log_info *>(rli), ptr)) {
+          const_cast<Relay_log_info *>(rli)->slave_close_thread_tables(thd);
+          return ERR_BAD_TABLE_DEF;
+        }
       }
     }
 
@@ -13235,6 +13244,86 @@ int Rows_query_log_event::do_apply_event(Relay_log_info const *rli) {
 
   DBUG_EXECUTE_IF("error_on_rows_query_event_apply", { return 1; };);
   return 0;
+}
+#endif
+
+// VillageSQL: the custom column types event.
+
+bool Custom_types_log_event::is_custom_types(
+    const char *buf, const Format_description_event *descr_event,
+    size_t event_len) {
+  const size_t header_len = descr_event->common_header_len;
+  return event_len >= header_len &&
+         villagesql::IsCustomTypesBody(buf + header_len,
+                                       event_len - header_len);
+}
+
+Custom_types_log_event::Custom_types_log_event(
+    const char *buf, const Format_description_event *descr_event,
+    size_t event_len)
+    : mysql::binlog::event::Ignorable_event(buf, descr_event),
+      Ignorable_log_event(buf, descr_event),
+      m_body(buf + descr_event->common_header_len,
+             event_len - descr_event->common_header_len) {
+  DBUG_TRACE;
+}
+
+std::string Custom_types_log_event::text() const {
+  std::string text =
+      "VillageSQL custom column types for table_id: " +
+      std::to_string(villagesql::CustomTypesTableId(m_body.data())) + ":";
+  const bool parsed = villagesql::ForEachCustomColumnType(
+      m_body.data() + villagesql::kCustomTypesHeaderLen,
+      m_body.size() - villagesql::kCustomTypesHeaderLen,
+      [&](const villagesql::CustomColumnType &entry) {
+        text += " column " + std::to_string(entry.column) + " " +
+                villagesql::CustomTypeText(entry.type_name, entry.parameters) +
+                ",";
+      });
+  if (!parsed) return text + " malformed";
+  text.pop_back();
+  return text;
+}
+
+#ifdef MYSQL_SERVER
+int Custom_types_log_event::pack_info(Protocol *protocol) {
+  const std::string info = text();
+  protocol->store_string(info.data(), info.size(), &my_charset_bin);
+  return 0;
+}
+
+bool Custom_types_log_event::write_data_body(Basic_ostream *ostream) {
+  return ostream->write(pointer_cast<const uchar *>(m_body.data()),
+                        m_body.size());
+}
+
+int Custom_types_log_event::do_apply_event(Relay_log_info const *rli) {
+  DBUG_TRACE;
+  // The table map applied just before; a table filtered out has none.
+  const uint64_t table_id = villagesql::CustomTypesTableId(m_body.data());
+  for (RPL_Table_ref *ref = rli->tables_to_lock; ref != nullptr;
+       ref = static_cast<RPL_Table_ref *>(ref->next_global)) {
+    if (ref->table_id.id() != table_id) continue;
+    const size_t len = m_body.size() - villagesql::kCustomTypesHeaderLen;
+    my_free(ref->m_custom_types);
+    ref->m_custom_types = static_cast<char *>(my_memdup(
+        key_memory_log_event, m_body.data() + villagesql::kCustomTypesHeaderLen,
+        len, MYF(MY_WME)));
+    if (ref->m_custom_types == nullptr) return 1;
+    ref->m_custom_types_len = len;
+    break;
+  }
+  return 0;
+}
+#endif
+
+#ifndef MYSQL_SERVER
+void Custom_types_log_event::print(FILE *,
+                                   PRINT_EVENT_INFO *print_event_info) const {
+  if (print_event_info->short_form) return;
+  print_header(&print_event_info->head_cache, print_event_info, false);
+  my_b_printf(&print_event_info->head_cache, "\tIgnorable\n");
+  my_b_printf(&print_event_info->head_cache, "# %s\n", text().c_str());
 }
 #endif
 
