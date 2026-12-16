@@ -36,3 +36,7 @@ release/0.0.8 vsql-vector 0.0.1
 # vsql-rest main expects a sys_var value longer than 1024 bytes to be read in
 # full (vsql-rest#33, villagesql-server #1674), which 0.0.8 lacks.
 release/0.0.8 vsql-rest 0.0.12
+
+# vsql-rust-sdk main's sdk_panic test expects hash VDF errors to reach the
+# client (villagesql-server #1569), which 0.0.8 lacks.
+release/0.0.8 sdk_coverage v0.0.7
