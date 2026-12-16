@@ -1,5 +1,6 @@
 /*
    Copyright (c) 2000, 2026, Oracle and/or its affiliates.
+   Copyright (c) 2026 VillageSQL Contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License, version 2.0,
@@ -85,6 +86,7 @@
 #include "sql/system_variables.h"
 #include "sql_string.h"
 #include "tztime.h"  // convert_time_zone_displacement
+#include "villagesql/system_views/custom_column_type.h"
 
 /**
   @addtogroup GROUP_PARSER
@@ -1692,6 +1694,8 @@ static const std::pair<const char *, Create_func *> func_array[] = {
      SQL_FN_INTERNAL(Item_func_get_dd_index_private_data, 2)},
     {"INTERNAL_DD_CHAR_LENGTH",
      SQL_FN_INTERNAL(Item_func_internal_dd_char_length, 4)},
+    {"INTERNAL_GET_CUSTOM_COLUMN_TYPE",
+     SQL_FN_INTERNAL(villagesql::Item_func_internal_get_custom_column_type, 4)},
     {"CAN_ACCESS_DATABASE", SQL_FN_INTERNAL(Item_func_can_access_database, 1)},
     {"CAN_ACCESS_TABLE", SQL_FN_INTERNAL(Item_func_can_access_table, 2)},
     {"CAN_ACCESS_COLUMN", SQL_FN_INTERNAL(Item_func_can_access_column, 3)},

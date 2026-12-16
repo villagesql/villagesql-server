@@ -1,0 +1,82 @@
+INSTALL EXTENSION vsql_bitfield_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+b1 vsql_bitfield_test.BITFIELD,
+b2 vsql_bitfield_test.BITFIELD('max_number_of_bits=64'),
+v vsql_tvector.TVECTOR(3),
+v2 vsql_tvector.TVECTOR('dimension=3'),
+v3 vsql_tvector.TVECTOR('dimension=3,type=double'),
+s VARCHAR(20)
+);
+# After a restart, before anything opens t, there is no TypeContext yet,
+# so INFORMATION_SCHEMA creates it.
+# restart
+SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't' ORDER BY ORDINAL_POSITION;
+COLUMN_NAME	DATA_TYPE	COLUMN_TYPE
+id	int	int
+b1	vsql_bitfield_test.BITFIELD	vsql_bitfield_test.BITFIELD('max_number_of_bits=4096')
+b2	vsql_bitfield_test.BITFIELD	vsql_bitfield_test.BITFIELD('max_number_of_bits=64')
+v	vsql_tvector.TVECTOR	vsql_tvector.TVECTOR(3)
+v2	vsql_tvector.TVECTOR	vsql_tvector.TVECTOR(3)
+v3	vsql_tvector.TVECTOR	vsql_tvector.TVECTOR('dimension=3,type=double')
+s	varchar	varchar(20)
+SHOW CREATE TABLE t;
+Table	Create Table
+t	CREATE TABLE `t` (
+  `id` int NOT NULL,
+  `b1` vsql_bitfield_test.BITFIELD('max_number_of_bits=4096') DEFAULT NULL,
+  `b2` vsql_bitfield_test.BITFIELD('max_number_of_bits=64') DEFAULT NULL,
+  `v` vsql_tvector.TVECTOR(3) DEFAULT NULL,
+  `v2` vsql_tvector.TVECTOR(3) DEFAULT NULL,
+  `v3` vsql_tvector.TVECTOR('dimension=3,type=double') DEFAULT NULL,
+  `s` varchar(20) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+# The TypeContexts exist now
+SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't' ORDER BY ORDINAL_POSITION;
+COLUMN_NAME	DATA_TYPE	COLUMN_TYPE
+id	int	int
+b1	vsql_bitfield_test.BITFIELD	vsql_bitfield_test.BITFIELD('max_number_of_bits=4096')
+b2	vsql_bitfield_test.BITFIELD	vsql_bitfield_test.BITFIELD('max_number_of_bits=64')
+v	vsql_tvector.TVECTOR	vsql_tvector.TVECTOR(3)
+v2	vsql_tvector.TVECTOR	vsql_tvector.TVECTOR(3)
+v3	vsql_tvector.TVECTOR	vsql_tvector.TVECTOR('dimension=3,type=double')
+s	varchar	varchar(20)
+SHOW COLUMNS FROM t;
+Field	Type	Null	Key	Default	Extra
+id	int	NO	PRI	NULL	
+b1	vsql_bitfield_test.BITFIELD('max_number_of_bits=4096')	YES		NULL	
+b2	vsql_bitfield_test.BITFIELD('max_number_of_bits=64')	YES		NULL	
+v	vsql_tvector.TVECTOR(3)	YES		NULL	
+v2	vsql_tvector.TVECTOR(3)	YES		NULL	
+v3	vsql_tvector.TVECTOR('dimension=3,type=double')	YES		NULL	
+s	varchar(20)	YES		NULL	
+SHOW FULL COLUMNS FROM t;
+Field	Type	Collation	Null	Key	Default	Extra	Privileges	Comment
+id	int	NULL	NO	PRI	NULL		select,insert,update,references	
+b1	vsql_bitfield_test.BITFIELD('max_number_of_bits=4096')	NULL	YES		NULL		select,insert,update,references	
+b2	vsql_bitfield_test.BITFIELD('max_number_of_bits=64')	NULL	YES		NULL		select,insert,update,references	
+v	vsql_tvector.TVECTOR(3)	NULL	YES		NULL		select,insert,update,references	
+v2	vsql_tvector.TVECTOR(3)	NULL	YES		NULL		select,insert,update,references	
+v3	vsql_tvector.TVECTOR('dimension=3,type=double')	NULL	YES		NULL		select,insert,update,references	
+s	varchar(20)	utf8mb4_0900_ai_ci	YES		NULL		select,insert,update,references	
+DESCRIBE t;
+Field	Type	Null	Key	Default	Extra
+id	int	NO	PRI	NULL	
+b1	vsql_bitfield_test.BITFIELD('max_number_of_bits=4096')	YES		NULL	
+b2	vsql_bitfield_test.BITFIELD('max_number_of_bits=64')	YES		NULL	
+v	vsql_tvector.TVECTOR(3)	YES		NULL	
+v2	vsql_tvector.TVECTOR(3)	YES		NULL	
+v3	vsql_tvector.TVECTOR('dimension=3,type=double')	YES		NULL	
+s	varchar(20)	YES		NULL	
+# ALTER TABLE ADD COLUMN
+ALTER TABLE t ADD COLUMN v4 vsql_tvector.TVECTOR(4);
+SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't' AND COLUMN_NAME = 'v4';
+COLUMN_TYPE
+vsql_tvector.TVECTOR(4)
+# The function is only for system views
+SELECT INTERNAL_GET_CUSTOM_COLUMN_TYPE('vsql_tvector', 'TVECTOR', '', '{}');
+ERROR HY000: Access to native function 'INTERNAL_GET_CUSTOM_COLUMN_TYPE' is rejected.
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_bitfield_test;

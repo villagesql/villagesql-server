@@ -34,6 +34,7 @@
 #include "sql/dd/types/column.h"
 #include "sql/dd/types/table.h"
 #include "sql/derror.h"
+#include "sql/error_handler.h"
 #include "sql/field.h"
 #include "sql/handler.h"
 #include "sql/item.h"
@@ -531,6 +532,51 @@ bool ResolveTypeToContext(std::string_view extension_name,
 
   return acquire_or_create_type_context_locked(guard, type_descriptor,
                                                parameters, mem_root, result);
+}
+
+bool GetCustomTypeName(const std::string &extension_name,
+                       const std::string &type_name,
+                       const std::string &extension_version,
+                       const std::string &parameters_json, std::string *out) {
+  TypeParameters parameters = TypeParameters::from_json(parameters_json);
+  if (!parameters.validation_error().empty()) return true;
+  const TypeDescriptorKey descriptor_key(type_name, extension_name,
+                                         extension_version);
+  auto &vclient = VictionaryClient::instance();
+
+  // First, try to find the TypeContext in the type cache.
+  {
+    auto read_guard = vclient.get_read_guard();
+    const TypeDescriptor *descriptor =
+        read_guard.type_descriptors().get_committed(descriptor_key);
+    if (descriptor == nullptr) return true;
+    const TypeContext *tc = read_guard.type_contexts().get_committed(
+        MakeTypeContextKey(*descriptor, parameters));
+    if (tc != nullptr) {
+      *out = tc->qualified_name();
+      return false;
+    }
+  }
+
+  // If the TypeContext is not found in the cache, create it.
+  THD *thd = current_thd;
+  Dummy_error_handler error_handler;
+  thd->push_internal_handler(&error_handler);
+  const TypeContext *tc = nullptr;
+  {
+    auto guard = vclient.get_write_guard();
+    const TypeDescriptor *descriptor =
+        guard.type_descriptors().get_committed(descriptor_key);
+    if (descriptor != nullptr &&
+        acquire_or_create_type_context_locked(guard, descriptor, parameters,
+                                              *thd->mem_root, tc)) {
+      tc = nullptr;
+    }
+  }
+  thd->pop_internal_handler();
+  if (tc == nullptr) return true;
+  *out = tc->qualified_name();
+  return false;
 }
 
 bool HasCustomTypeColumns(const List<Create_field> &create_list) {

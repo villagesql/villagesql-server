@@ -221,6 +221,18 @@ extern bool ResolveTypeToContext(std::string_view extension_name,
                                  MEM_ROOT &mem_root,
                                  const TypeContext *&result);
 
+// Sets out to the name of a custom column's type as SHOW CREATE TABLE prints
+// it, e.g. "vsql_tvector.TVECTOR(3)", from the column's
+// villagesql.custom_columns row. Reads type's context (TypeContext) from type
+// cache and reads the type's name from this context. In case this type's
+// TypeContext doesn't exist in the type cache - creates one first. Returns true
+// in case of error.
+extern bool GetCustomTypeName(const std::string &extension_name,
+                              const std::string &type_name,
+                              const std::string &extension_version,
+                              const std::string &parameters_json,
+                              std::string *out);
+
 // Verify that the storage engine is InnoDB; otherwise, report an error naming
 // the operation ("create table", "alter table").
 // Returns false on success and true on error.

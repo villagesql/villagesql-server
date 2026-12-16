@@ -1,0 +1,46 @@
+# INFORMATION_SCHEMA.COLUMNS.COLUMN_TYPE, and so SHOW COLUMNS and DESCRIBE,
+# spell a parameterized custom type with its parameters, exactly as SHOW
+# CREATE TABLE does.
+
+--source include/villagesql/install_tvector_extension.inc
+INSTALL EXTENSION vsql_bitfield_test;
+
+# b1 gets the default parameters. v2 is written in the long form but comes out
+# as TVECTOR(3). v3 has no short form, because TVECTOR(3) means type=float.
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  b1 vsql_bitfield_test.BITFIELD,
+  b2 vsql_bitfield_test.BITFIELD('max_number_of_bits=64'),
+  v vsql_tvector.TVECTOR(3),
+  v2 vsql_tvector.TVECTOR('dimension=3'),
+  v3 vsql_tvector.TVECTOR('dimension=3,type=double'),
+  s VARCHAR(20)
+);
+
+--let $i_s_query = SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't' ORDER BY ORDINAL_POSITION
+
+--echo # After a restart, before anything opens t, there is no TypeContext yet,
+--echo # so INFORMATION_SCHEMA creates it.
+--source include/restart_mysqld.inc
+--eval $i_s_query
+
+SHOW CREATE TABLE t;
+
+--echo # The TypeContexts exist now
+--eval $i_s_query
+SHOW COLUMNS FROM t;
+SHOW FULL COLUMNS FROM t;
+DESCRIBE t;
+
+--echo # ALTER TABLE ADD COLUMN
+ALTER TABLE t ADD COLUMN v4 vsql_tvector.TVECTOR(4);
+SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't' AND COLUMN_NAME = 'v4';
+
+--echo # The function is only for system views
+--error ER_NO_ACCESS_TO_NATIVE_FCT
+SELECT INTERNAL_GET_CUSTOM_COLUMN_TYPE('vsql_tvector', 'TVECTOR', '', '{}');
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_bitfield_test;
+--source include/villagesql/uninstall_tvector_extension.inc

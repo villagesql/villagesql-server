@@ -322,10 +322,10 @@ INSERT INTO I_S_published_schema
         '043975d2bcbbf7eed996b8917c41b14363c2c2904658355a414d3ebbb96a8f2b');
 INSERT INTO I_S_published_schema
   VALUES ('80400', '80400', 0,
-        '781c66d38589da1a85d62b9070d5202e2b8fd4b9d2a8ed4175502d3c7f6f80a6');
+        '9475a2c67b5e1692ac2bc7e9c8889a693db686abca9ab3e233dae14cf2c20ac8');
 INSERT INTO I_S_published_schema
   VALUES ('80400', '80400', 1,
-        '861af331d8af99b64c9a44be8bfb99d093572c11c7624b1af2933d5abfdb5ed4');
+        '2eb80ee0dde7fb83ca9f7b9747e9542424d77ee6d6544d513f958f6a2a5969c9');
 
 LET $checksum_version = `SELECT IF(ISNULL(mysqld_version), "0", i_s_version)
                   FROM I_S_published_schema i RIGHT OUTER JOIN whole_schema w
