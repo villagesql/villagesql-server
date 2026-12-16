@@ -65,6 +65,15 @@ class VictionaryClientTest : public ::testing::Test {
     return client_->m_snapshot;
   }
 
+  // Record that the calling thread reads a snapshot of generation, as a
+  // guard does, but without the lock, so that a test can keep "reading" an
+  // old snapshot while another thread commits. Private to the registry, so
+  // the tests call these for the same reason as pin_snapshot().
+  static void begin_read(uint64_t generation) {
+    villagesql::VictionaryReaderRegistry::begin_read(generation);
+  }
+  static void end_read() { villagesql::VictionaryReaderRegistry::end_read(); }
+
   VictionaryClient *client_;
 };
 
@@ -2874,6 +2883,98 @@ TEST_F(VictionaryClientTest, ContextCreationPublishesSnapshot) {
     EXPECT_EQ(guard.get_or_create_type_context(ctx_key, descriptor), created);
   }
   EXPECT_EQ(pin_snapshot(), after);
+}
+
+// How long the tests below watch a wait that must not end, before they let
+// it end.
+static constexpr std::chrono::milliseconds kStillWaitingAfter{200};
+
+// The wait for readers of older snapshots returns at once when nothing is
+// being read, and when the only reader reads the current snapshot.
+TEST_F(VictionaryClientTest, WaitForReadersIgnoresCurrentSnapshot) {
+  client_->wait_for_readers_of_older_snapshots();
+
+  std::promise<void> reading;
+  std::promise<void> stop;
+  std::thread reader([&] {
+    auto guard = client_->get_read_guard();
+    reading.set_value();
+    stop.get_future().wait();
+  });
+  reading.get_future().wait();
+
+  std::future<void> done = std::async(std::launch::async, [&] {
+    client_->wait_for_readers_of_older_snapshots();
+  });
+  EXPECT_EQ(done.wait_for(kNoLockWaitLimit), std::future_status::ready);
+
+  stop.set_value();
+  reader.join();
+  done.get();
+}
+
+// While a thread still reads a snapshot from before a commit, the wait for
+// readers of older snapshots blocks. It ends when that thread stops reading.
+TEST_F(VictionaryClientTest, WaitForReadersOfOlderSnapshot) {
+  villagesql::VictionarySession session;
+  const uint64_t old_generation = villagesql::VictionaryGeneration();
+
+  std::promise<void> reading;
+  std::promise<void> stop;
+  std::thread reader([&] {
+    begin_read(old_generation);
+    reading.set_value();
+    stop.get_future().wait();
+    end_read();
+  });
+  reading.get_future().wait();
+
+  // The reader's snapshot is still the current one: nothing to wait for.
+  client_->wait_for_readers_of_older_snapshots();
+
+  // A commit makes the reader's snapshot an older one.
+  {
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(
+        session, ColumnEntry(ColumnKey("waitdb", "t1", "col1")));
+  }
+  client_->commit_all_tables(session);
+  ASSERT_GT(villagesql::VictionaryGeneration(), old_generation);
+
+  std::future<void> done = std::async(std::launch::async, [&] {
+    client_->wait_for_readers_of_older_snapshots();
+  });
+  EXPECT_EQ(done.wait_for(kStillWaitingAfter), std::future_status::timeout);
+
+  stop.set_value();
+  EXPECT_EQ(done.wait_for(kNoLockWaitLimit), std::future_status::ready);
+  reader.join();
+  done.get();
+}
+
+// A thread that read and then exited no longer counts as a reader, and a
+// guard that ended no longer counts either.
+TEST_F(VictionaryClientTest, WaitForReadersAfterReadersEnd) {
+  villagesql::VictionarySession session;
+
+  std::thread reader([&] { auto guard = client_->get_read_guard(); });
+  reader.join();
+  {
+    auto guard = client_->get_read_guard();
+  }
+
+  {
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(
+        session, ColumnEntry(ColumnKey("waitdb", "t2", "col1")));
+  }
+  client_->commit_all_tables(session);
+
+  std::future<void> done = std::async(std::launch::async, [&] {
+    client_->wait_for_readers_of_older_snapshots();
+  });
+  EXPECT_EQ(done.wait_for(kNoLockWaitLimit), std::future_status::ready);
+  done.get();
 }
 
 // Resolving a type whose TypeContext already exists takes only the read

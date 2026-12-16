@@ -883,6 +883,34 @@ class VictionarySnapshot {
   friend class VictionarySnapshotWriter;
 };
 
+// What every thread is reading: for each thread, the generation of the
+// snapshot it reads through a guard, or that it reads none.
+//
+// A writer that removed entries uses it to wait until no thread can still
+// reach them, before it releases what the entries point at; see
+// VictionaryClient::wait_for_readers_of_older_snapshots().
+//
+// A thread's record is written only by that thread, so recording a read
+// writes no memory that readers share. A thread registers its record on its
+// first read and removes it when the thread exits.
+class VictionaryReaderRegistry {
+ public:
+  // Blocks until no thread is reading a snapshot of a generation older than
+  // generation. The calling thread must not be reading.
+  static void wait_for_readers_before(uint64_t generation);
+
+ private:
+  // Records that the calling thread reads a snapshot of generation, from now
+  // until end_read(). A thread reads one snapshot at a time. The guards call
+  // these.
+  static void begin_read(uint64_t generation);
+  static void end_read();
+
+  friend class VictionaryReadGuard;
+  friend class VictionaryWriteGuard;
+  friend class villagesql_unittest::VictionaryClientTest;
+};
+
 // VictionaryClient: In-memory registry of all VillageSQL extension
 // objects/system table metadata. This is the authoritative source for system
 // table state during server runtime, as well as key VillageSQL extension
@@ -962,6 +990,15 @@ class VictionaryClient {
   // VictionaryWriteGuard, below.
   VictionaryReadGuard get_read_guard() const;
   VictionaryWriteGuard get_write_guard();
+
+  // Blocks until no thread still reads a snapshot older than the current
+  // generation. Call it after committing the removal of entries and before
+  // releasing what they point at, such as an extension's library: until it
+  // returns, a thread that began reading before the commit can still reach
+  // the removed entries. Threads that begin reading later see the snapshot
+  // without them.
+  // The caller must not hold the lock.
+  void wait_for_readers_of_older_snapshots();
 
   // Check if initialized
   bool is_initialized() const { return m_initialized.load(); }
@@ -1242,13 +1279,17 @@ class VictionaryReadView {
 // time (see VictionaryClient::m_lock).
 class VictionaryReadGuard : public VictionaryReadView {
  public:
-  ~VictionaryReadGuard() { m_client.release_lock(); }
+  ~VictionaryReadGuard() {
+    VictionaryReaderRegistry::end_read();
+    m_client.release_lock();
+  }
 
  private:
   explicit VictionaryReadGuard(const VictionaryClient &client)
       : VictionaryReadView(client) {
     m_client.acquire_read_lock();
     m_snapshot = m_client.m_snapshot.get();
+    VictionaryReaderRegistry::begin_read(m_snapshot->generation());
   }
 
   friend class VictionaryClient;
@@ -1263,7 +1304,10 @@ class VictionaryReadGuard : public VictionaryReadView {
 // the session's uncommitted entries back to a savepoint.
 class VictionaryWriteGuard : public VictionaryReadView {
  public:
-  ~VictionaryWriteGuard() { m_mutable_client.release_lock(); }
+  ~VictionaryWriteGuard() {
+    VictionaryReaderRegistry::end_read();
+    m_mutable_client.release_lock();
+  }
 
   // Acquire the TypeContext for key, creating it from descriptor if it
   // doesn't exist. As acquire() on the map, the reference is tied to
@@ -1302,6 +1346,9 @@ class VictionaryWriteGuard : public VictionaryReadView {
       : VictionaryReadView(client), m_mutable_client(client) {
     m_mutable_client.acquire_write_lock();
     m_snapshot = m_mutable_client.m_snapshot.get();
+    // A snapshot this guard publishes for a new context has the same
+    // generation, so the record stays right for as long as the guard lives.
+    VictionaryReaderRegistry::begin_read(m_snapshot->generation());
   }
 
   // The same client as the view's m_client, for write access.
