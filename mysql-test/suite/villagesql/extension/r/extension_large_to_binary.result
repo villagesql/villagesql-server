@@ -1,0 +1,88 @@
+INSTALL EXTENSION vsql_test_only;
+# === Large parameter: binary form exceeds the 1024-byte default ===
+CREATE TABLE t_large (
+id INT PRIMARY KEY,
+val LARGE_BINARY_TYPE(2048) NOT NULL
+);
+INSERT INTO t_large VALUES (1, ''), (2, '');
+# SQL-callable to_binary VDF: the path the fix repairs.
+SELECT id, LENGTH(LARGE_BINARY_TYPE::to_binary(val)) AS blen
+FROM t_large ORDER BY id;
+id	blen
+1	2048
+2	2048
+# The bytes are the stored value: 2048 bytes of 0xAB in each row.
+SELECT id, LARGE_BINARY_TYPE::to_binary(val) = REPEAT(x'AB', 2048) AS matches
+FROM t_large ORDER BY id;
+id	matches
+1	1
+2	1
+# The same in a prepared statement, executed twice.
+PREPARE s FROM
+'SELECT LENGTH(LARGE_BINARY_TYPE::to_binary(val)) AS blen FROM t_large WHERE id = ?';
+SET @id = 1;
+EXECUTE s USING @id;
+blen
+2048
+EXECUTE s USING @id;
+blen
+2048
+DEALLOCATE PREPARE s;
+DROP TABLE t_large;
+# === Small parameter: ensure no regression on the short path ===
+CREATE TABLE t_small (
+id INT PRIMARY KEY,
+val LARGE_BINARY_TYPE(16) NOT NULL
+);
+INSERT INTO t_small VALUES (1, '');
+SELECT id, HEX(LARGE_BINARY_TYPE::to_binary(val)) AS bval FROM t_small;
+id	bval
+1	ABABABABABABABABABABABABABABABAB
+DROP TABLE t_small;
+# === Arguments that are not a plain column ===
+CREATE TABLE t_large (
+id INT PRIMARY KEY,
+val LARGE_BINARY_TYPE(2048) NULL
+);
+INSERT INTO t_large VALUES (1, ''), (2, NULL);
+# A derived table column; the NULL row gives NULL.
+SELECT id, LENGTH(LARGE_BINARY_TYPE::to_binary(v)) AS blen
+FROM (SELECT id, val AS v FROM t_large) AS d ORDER BY id;
+id	blen
+1	2048
+2	NULL
+# A view column.
+CREATE VIEW v_large AS SELECT id, val FROM t_large;
+SELECT id, LENGTH(LARGE_BINARY_TYPE::to_binary(val)) AS blen
+FROM v_large ORDER BY id;
+id	blen
+1	2048
+2	NULL
+DROP VIEW v_large;
+DROP TABLE t_large;
+# A nested VDF result, whose params are inferred from the literal.
+SELECT LENGTH(LARGE_BINARY_TYPE::to_binary(
+LARGE_BINARY_TYPE::from_string('2048'))) AS blen;
+blen
+2048
+# A value whose params are known only when it runs is rejected before
+# any row, so it never reaches the result buffer.
+CREATE TABLE t_len (s VARCHAR(8));
+INSERT INTO t_len VALUES ('2048');
+SELECT LENGTH(LARGE_BINARY_TYPE::to_binary(
+LARGE_BINARY_TYPE::from_string(s))) AS blen FROM t_len;
+ERROR HY000: Cannot initialize function 'LARGE_BINARY_TYPE::to_binary': cannot determine type parameters for vsql_test_only.LARGE_BINARY_TYPE in argument 1
+DROP TABLE t_len;
+# === Variable-length type: buffer from max_persisted_length ===
+CREATE TABLE t_var (id INT PRIMARY KEY, val LARGE_VAR_BINARY_TYPE);
+INSERT INTO t_var VALUES
+(1, LARGE_VAR_BINARY_TYPE::from_string(REPEAT('a', 3000))),
+(2, LARGE_VAR_BINARY_TYPE::from_string('b'));
+SELECT id, LENGTH(LARGE_VAR_BINARY_TYPE::to_binary(val)) AS blen,
+LARGE_VAR_BINARY_TYPE::to_binary(val) = REPEAT('a', 3000) AS matches
+FROM t_var ORDER BY id;
+id	blen	matches
+1	3000	1
+2	1	0
+DROP TABLE t_var;
+UNINSTALL EXTENSION vsql_test_only;

@@ -178,12 +178,20 @@ bool vdf_handler::fix_fields(THD *thd, Item_result_field *func, uint arg_count,
     // SVECTOR::to_string(v) has room to decode a wide vector.  prerun can
     // still grow the buffer further below if it requests more, and val_str
     // grows it at row time if the VDF reports its output did not fit.
-    if (return_type == VEF_TYPE_STRING) {
+    //
+    // BINARY-returning VDFs whose argument is a custom type start from the
+    // argument's stored size, field_buffer_length() on its TypeContext, so the
+    // type's to_binary fits without a second call.  Another BINARY-returning
+    // VDF, such as a hash, may return something else, and val_str grows the
+    // buffer at row time if its output did not fit.
+    if (return_type == VEF_TYPE_STRING || return_type == VEF_TYPE_BINARY) {
       for (uint i = 0; i < arg_count; i++) {
         const auto *tc = m_args[i]->get_type_context();
         if (tc == nullptr) continue;
-        needed = std::max(needed,
-                          static_cast<size_t>(tc->max_decode_buffer_length()));
+        const int64_t len = return_type == VEF_TYPE_STRING
+                                ? tc->max_decode_buffer_length()
+                                : tc->field_buffer_length();
+        if (len > 0) needed = std::max(needed, static_cast<size_t>(len));
       }
     }
     if (MaybeResizeBuffer(needed)) return true;
