@@ -116,8 +116,8 @@ it.
 size and no offset, so even a struct nested inline can take one
 (`vef_type_params_t::token`, `VEF_PROTOCOL_6`). The rules:
 - A server or extension at a lower protocol leaves those bytes unset. A reader
-  checks the negotiated protocol before reading the field, as for an appended
-  field.
+  checks the protocol of the side that writes the field before reading it. For
+  a field the server writes, that is `vef_register_arg_t::protocol`.
 - If the struct is also written by the extension and read by the server, the
   server must not read the field there, because an older extension leaves it
   unset (`vef_type_params_t` in `vef_vdf_result_t`).
@@ -141,7 +141,8 @@ extension.
 Exception (`VEF_PROTOCOL_6`): `vef_type_params_t::token` sits between `count`
 and `keys`, so source that initializes the struct by position,
 `vef_type_params_t tp = {count, keys, values};`, no longer compiles: the second
-initializer now goes to `token`. Initialize it by field name instead. The SDK,
+initializer now goes to `token`. Zero-initialize it and assign each field by
+name instead (`vef_type_params_t tp{}; tp.count = count; ...`). The SDK,
 its examples and the test extensions do not initialize it by position; the
 server's own uses were changed with the field. Extension code outside this
 repository might.
