@@ -370,8 +370,9 @@ class FuncBuilder {
   template <auto Hook>
   constexpr FuncBuilder<Func, NumParams, Mode, HasPrerun> &postrun() {
     static_assert(detail::is_typed_postrun<Hook>(),
-                  "postrun<Hook>(): Hook must be void(PostrunArgs). Raw ABI "
-                  "signatures are not accepted.");
+                  "postrun<Hook>(): Hook must be void(PostrunArgs) or "
+                  "void(PostrunArgs, PostrunResult). Raw ABI signatures are "
+                  "not accepted.");
     postrun_ = &detail::typed_postrun_wrapper<Hook>;
     return *this;
   }

@@ -197,7 +197,8 @@ typedef enum : unsigned int {
                    // + bind_and_check_types on vef_func_desc_t: an optional
                    //   hook that resolves a call's type parameters at
                    //   analysis time, in place of the built-in rules.
-                   // + vef_postrun_result_t: postrun can report an error.
+                   // + vef_postrun_result_t: postrun can report an error,
+                   //   which the server writes to its error log.
                    // + max_result_length on vef_func_desc_t: an extension may
                    //   declare the maximum length of a STRING or BINARY result
                    //   so the result column is sized to hold the full value
@@ -692,9 +693,13 @@ typedef struct {
 typedef struct {
   // protocol >= VEF_PROTOCOL_5
 
-  // Result type: IS_VALUE on success, IS_ERROR on failure
+  // Result type: VEF_RESULT_VALUE on success, VEF_RESULT_ERROR on failure.
+  // Caller initializes to VEF_RESULT_VALUE. Postrun runs after the statement's
+  // outcome is decided, so an error does not fail the statement: the server
+  // writes it to the error log.
   vef_return_value_type_t type;
 
+  // Caller-provided buffer for error message (size VEF_MAX_ERROR_LEN).
   char *error_msg;
 } vef_postrun_result_t;
 

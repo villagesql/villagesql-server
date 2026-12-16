@@ -36,7 +36,9 @@ files in `villagesql/sdk/include/villagesql/*.h` NOT including the subdirectory
   `BinaryResult`, `CustomResult`
 - **Automatic protocol awareness**: `VEF_GENERATE_ENTRY_POINTS` sets the max
   protocol the extension will negotiate
-- **Lifecycle hooks**: `.prerun()`, `.postrun()` for per-query setup/teardown
+- **Lifecycle hooks**: `.prerun()`, `.postrun()` for per-query setup/teardown.
+  A postrun can report an error through `PostrunResult`; the server writes it
+  to its error log, and the query still succeeds.
 
 The API translates idiomatic C++ into the correct ABI calls. The key mechanism
 is the `Wrapper` template in `func_builder.h`, which converts typed C++

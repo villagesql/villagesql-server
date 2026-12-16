@@ -559,9 +559,22 @@ void vdf_handler::RunPostrun() {
   if (m_udf->vdf_func_desc->postrun == nullptr) return;
   vef_postrun_args_t postrun_args{};
   postrun_args.user_data = m_vdf_args.user_data;
+  char error_msg[VEF_MAX_ERROR_LEN] = {0};
   vef_postrun_result_t postrun_result{};
+  postrun_result.type = VEF_RESULT_VALUE;
+  postrun_result.error_msg = error_msg;
   m_udf->vdf_func_desc->postrun(&m_context, &postrun_args, &postrun_result);
   m_vdf_args.user_data = nullptr;
+
+  if (m_udf->vdf_protocol < VEF_PROTOCOL_5) return;
+  // Postrun runs after the statement's outcome is decided, so a failure cannot
+  // fail the statement. A warning raised here would not reach the client
+  // either. Log the failure instead.
+  if (postrun_result.type != VEF_RESULT_WARNING &&
+      postrun_result.type != VEF_RESULT_ERROR)
+    return;
+  LogVSQL(WARNING_LEVEL, "postrun of function '%s' failed: %s", m_udf->name.str,
+          error_msg[0] != '\0' ? error_msg : "postrun failed");
 }
 
 // Returns true if an argument could not be converted for the VDF; the error is

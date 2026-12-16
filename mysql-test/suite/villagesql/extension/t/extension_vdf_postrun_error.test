@@ -1,0 +1,84 @@
+# An error reported by a VDF's postrun, or an exception thrown from it, is
+# written to the error log. Postrun runs after the statement's outcome is
+# decided, so the statement still succeeds.
+
+--source include/have_debug.inc
+
+--let $extension_name = vdf_postrun_error
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/vdf_postrun_error.cc
+--source include/villagesql/create_extension_sdk.inc
+
+INSTALL EXTENSION vdf_postrun_error;
+
+--source include/save_error_log_position.inc
+
+--echo # SELECT
+SELECT vdf_postrun_error.postrun_error_probe(1) AS v;
+--let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 1
+--source include/assert_error_log.inc
+
+--echo # A postrun that throws
+SELECT vdf_postrun_error.postrun_throw_probe(2) AS v;
+--let $error_pattern = postrun of function .postrun_throw_probe. failed: VDF threw an exception .postrun threw.
+--source include/assert_error_log.inc
+
+--echo # A prerun that throws fails the statement, and nothing is logged
+--error ER_CANT_INITIALIZE_UDF
+SELECT vdf_postrun_error.prerun_throw_probe(3) AS v;
+--let $error_pattern = NONE
+--source include/assert_error_log.inc
+
+--echo # INSERT: the row is stored
+CREATE TABLE t (a INT);
+INSERT INTO t VALUES (vdf_postrun_error.postrun_error_probe(4));
+SELECT a FROM t;
+--let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 2
+--source include/assert_error_log.inc
+
+--echo # Prepared statement: one message per EXECUTE
+PREPARE s FROM 'SELECT vdf_postrun_error.postrun_error_probe(?) AS v';
+SET @x = 5;
+EXECUTE s USING @x;
+SET @x = 6;
+EXECUTE s USING @x;
+DEALLOCATE PREPARE s;
+let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 3
+  postrun of function .postrun_error_probe. failed: forced postrun error 4
+;
+--source include/assert_error_log.inc
+
+--echo # Stored function
+DELIMITER |;
+CREATE FUNCTION f(x INT) RETURNS INT DETERMINISTIC
+BEGIN
+  RETURN vdf_postrun_error.postrun_error_probe(x);
+END|
+DELIMITER ;|
+SELECT f(7) AS v;
+DROP FUNCTION f;
+--let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 5
+--source include/assert_error_log.inc
+
+--echo # Generated column: postrun runs when the table is closed
+CREATE TABLE g (a INT, b INT AS (vdf_postrun_error.postrun_error_probe(a)) STORED);
+--let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 6
+--source include/assert_error_log.inc
+INSERT INTO g (a) VALUES (8);
+--let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 7
+--source include/assert_error_log.inc
+SELECT a, b FROM g;
+--let $error_pattern = NONE
+--source include/assert_error_log.inc
+
+--echo # A step after prerun fails: the statement fails with its own error
+SET SESSION debug='+d,vdf_fail_after_prerun';
+--error ER_OUT_OF_RESOURCES
+SELECT vdf_postrun_error.postrun_error_probe(9) AS v;
+SET SESSION debug='-d,vdf_fail_after_prerun';
+--let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 8
+--source include/assert_error_log.inc
+
+DROP TABLE g;
+DROP TABLE t;
+UNINSTALL EXTENSION vdf_postrun_error;
