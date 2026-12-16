@@ -112,6 +112,19 @@ protocol 1.
 as any changes to the size will impact the layout of the struct that contains
 it.
 
+**A new field in what was alignment padding** is the third case. It changes no
+size and no offset, so even a struct nested inline can take one
+(`vef_type_params_t::token`, `VEF_PROTOCOL_6`). The rules:
+- A server or extension at a lower protocol leaves those bytes unset. A reader
+  checks the protocol of the side that writes the field before reading it. For
+  a field the server writes, that is `vef_register_arg_t::protocol`.
+- If the struct is also written by the extension and read by the server, the
+  server must not read the field there, because an older extension leaves it
+  unset (`vef_type_params_t` in `vef_vdf_result_t`).
+- It is an API change even though the ABI is compatible: source that
+  initializes the struct by position no longer compiles, or fills the wrong
+  field. See the exception below.
+
 ## How the API and ABI Evolve Together
 
 Adding new functionality often requires modifying both the ABI and the API —
@@ -124,6 +137,15 @@ The API can be extended with types and functionality that make it easier for
 extension developers, as long as extensions written against the previous version
 of the API will continue to compile and work, without any source changes in the
 extension.
+
+Exception (`VEF_PROTOCOL_6`): `vef_type_params_t::token` sits between `count`
+and `keys`, so source that initializes the struct by position,
+`vef_type_params_t tp = {count, keys, values};`, no longer compiles: the second
+initializer now goes to `token`. Zero-initialize it and assign each field by
+name instead (`vef_type_params_t tp{}; tp.count = count; ...`). The SDK,
+its examples and the test extensions do not initialize it by position; the
+server's own uses were changed with the field. Extension code outside this
+repository might.
 
 Changing the ABI should be done to improve the interactions with the server and
 changes need not be visible to the API users. However, it is imperative that an

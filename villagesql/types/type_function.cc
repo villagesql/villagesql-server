@@ -157,8 +157,7 @@ bool IntrinsicDefaultFunction::invoke(const vef_type_params_t &type_params,
                                       char *error_msg) const {
   char str_buffer[VEF_MAX_TYPE_PARAMS_STRING_LEN];
   SpecialVdfCall<StringResult> call(vdf_);
-  call.init(TypeParameterSlice(type_params.count, type_params.keys,
-                               type_params.values));
+  call.init(TypeParameterSlice(type_params));
   auto r = call.invoke(str_buffer, sizeof(str_buffer));
   if (!r) {
     snprintf(error_msg, VEF_MAX_ERROR_LEN, "%s", call.error_msg());
