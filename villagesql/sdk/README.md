@@ -90,10 +90,12 @@ next to the parity check in `veb_file.cc`.
 
 Any changes to the ABI/API must be done in the Unstable/Development version of
 the headers (`villagesql/sdk/include`), never in a frozen `stable_sdk/`
-snapshot. New fields go at the **end** of the relevant descriptor struct,
+snapshot. Everything under `stable_sdk/v{N}/` is frozen, its `test_extension/`
+included. New fields go at the **end** of the relevant descriptor struct,
 guarded by a comment marking the minimum protocol required (e.g.,
-`// protocol >= VEF_PROTOCOL_6`). See [API_ABI.md](API_ABI.md) for the full
-rules.
+`// protocol >= VEF_PROTOCOL_6`). A change in behavior, such as a stricter
+check, is gated on the protocol in development in the same way, so a stable
+protocol keeps its behavior. See [API_ABI.md](API_ABI.md) for the full rules.
 
 ### Rolling the protocol version (stabilizing)
 

@@ -27,8 +27,8 @@ distinction between API and ABI and how each evolves.
 Concretely:
 
 - `stable_sdk/v{N}/` snapshots are the frozen ABI surface for protocol N.
-  An extension compiled against a frozen snapshot must continue to load on
-  all future server versions.
+  An extension compiled against a frozen snapshot must continue to load and
+  behave the same on all future server versions.
 - Compile-time checks in `unittest/gunit/villagesql/` pin the layout of every
   stable protocol: `abi_v{N}_check-t.cc` checks each frozen snapshot, and
   `abi_dev_check-t.cc` checks that these headers keep every stable offset.

@@ -45,13 +45,14 @@ never touch `vef_invalue_t` directly.
 
 ### API Stability and SDK Versioning
 
-The `stable_sdk/v1/` directory contains a frozen snapshot of the SDK headers for
-protocol 1. Extensions compiled against stable v1 headers produce valid
-protocol-1 binaries that load on any current server.
+Each stable (odd) protocol N has a frozen snapshot of the SDK under
+`stable_sdk/v{N}/`. An extension compiled against a snapshot produces a
+protocol-N binary that loads on every later server. Everything in a snapshot is
+frozen, its test extension included: never edit it.
 
-The development SDK headers (`sdk/` directory) are the API for protocol-2
-features. When a new stable protocol version is finalized, a corresponding
-frozen SDK snapshot will be added to `stable_sdk/`.
+The development SDK headers (`sdk/include/`) are the API for the protocol in
+development. When that protocol is stabilized, its snapshot is added to
+`stable_sdk/`; see "Rolling the protocol version" in [README.md](README.md).
 
 ## The VEF ABI
 
@@ -111,6 +112,21 @@ protocol 1.
 **Structs nested inline** (not accessed through a pointer) require special care
 as any changes to the size will impact the layout of the struct that contains
 it.
+
+### Stable protocol behavior is frozen
+
+A stable protocol's behavior is part of its contract, not just its struct
+layout. An extension that works on the release that shipped its protocol must
+keep working the same way on every later server. A new check, a stricter rule,
+or any other change in what the server accepts from or hands to an extension
+applies only from the protocol in development: gate it on
+`protocol >= VEF_PROTOCOL_{N}`, where N is the even version in development.
+
+List the change under that version in `abi/types.h` and in the protocol table
+in [README.md](README.md). When the protocol is stabilized, the roll retargets
+these checks like any other use of it. To test that an extension at a stable
+protocol keeps its old behavior, see "Testing a stable protocol's behavior" in
+[Docs/WRITING_MTR_TESTS.md](../../Docs/WRITING_MTR_TESTS.md).
 
 ## How the API and ABI Evolve Together
 
