@@ -72,6 +72,18 @@
 //                where the output size scales with the input column's
 //                max_decode_buffer_length.
 //
+//   LARGE_BINARY_TYPE(N)
+//              - Parameterized N-byte type whose to_binary writes the stored
+//                bytes straight into the result buffer, without asking the
+//                server to grow it.  Used to exercise the server's
+//                result-buffer sizing for T::to_binary, where the output size
+//                is the input column's stored size.
+//
+//   LARGE_VAR_BINARY_TYPE
+//              - Variable-length type, up to 4096 bytes, with the same
+//                to_binary.  Its result buffer is sized by
+//                max_persisted_length.
+//
 //   Parameter-validation edge-case types (see block comment further down):
 //     BAD_LEN_PARAM_TYPE(N), EMPTY_PARAMS_TYPE(N), LENIENT_PARAM_TYPE(N),
 //     STRICT_PARAM_TYPE(N), EXTRA_KEY_PARAM_TYPE(N).
@@ -453,6 +465,138 @@ int large_decode_compare(vsql::CustomArgWith<LargeDecodeParams>,
   return 0;
 }
 
+// LARGE_BINARY_TYPE(length): parameterized type storing `length` bytes of
+// 0xAB.  Its to_binary writes the stored bytes straight into the result
+// buffer and fails if they do not fit, instead of calling BinaryResult::set,
+// which would report the full size and have the server grow the buffer and
+// re-invoke.  An SDK without that retry behaves the same way, so the result
+// buffer must already be the size of the input column's stored value.
+
+constexpr int64_t kLargeBinaryMaxLen = 4096;
+
+struct LargeBinaryParams {
+  int64_t length;
+
+  static LargeBinaryParams parse(
+      const std::map<std::string, std::string> &params) {
+    auto it = params.find("length");
+    return LargeBinaryParams{std::strtoll(it->second.c_str(), nullptr, 0)};
+  }
+
+  static void to_strings(const LargeBinaryParams &p,
+                         std::map<std::string, std::string> &out) {
+    out["length"] = std::to_string(p.length);
+  }
+};
+
+bool large_binary_int_to_params(int64_t value,
+                                std::map<std::string, std::string> &params,
+                                char *error_msg) {
+  if (value <= 0 || value > kLargeBinaryMaxLen) {
+    snprintf(error_msg, VEF_MAX_ERROR_LEN,
+             "LARGE_BINARY_TYPE length must be 1..%" PRId64,
+             kLargeBinaryMaxLen);
+    return true;
+  }
+  params["length"] = std::to_string(value);
+  return false;
+}
+
+bool large_binary_resolve_params(
+    const std::map<std::string, std::string> &params,
+    vsql::ResolvedTypeParams *result, char *error_msg) {
+  auto it = params.find("length");
+  if (it == params.end()) {
+    snprintf(error_msg, VEF_MAX_ERROR_LEN,
+             "LARGE_BINARY_TYPE length is required");
+    return true;
+  }
+  int64_t length = std::strtoll(it->second.c_str(), nullptr, 0);
+  if (length <= 0 || length > kLargeBinaryMaxLen) {
+    snprintf(error_msg, VEF_MAX_ERROR_LEN,
+             "LARGE_BINARY_TYPE length must be 1..%" PRId64,
+             kLargeBinaryMaxLen);
+    return true;
+  }
+  result->persisted_length = length;
+  result->max_decode_buffer_length = 16;
+  return false;
+}
+
+void large_binary_encode(vsql::MaybeParams<LargeBinaryParams> &params,
+                         std::string_view from, vsql::CustomResult out) {
+  // The column's length is the value. A bare value takes its length from the
+  // input, e.g. from_string('2048'), and is 1 byte if that is not a valid
+  // length.
+  if (!params.is_known()) {
+    int64_t length = std::strtoll(std::string(from).c_str(), nullptr, 10);
+    if (length <= 0 || length > kLargeBinaryMaxLen) length = 1;
+    params.set(LargeBinaryParams{length});
+  }
+  const auto length = static_cast<size_t>(params.value().length);
+  auto buf = out.buffer();
+  if (buf.size() < length) return;
+  memset(buf.data(), 0xAB, length);
+  out.set_length(length);
+}
+
+void large_binary_decode(vsql::CustomArgWith<LargeBinaryParams>,
+                         vsql::StringResult out) {
+  out.set("B");
+}
+
+void large_binary_to_binary(vsql::CustomArgWith<LargeBinaryParams> in,
+                            vsql::BinaryResult out) {
+  auto data = in.value();
+  auto buf = out.buffer();
+  if (buf.size() < data.size()) {
+    out.error("LARGE_BINARY_TYPE::to_binary: result buffer too small");
+    return;
+  }
+  memcpy(buf.data(), data.data(), data.size());
+  out.set_length(data.size());
+}
+
+int large_binary_compare(vsql::CustomArgWith<LargeBinaryParams>,
+                         vsql::CustomArgWith<LargeBinaryParams>) {
+  return 0;
+}
+
+// LARGE_VAR_BINARY_TYPE: variable-length type, up to kLargeBinaryMaxLen bytes,
+// storing the input bytes.  Its to_binary fails, like LARGE_BINARY_TYPE's,
+// when the value does not fit the result buffer, whose size for a
+// variable-length type comes from max_persisted_length.
+
+void large_var_binary_encode(std::string_view from, vsql::CustomResult out) {
+  auto buf = out.buffer();
+  if (from.size() > buf.size() || buf.size() == 0) return;
+  // A value is at least 1 byte, so the empty default is a single zero byte.
+  if (from.empty()) {
+    buf.data()[0] = 0;
+    out.set_length(1);
+    return;
+  }
+  memcpy(buf.data(), from.data(), from.size());
+  out.set_length(from.size());
+}
+
+void large_var_binary_decode(vsql::CustomArg, vsql::StringResult out) {
+  out.set("B");
+}
+
+void large_var_binary_to_binary(vsql::CustomArg in, vsql::BinaryResult out) {
+  auto data = in.value();
+  auto buf = out.buffer();
+  if (buf.size() < data.size()) {
+    out.error("LARGE_VAR_BINARY_TYPE::to_binary: result buffer too small");
+    return;
+  }
+  memcpy(buf.data(), data.data(), data.size());
+  out.set_length(data.size());
+}
+
+int large_var_binary_compare(vsql::CustomArg, vsql::CustomArg) { return 0; }
+
 // test_result_kind: exercises VEF_RESULT_WARNING vs VEF_RESULT_ERROR.
 //
 // Input string controls the outcome:
@@ -492,6 +636,8 @@ static constexpr const char kNoDefaultParamTypeName[] = "NO_DEFAULT_PARAM_TYPE";
 static constexpr const char kNoDefaultVarParamTypeName[] =
     "NO_DEFAULT_VAR_PARAM_TYPE";
 static constexpr const char kLargeDecodeTypeName[] = "LARGE_DECODE_TYPE";
+static constexpr const char kLargeBinaryTypeName[] = "LARGE_BINARY_TYPE";
+static constexpr const char kLargeVarBinaryTypeName[] = "LARGE_VAR_BINARY_TYPE";
 
 constexpr auto FAULT_BLOB = vsql::make_type<kFaultBlobTypeName>()
                                 .persisted_length(kFaultBlobSize)
@@ -576,6 +722,31 @@ constexpr auto LARGE_DECODE_TYPE =
         .from_string<&large_decode_encode>()
         .to_string<&large_decode_decode>()
         .compare<&large_decode_compare>()
+        .build();
+
+constexpr auto LARGE_BINARY_TYPE =
+    vsql::make_type<kLargeBinaryTypeName>()
+        .persisted_length(-1)
+        .max_decode_buffer_length(16)
+        .max_persisted_length(kLargeBinaryMaxLen)
+        .params<LargeBinaryParams>()
+        .int_to_params<&large_binary_int_to_params>()
+        .resolve_params<&large_binary_resolve_params>()
+        .from_string<&large_binary_encode>()
+        .to_string<&large_binary_decode>()
+        .to_binary<&large_binary_to_binary>()
+        .compare<&large_binary_compare>()
+        .build();
+
+constexpr auto LARGE_VAR_BINARY_TYPE =
+    vsql::make_type<kLargeVarBinaryTypeName>()
+        .variable_length_type()
+        .max_persisted_length(kLargeBinaryMaxLen)
+        .max_decode_buffer_length(16)
+        .from_string<&large_var_binary_encode>()
+        .to_string<&large_var_binary_decode>()
+        .to_binary<&large_var_binary_to_binary>()
+        .compare<&large_var_binary_compare>()
         .build();
 
 // ---- PVEC type: parameterized vector of N int16 values ------------------
@@ -1660,6 +1831,8 @@ VEF_GENERATE_ENTRY_POINTS(
         .type(NO_DEFAULT_PARAM_TYPE)
         .type(NO_DEFAULT_VAR_PARAM_TYPE)
         .type(LARGE_DECODE_TYPE)
+        .type(LARGE_BINARY_TYPE)
+        .type(LARGE_VAR_BINARY_TYPE)
         .type(PVEC)
         // Parameter-validation edge-case types
         .type(BAD_LEN_PARAM_TYPE)
