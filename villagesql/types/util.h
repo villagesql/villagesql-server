@@ -221,6 +221,26 @@ extern bool ResolveTypeToContext(std::string_view extension_name,
                                  MEM_ROOT &mem_root,
                                  const TypeContext *&result);
 
+// Returns the name of the type with these parameters as SHOW CREATE TABLE
+// prints it: "ext.type", "ext.type(N)" when the type's int_to_params turns N
+// back into exactly these parameters, or "ext.type('k1=v1,k2=v2,...')". The
+// caller must hold a victionary read guard or write guard for the whole call,
+// because the descriptor and the extension functions it calls are only valid
+// while one is held.
+extern std::string BuildQualifiedName(const TypeDescriptor &descriptor,
+                                      const TypeParameters &parameters);
+
+// Sets out to the name of a custom column's type as SHOW CREATE TABLE prints
+// it, e.g. "vsql_tvector.TVECTOR(3)", from the column's
+// villagesql.custom_columns row. Takes the name from the type's TypeContext if
+// it is in the type cache, and otherwise builds it without creating the
+// TypeContext. Returns true in case of error.
+extern bool GetCustomTypeName(const std::string &extension_name,
+                              const std::string &type_name,
+                              const std::string &extension_version,
+                              const std::string &parameters_json,
+                              std::string *out);
+
 // Verify that the storage engine is InnoDB; otherwise, report an error naming
 // the operation ("create table", "alter table").
 // Returns false on success and true on error.
