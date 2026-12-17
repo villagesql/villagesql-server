@@ -1,6 +1,8 @@
 # Prow for this repository: /commands on issues and pull requests,
 # needs-* labels, reviewers from OWNERS files, automatic merging
-# on lgtm, and labels created from prow.yaml.
+# on lgtm, the CLA check and signing, and labels created from prow.yaml.
+# Runs as villagesql-release-bot through the PROW_BOT_TOKEN organization secret.
+# Shared settings, including the cla section: villagesql/.github/prow.yaml
 # Docs: https://github.com/cncf/prow-github-actions/blob/main/docs/installing.md
 name: Prow
 on:
@@ -8,17 +10,18 @@ on:
     types: [opened, reopened, labeled, unlabeled]
   issue_comment:
     types: [created]
-  # pull_request_target, not pull_request: fork pull requests get a
-  # write token, so they can be labeled and merged too. This is
-  # safe because nothing here checks out or runs pull request code;
-  # the reusable workflow only checks out cncf/prow-github-actions itself.
+  # pull_request_target, not pull_request: fork pull requests get the
+  # secret, so they can be labeled, checked for the CLA and merged too.
+  # This is safe because nothing here checks out or runs pull request
+  # code; the reusable workflow only checks out cncf/prow-github-actions.
   pull_request_target:
     types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
   pull_request_review:
     types: [submitted, dismissed]
   check_suite:
     types: [completed]
-  # backstop for merges missed by the events above
+  # hourly, matching sweep.lookback: 1h: blunderbuss's delayed review
+  # requests, the CLA check and merges for anything an event missed
   schedule:
     - cron: '0 * * * *'
   # label-sync: run once after installing, then whenever .github/prow.yaml changes
@@ -45,11 +48,22 @@ concurrency:
 
 jobs:
   prow:
-    if: github.event_name != 'workflow_dispatch' && github.event_name != 'push'
-    uses: cncf/prow-github-actions/.github/workflows/prow.yml@e3119adfdf11b3b9491f7a3ed807f48687e18733
+    # a copy of this repository outside villagesql has neither the token nor the signatures
+    if: github.repository_owner == 'villagesql' && github.event_name != 'workflow_dispatch' && github.event_name != 'push'
+    # d4dc3ee: the merge of cncf/prow-github-actions#790 (CLA signing and enforcement); move to the first release that contains it
+    uses: cncf/prow-github-actions/.github/workflows/prow.yml@d4dc3eebd4b78099a9b154eaa961f6fa7858df11
+    secrets:
+      token: ${{ secrets.PROW_BOT_TOKEN }}
+    with:
+      # the upstream default list plus /check-cla, which also switches the CLA check and signing on
+      prow-commands: /assign /unassign /cc /uncc /auto-cc /approve /lgtm /hold /close /reopen /lock /retitle /milestone /remove /area /kind /priority /label /lifecycle /stage /status /help /good-first-issue /check-required-labels /check-cla /retest /test /ok-to-test /label-sync
+      # sweep only on the schedule; lgtm on every event
+      jobs: ${{ github.event_name == 'schedule' && 'lgtm sweep' || 'lgtm' }}
 
   label-sync:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
-    uses: cncf/prow-github-actions/.github/workflows/prow.yml@e3119adfdf11b3b9491f7a3ed807f48687e18733
+    if: github.repository_owner == 'villagesql' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    uses: cncf/prow-github-actions/.github/workflows/prow.yml@d4dc3eebd4b78099a9b154eaa961f6fa7858df11
+    secrets:
+      token: ${{ secrets.PROW_BOT_TOKEN }}
     with:
       jobs: label-sync
