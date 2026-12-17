@@ -197,8 +197,7 @@ typedef enum : unsigned int {
                    // + bind_and_check_types on vef_func_desc_t: an optional
                    //   hook that resolves a call's type parameters at
                    //   analysis time, in place of the built-in rules.
-                   // + vef_postrun_result_t: postrun can report an error,
-                   //   which the server writes to its error log.
+                   // + vef_postrun_result_t: postrun can report an error.
                    // + max_result_length on vef_func_desc_t: an extension may
                    //   declare the maximum length of a STRING or BINARY result
                    //   so the result column is sized to hold the full value
