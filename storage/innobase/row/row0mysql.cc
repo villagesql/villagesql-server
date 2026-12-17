@@ -942,6 +942,7 @@ row_prebuilt_t *row_create_prebuilt(
   prebuilt->m_knn_query = false;
   prebuilt->m_knn_limit_is_exact = true;
   prebuilt->m_knn_limit = 0;
+  prebuilt->m_knn_order_fn_id = 0;
 
   return prebuilt;
 }

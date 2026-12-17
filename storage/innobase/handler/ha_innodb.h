@@ -151,7 +151,7 @@ class ha_innobase : public handler {
   int index_init(uint index, bool sorted) override;
 
   int knn_index_init(uint index, const uchar *key, uint length, ha_rows limit,
-                     bool limit_is_exact) override;
+                     bool limit_is_exact, uint32_t order_fn_id) override;
 
   int index_end() override;
 
