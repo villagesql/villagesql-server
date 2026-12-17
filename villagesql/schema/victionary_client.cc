@@ -38,10 +38,15 @@ namespace villagesql {
 
 namespace {
 
-// What one thread is reading: the generation of the snapshot, or 0 for none.
-// Generations start at 1.
+// What one thread is reading.
 struct ReaderRecord {
-  std::atomic<uint64_t> generation{0};
+  // The snapshot the thread reads, or nullptr for none. Written by the
+  // thread itself and read by writers.
+  std::atomic<const VictionarySnapshot *> reading{nullptr};
+
+  // How many reads the thread has begun and not ended. Only the thread
+  // itself uses it.
+  unsigned depth{0};
 };
 
 // The records of all threads that have read the victionary and still live.
@@ -88,38 +93,50 @@ ReaderRecord &ThisThreadReaderRecord() {
 
 }  // namespace
 
-void VictionaryReaderRegistry::begin_read(uint64_t generation) {
-  assert(generation != 0);
+const VictionarySnapshot *VictionaryReaderRegistry::begin_read(
+    const std::atomic<const VictionarySnapshot *> &published) {
   ReaderRecord &record = ThisThreadReaderRecord();
-  assert(record.generation.load() == 0 &&
-         "This thread is already reading a snapshot");
-  record.generation.store(generation);
+  if (record.depth++ > 0) {
+    // Already reading: stay on that snapshot, which the record keeps alive.
+    return record.reading.load(std::memory_order_relaxed);
+  }
+
+  // Record the snapshot before using it, then check that it is still the
+  // published one. A writer stores the next snapshot before it reads the
+  // records, so if the check passes, the writer that replaces this snapshot
+  // will see the record and keep the snapshot alive. If it fails, the
+  // snapshot may already be freed: take the newer one. The snapshot is not
+  // dereferenced until the check has passed. All four accesses must stay
+  // sequentially consistent for this to hold.
+  const VictionarySnapshot *snapshot = published.load();
+  for (;;) {
+    record.reading.store(snapshot);
+    const VictionarySnapshot *current = published.load();
+    if (current == snapshot) return snapshot;
+    snapshot = current;
+  }
 }
 
 void VictionaryReaderRegistry::end_read() {
-  ThisThreadReaderRecord().generation.store(0);
+  ReaderRecord &record = ThisThreadReaderRecord();
+  assert(record.depth > 0);
+  if (--record.depth == 0) record.reading.store(nullptr);
 }
 
-void VictionaryReaderRegistry::wait_for_readers_before(uint64_t generation) {
-  assert(ThisThreadReaderRecord().generation.load() == 0 &&
-         "A thread cannot wait for its own read to end");
+bool VictionaryReaderRegistry::is_reading() {
+  return ThisThreadReaderRecord().depth > 0;
+}
 
+std::vector<const VictionarySnapshot *>
+VictionaryReaderRegistry::snapshots_being_read() {
+  std::vector<const VictionarySnapshot *> result;
   ReaderRecords &all = AllReaderRecords();
-  for (;;) {
-    {
-      const std::lock_guard<std::mutex> lock(all.mutex);
-      const bool older_reader =
-          std::ranges::any_of(all.records, [&](const ReaderRecord *record) {
-            const uint64_t reading = record->generation.load();
-            return reading != 0 && reading < generation;
-          });
-      if (!older_reader) return;
-    }
-    // A reader holds its snapshot for the life of a guard, so this is short.
-    // The writers that wait are rare (UNINSTALL EXTENSION), so poll instead
-    // of making every reader signal when it stops reading.
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  const std::lock_guard<std::mutex> lock(all.mutex);
+  for (const ReaderRecord *record : all.records) {
+    const VictionarySnapshot *reading = record->reading.load();
+    if (reading != nullptr) result.push_back(reading);
   }
+  return result;
 }
 
 // Builds the next snapshot from the published one and publishes it. This is
@@ -130,17 +147,21 @@ void VictionaryReaderRegistry::wait_for_readers_before(uint64_t generation) {
 // publishes, nothing it does is visible to anyone else, and a writer that is
 // destroyed without publishing changes nothing.
 //
-// Until readers stop taking the victionary lock, the caller also holds that
-// lock in write mode: readers use the published snapshot without keeping it
-// alive themselves, so it cannot be replaced while one of them is reading.
+// Readers are never held up: they go on reading the snapshot they have, or
+// take the published one, which is replaced in one step.
 class VictionarySnapshotWriter {
  public:
   explicit VictionarySnapshotWriter(VictionaryClient &client)
-      : m_client(client),
-        m_writer_lock(client.m_writer_mutex),
-        m_next(new VictionarySnapshot(*client.m_snapshot)) {
-    m_client.assert_write_lock_held();
+      : m_client(client) {
+    m_client.lock_writer();
+    m_next.reset(new VictionarySnapshot(*m_client.m_snapshot));
   }
+
+  ~VictionarySnapshotWriter() { m_client.unlock_writer(); }
+
+  VictionarySnapshotWriter(const VictionarySnapshotWriter &) = delete;
+  VictionarySnapshotWriter &operator=(const VictionarySnapshotWriter &) =
+      delete;
 
   // The next snapshot as built so far: the published one with this writer's
   // changes.
@@ -162,7 +183,7 @@ class VictionarySnapshotWriter {
   template <typename Map>
   Map &replace_with_empty(
       std::shared_ptr<const Map> VictionarySnapshot::*member) {
-    std::shared_ptr<Map> empty = std::make_shared<Map>(&m_client.m_lock);
+    std::shared_ptr<Map> empty = std::make_shared<Map>();
     (*m_next).*member = empty;
     return *empty;
   }
@@ -172,14 +193,26 @@ class VictionarySnapshotWriter {
   // victionary generation; creating a context on first use does not.
   // The writer must not be used afterwards.
   void publish(bool entries_changed) {
+    // The generation changes before the snapshot does. Whoever checks what
+    // it kept from an older snapshot against the generation then finds it
+    // stale no later than the new entries can be read.
     if (entries_changed) BumpVictionaryGeneration();
     m_next->m_generation = VictionaryGeneration();
+
+    std::shared_ptr<const VictionarySnapshot> replaced =
+        std::move(m_client.m_snapshot);
     m_client.m_snapshot = std::move(m_next);
+    m_client.m_published.store(m_client.m_snapshot.get());
+
+    // A reader may still be on the replaced snapshot. It is freed here if
+    // not, and otherwise by a later writer.
+    m_client.m_retired.push_back(
+        {++m_client.m_retired_count, std::move(replaced)});
+    m_client.reclaim_retired_snapshots();
   }
 
  private:
   VictionaryClient &m_client;
-  std::lock_guard<std::mutex> m_writer_lock;
   std::shared_ptr<VictionarySnapshot> m_next;
 };
 
@@ -191,13 +224,9 @@ VictionaryClient &VictionaryClient::instance() {
 }
 
 VictionaryClient::~VictionaryClient() {
-  if (m_initialized.load()) {
-    // During program shutdown, logging system may be destroyed
-    // So we skip the destroy() call which logs messages
-    // Just clean up the lock directly
-    mysql_rwlock_destroy(&m_lock);
-    m_initialized.store(false);
-  }
+  // During program shutdown, logging system may be destroyed
+  // So we skip the destroy() call which logs messages
+  m_initialized.store(false);
 }
 
 bool VictionaryClient::init(THD *thd) {
@@ -213,13 +242,6 @@ bool VictionaryClient::init(THD *thd) {
 
   if (should_assert_if_null(thd)) {
     LogVSQL(ERROR_LEVEL, "THD invalid for VictionaryClient!");
-    return true;
-  }
-
-  // Initialize the rwlock. We need to do this here, instead of in the
-  // constructor, since we do lazy initialization of the singleton.
-  if (should_assert_if_true(mysql_rwlock_init(PSI_NOT_INSTRUMENTED, &m_lock))) {
-    LogVSQL(ERROR_LEVEL, "Failed to initialize VictionaryClient lock");
     return true;
   }
 
@@ -247,13 +269,6 @@ bool VictionaryClient::init_for_testing() {
   // Clear the flag when done, even for errors
   auto guard = create_scope_guard([this]() { m_initializing.store(false); });
 
-  // Initialize the rwlock. We need to do this here, instead of in the
-  // constructor, since we do lazy initialization of the singleton.
-  if (should_assert_if_true(mysql_rwlock_init(PSI_NOT_INSTRUMENTED, &m_lock))) {
-    LogVSQL(ERROR_LEVEL, "Failed to initialize VictionaryClient lock");
-    return true;
-  }
-
   // Skip loading from database tables - just mark as initialized
   m_initialized.store(true);
 
@@ -268,9 +283,6 @@ void VictionaryClient::destroy() {
 
   // Clear all tables
   clear_all_tables();
-
-  // Destroy the lock
-  mysql_rwlock_destroy(&m_lock);
 
   m_initialized.store(false);
   LogVSQL(INFORMATION_LEVEL, "VictionaryClient destroyed");
@@ -295,25 +307,81 @@ std::vector<const SpParamEntry *> VictionaryReadView::GetCustomSpParamsForSP(
   return sp_params().get_prefix_committed(SpParamKeyPrefix(db_name, sp_name));
 }
 
+void VictionaryClient::reclaim_retired_snapshots() {
+  if (m_retired.empty()) return;
+
+  const std::vector<const VictionarySnapshot *> being_read =
+      VictionaryReaderRegistry::snapshots_being_read();
+  // Dropping the last reference frees the snapshot, with the maps and the
+  // entries that only it still holds.
+  std::erase_if(m_retired, [&](const RetiredSnapshot &retired) {
+    return std::ranges::find(being_read, retired.snapshot.get()) ==
+           being_read.end();
+  });
+}
+
+// How a writer waits for readers to leave replaced snapshots: it looks
+// again after this pause. A reader keeps its snapshot only for the life of a
+// guard, so the wait is short, and the writers that wait are rare (UNINSTALL
+// EXTENSION), so they poll instead of making every reader signal when it
+// stops reading.
+//
+// A writer must not pause with the writer mutex held: a reader that is
+// creating a context needs the mutex to finish, and to end its read.
+static void PauseForReaders(unsigned attempt) {
+  if (attempt < 100) {
+    std::this_thread::yield();
+  } else {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+}
+
+void VictionaryClient::lock_writer_alone() {
+  // This thread's own read would keep its snapshot alive, and the wait would
+  // never end if that snapshot has been replaced.
+  assert(!VictionaryReaderRegistry::is_reading() &&
+         "This write guard cannot be taken while holding a read guard");
+
+  for (unsigned attempt = 0;; attempt++) {
+    lock_writer();
+    reclaim_retired_snapshots();
+    if (m_retired.empty()) return;
+    unlock_writer();
+    PauseForReaders(attempt);
+  }
+}
+
 void VictionaryClient::wait_for_readers_of_older_snapshots() {
-  // A guard held by this thread would count as a reader, and the wait would
-  // never end.
-  assert_lock_not_held();
-  VictionaryReaderRegistry::wait_for_readers_before(VictionaryGeneration());
+  // As in lock_writer_alone(): the wait would never end.
+  assert(!VictionaryReaderRegistry::is_reading() &&
+         "Cannot wait for readers while holding a read guard");
+
+  // The snapshots replaced so far are the ones to wait for, not those that
+  // other writers replace while this one waits.
+  uint64_t last_to_wait_for = 0;
+  for (unsigned attempt = 0;; attempt++) {
+    lock_writer();
+    reclaim_retired_snapshots();
+    if (attempt == 0) last_to_wait_for = m_retired_count;
+    const bool still_read =
+        !m_retired.empty() && m_retired.front().sequence <= last_to_wait_for;
+    unlock_writer();
+    if (!still_read) return;
+    PauseForReaders(attempt);
+  }
 }
 
 void VictionaryClient::commit_all_tables(VictionarySessionRef session) {
-  // Callers must release any victionary lock first: taking the write lock
-  // below while this thread holds the lock would self-deadlock.
-  assert_lock_not_held();
+  // Callers must release a write guard first: becoming a writer below while
+  // this thread holds the writer mutex would self-deadlock.
+  assert_writer_not_held();
   if (!m_initialized.load()) return;
 
   // Every transaction commit reaches this point. A session without
   // uncommitted operations has nothing to apply, whatever other sessions have
-  // pending, so it does not take the global write lock.
+  // pending, so it takes no lock at all.
   if (!session.has_uncommitted()) return;
 
-  auto guard = get_write_guard();
   VictionarySnapshotWriter writer(*this);
 
   const bool changes_type_descriptors =
@@ -352,25 +420,15 @@ void VictionaryClient::commit_all_tables(VictionarySessionRef session) {
 }
 
 void VictionaryClient::rollback_all_tables(VictionarySessionRef session) {
-  // Callers must release any victionary lock first: taking the write lock
-  // below while this thread holds the lock would self-deadlock.
-  assert_lock_not_held();
   if (!m_initialized.load()) return;
 
-  // See commit_all_tables(): nothing pending means nothing to discard.
-  if (!session.has_uncommitted()) return;
-
-  auto guard = get_write_guard();
-
-  // Only the session's own operations change, so there is nothing to
-  // publish.
-  VictionarySnapshot::for_each_map(
-      [&](auto member) { ((*m_snapshot).*member)->rollback(session); });
+  // Only the session's own operations change: nothing that is shared is
+  // read or written, so there is nothing to lock or publish.
+  if (VictionarySession *state = session.get()) state->discard_uncommitted();
 }
 
 VictionaryClient::Savepoint VictionaryReadView::savepoint_all_tables(
     VictionarySessionRef session) const {
-  m_client.assert_read_or_write_lock_held();
   return {.properties = properties().savepoint(session),
           .columns = columns().savepoint(session),
           .sp_params = sp_params().savepoint(session),
@@ -390,8 +448,6 @@ VictionaryClient::Savepoint VictionaryReadView::savepoint_all_tables(
 void VictionaryWriteGuard::rollback_all_tables_to(
     VictionarySessionRef session,
     const VictionaryClient::Savepoint &savepoint) const {
-  m_client.assert_write_lock_held();
-
   properties().rollback_to(session, savepoint.properties);
   columns().rollback_to(session, savepoint.columns);
   sp_params().rollback_to(session, savepoint.sp_params);
@@ -416,8 +472,8 @@ bool VictionaryClient::write_all_uncommitted_entries(THD *thd) {
 
   if (!m_initialized.load()) {
     // If this is called before init(), then there cannot be any uncommitted
-    // entries, as the lock is not initialized. This can happen very early on in
-    // startup/initialization of the database.
+    // entries. This can happen very early on in startup/initialization of the
+    // database.
     return false;
   }
 
@@ -428,7 +484,8 @@ bool VictionaryClient::write_all_uncommitted_entries(THD *thd) {
   // based on the DDL statements that are replicated.
   const Disable_binlog_guard binlog_guard(thd);
 
-  // Acquire read lock to access uncommitted entries
+  // The maps know how to write their entries; the uncommitted entries
+  // themselves are the session's own.
   auto guard = get_read_guard();
 
   bool error = false;
@@ -482,8 +539,6 @@ bool VictionaryClient::reload_all_tables(THD *thd) {
 
   LogVSQL(INFORMATION_LEVEL, "Reloading all system table metadata");
 
-  // Acquire write lock for reloading
-  auto guard = get_write_guard();
   VictionarySnapshotWriter writer(*this);
 
   bool error = false;
@@ -519,7 +574,6 @@ bool VictionaryClient::reload_ddl_tables(THD *thd) {
 
   LogVSQL(INFORMATION_LEVEL, "Reloading DDL system table metadata");
 
-  auto guard = get_write_guard();
   VictionarySnapshotWriter writer(*this);
   const bool error = reload_ddl_tables_locked(thd, writer);
   // See reload_all_tables(): published even after an error.
@@ -583,7 +637,6 @@ std::vector<const IndexColumnEntry *> VictionaryReadView::GetColumnsForIndex(
 
 void VictionaryClient::init_index_id_counter(
     const SystemTableMap<IndexEntry> &custom_indexes) {
-  assert_write_lock_held();
   uint64_t max_id = 0;
   for (const IndexEntry *entry : custom_indexes.get_all_committed()) {
     if (entry->index_id > max_id) max_id = entry->index_id;
@@ -599,7 +652,6 @@ void VictionaryClient::clear_all_tables() {
     return;
   }
 
-  auto guard = get_write_guard();
   VictionarySnapshotWriter writer(*this);
 
   VictionarySnapshot::for_each_map(
@@ -614,16 +666,31 @@ void VictionaryClient::clear_all_tables() {
 // since another writer may have created the context since the caller looked.
 // If it is still missing, creates it and publishes a snapshot that has it.
 //
-// TODO(villagesql-performance): Once readers no longer take the victionary
-// lock, the caller's descriptor can come from an older snapshot than the
-// current one. Check here that it is still the committed descriptor before
-// creating a context that points at it.
-template <typename Context, PersistenceMode Mode, typename Descriptor>
+// The caller read descriptor from its own snapshot, which can be older than
+// the current one. A context must not point at a descriptor that a commit
+// has removed since: that commit has already swept the contexts of the
+// descriptors it removed, and would not remove this one. Commits and this
+// function are both writers, so the check and the creation cannot be split
+// by a commit.
+template <typename Context, PersistenceMode ContextMode, typename Descriptor,
+          PersistenceMode DescriptorMode>
 static std::shared_ptr<const Context> GetOrCreateContext(
     VictionarySnapshotWriter &writer,
-    std::shared_ptr<const SystemTableMap<Context, Mode>> VictionarySnapshot::*
-        contexts,
+    std::shared_ptr<const SystemTableMap<Context, ContextMode>>
+        VictionarySnapshot::*contexts,
+    std::shared_ptr<const SystemTableMap<Descriptor, DescriptorMode>>
+        VictionarySnapshot::*descriptors,
     const typename Context::key_type &key, const Descriptor *descriptor) {
+  if (descriptor != nullptr &&
+      (writer.next().*descriptors)->get_committed(key.descriptor_key()) !=
+          descriptor) {
+    LogVSQL(WARNING_LEVEL,
+            "Not creating a context for '%s': its descriptor is no longer "
+            "committed (the extension was uninstalled)",
+            key.str().c_str());
+    return nullptr;
+  }
+
   std::shared_ptr<const Context> existing =
       (writer.next().*contexts)->acquire_client_managed(key);
   if (existing) return existing;
@@ -640,7 +707,8 @@ static std::shared_ptr<const Context> GetOrCreateContext(
 std::shared_ptr<const TypeContext> VictionaryClient::get_or_create_type_context(
     const TypeContextKey &key, const TypeDescriptor *descriptor) {
   VictionarySnapshotWriter writer(*this);
-  return GetOrCreateContext(writer, &VictionarySnapshot::m_type_contexts, key,
+  return GetOrCreateContext(writer, &VictionarySnapshot::m_type_contexts,
+                            &VictionarySnapshot::m_type_descriptors, key,
                             descriptor);
 }
 
@@ -648,7 +716,8 @@ std::shared_ptr<const IndexContext>
 VictionaryClient::get_or_create_index_context(
     const IndexContextKey &key, const IndexTypeDescriptor *descriptor) {
   VictionarySnapshotWriter writer(*this);
-  return GetOrCreateContext(writer, &VictionarySnapshot::m_index_contexts, key,
+  return GetOrCreateContext(writer, &VictionarySnapshot::m_index_contexts,
+                            &VictionarySnapshot::m_index_type_descriptors, key,
                             descriptor);
 }
 
@@ -672,36 +741,31 @@ static const Context *AcquireForScope(std::shared_ptr<const Context> context,
 }
 
 std::shared_ptr<const TypeContext>
-VictionaryWriteGuard::get_or_create_type_context(
+VictionaryReadGuard::get_or_create_type_context(
     const TypeContextKey &key, const TypeDescriptor *descriptor) {
   // The usual case: the context exists, and there is nothing to write.
   std::shared_ptr<const TypeContext> context =
       type_contexts().acquire_client_managed(key);
   if (context) return context;
 
-  context = m_mutable_client.get_or_create_type_context(key, descriptor);
-  // Read the snapshot this call may have published.
-  m_snapshot = m_mutable_client.m_snapshot.get();
-  return context;
+  return m_client.get_or_create_type_context(key, descriptor);
 }
 
-const TypeContext *VictionaryWriteGuard::acquire_or_create_type_context(
+const TypeContext *VictionaryReadGuard::acquire_or_create_type_context(
     const TypeContextKey &key, MEM_ROOT &cleanup_scope,
     const TypeDescriptor *descriptor) {
   return AcquireForScope(get_or_create_type_context(key, descriptor),
                          cleanup_scope);
 }
 
-const IndexContext *VictionaryWriteGuard::acquire_or_create_index_context(
+const IndexContext *VictionaryReadGuard::acquire_or_create_index_context(
     const IndexContextKey &key, MEM_ROOT &cleanup_scope,
     const IndexTypeDescriptor *descriptor) {
   // The usual case: the context exists, and there is nothing to write.
   std::shared_ptr<const IndexContext> context =
       index_contexts().acquire_client_managed(key);
   if (!context) {
-    context = m_mutable_client.get_or_create_index_context(key, descriptor);
-    // Read the snapshot this call may have published.
-    m_snapshot = m_mutable_client.m_snapshot.get();
+    context = m_client.get_or_create_index_context(key, descriptor);
   }
   return AcquireForScope(std::move(context), cleanup_scope);
 }

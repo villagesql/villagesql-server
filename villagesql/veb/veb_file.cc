@@ -933,7 +933,7 @@ bool expand_veb_to_directory(const std::string &name,
 // failure after logging an error; `*registration` may be partially
 // populated on failure and should not be used by callers.
 //
-// Caller must hold the victionary write lock.
+// Caller must hold a victionary write guard.
 // Resolve the veb_version selector for an extension: prefer
 // {name}-{version}.veb if present, else fall back to {name}.veb.
 static std::string resolve_veb_version(const std::string &name,
@@ -1265,7 +1265,7 @@ bool load_installed_extensions(THD *thd) {
   // new version.
   //
   // Both kept by value so we don't depend on victionary pointers after
-  // the write lock is released.
+  // the write guard ends.
   struct PendingFailureToPersist {
     ExtensionKey key;
     PendingAction updated;
@@ -1388,8 +1388,8 @@ bool load_installed_extensions(THD *thd) {
                    target_sha.c_str(), resolved_target_sha.c_str());
           failure_reason = msg;
         } else {
-          // The enclosing scope already holds the victionary write lock,
-          // which is stronger than the read lock the helper requires.
+          // The enclosing scope already holds a victionary write guard,
+          // which the helper accepts as well as a read guard.
           villagesql::veb::UpdatePreCheckInput input;
           villagesql::veb::BuildUpdatePreCheckSnapshot(
               guard, extension_name, expected_version, target_version,
@@ -1473,7 +1473,7 @@ bool load_installed_extensions(THD *thd) {
   // Persist any pending-update decisions we made during the loop: either
   // stamp a failure onto the row (row stays at current version) or apply
   // the update (rewrite extensions + custom_columns + custom_sp_params to
-  // the new version). Done outside the victionary write lock so
+  // the new version). Done outside the victionary write guard so
   // open_and_lock_tables can acquire its own MDLs cleanly.
   //
   // Reachability: everything in this persist block only executes when at
@@ -1548,9 +1548,8 @@ bool load_installed_extensions(THD *thd) {
 
       bool any_marked = false;
       {
-        // Hold the victionary write lock only for the in-memory mark step;
-        // write_all_uncommitted_entries below takes a read lock internally
-        // and the rwlock is not reentrant.
+        // Hold the victionary write guard only for the in-memory mark step,
+        // not across the table writes below.
         auto guard = victionary.get_write_guard();
 
         // Failures: rewrite the extensions row with a MarkFailed pending

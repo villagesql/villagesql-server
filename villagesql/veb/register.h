@@ -18,7 +18,7 @@
 //
 // register_validated_extension() inserts pre-validated TypeDescriptors and
 // FuncDescriptors into the victionary.  The caller must hold the victionary
-// write lock, passing its guard, and supply a ValidatedRegistration produced
+// write guard, passing it, and supply a ValidatedRegistration produced
 // by parse_extension_registration().
 
 #ifndef VILLAGESQL_VEB_REGISTER_H_

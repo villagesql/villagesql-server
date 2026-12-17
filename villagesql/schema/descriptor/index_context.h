@@ -119,7 +119,7 @@ class IndexContext {
 };
 
 // TableTraits for IndexContext: MEMORY_ONLY, created on demand by
-// VictionaryWriteGuard::acquire_or_create_index_context().
+// VictionaryReadGuard::acquire_or_create_index_context().
 template <>
 struct TableTraits<IndexContext> {
   static std::shared_ptr<IndexContext> create(

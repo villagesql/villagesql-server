@@ -141,7 +141,7 @@ bool Sql_cmd_install_extension::execute(THD *thd) {
 //      whether it already has a pending action.
 //   3. Resolve the target VEB on disk to a .so path.
 //   4. Build an UpdatePreCheckInput snapshot from the victionary under the
-//      read lock and call RunUpdatePreCheck; the precheck owns the target
+//      read guard and call RunUpdatePreCheck; the precheck owns the target
 //      dlopen / vef_register / dlclose cycle. Capability populate is NOT
 //      run for the target — only vef_register's own side effects are
 //      observable in the live server during the precheck.
@@ -180,9 +180,8 @@ bool Sql_cmd_install_extension::execute_update_version(THD *thd) {
 
   auto &victionary = villagesql::VictionaryClient::instance();
 
-  // Look up the currently installed version and any pending action under the
-  // read lock. Release the read lock before end_transaction (rollback grabs
-  // the write lock).
+  // Look up the currently installed version and any pending action through
+  // a read guard, which ends before end_transaction.
   std::string current_version;
   bool already_has_pending = false;
   {
@@ -298,7 +297,7 @@ bool Sql_cmd_install_extension::execute_update_version(THD *thd) {
     return end_transaction(thd, true);
   }
 
-  // Build the precheck input snapshot under the read lock. The snapshot
+  // Build the precheck input snapshot through a read guard. The snapshot
   // copies everything the check needs out of the victionary so the precheck
   // itself stays free of victionary, THD, and logging access.
   villagesql::veb::UpdatePreCheckInput input;
@@ -410,8 +409,8 @@ bool Sql_cmd_install_extension::execute_install(THD *thd) {
   // Early check: fail fast if extension already exists (from in-memory cache).
   // This avoids touching VEB files for an extension that will be rejected.
   // We do a final authoritative check later under table lock to handle races.
-  // NOTE: We must release the read lock BEFORE calling end_transaction, because
-  // end_transaction -> trans_rollback -> rollback_all_tables needs write lock.
+  // The read guard ends before end_transaction is called: guards are kept
+  // short-lived.
   {
     auto guard = victionary.get_read_guard();
     const auto *existing = guard.extensions().get_committed(
@@ -475,7 +474,7 @@ bool Sql_cmd_install_extension::execute_install(THD *thd) {
             guard, *thd, std::move(*validated), reg_error)) {
       villagesql_error("Failed to install extension '%s': %s", MYF(0),
                        extension_name.c_str(), reg_error.c_str());
-      // Rollback should be done after releasing the victionary lock.
+      // Rollback should be done after the victionary write guard ends.
       mark_success = false;
 
     } else if (guard.extension_descriptors().MarkForInsertion(
@@ -772,7 +771,9 @@ bool remove_extension_from_victionary(
     THD *thd, VictionaryClient &victionary, const std::string &extension_name,
     const std::string &expected_version,
     std::optional<veb::ExtensionRegistration> &to_unregister) {
-  auto guard = victionary.get_write_guard();
+  // The in-use checks below read entry use counts, which are exact only
+  // while no older snapshot is alive.
+  auto guard = victionary.get_write_guard_alone();
 
   const auto *ext_entry = guard.extensions().get_committed(
       villagesql::ExtensionKey(extension_name));
