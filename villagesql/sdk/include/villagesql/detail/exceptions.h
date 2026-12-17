@@ -47,6 +47,26 @@
       }                                                     \
     }                                                       \
   }
+
+#define VDF_EXCEPTIONS_TRY_NO_RESULT                        \
+  char VDF_EXCEPTIONS_MSG[VEF_MAX_ERROR_LEN];               \
+  VDF_EXCEPTIONS_MSG[0] = '\0';                             \
+  bool VDF_EXCEPTIONS_FLAG{false};                          \
+  try {
+
+#define VDF_EXCEPTIONS_CATCH_NO_RESULT                      \
+  }                                                         \
+  catch (const std::exception &ex) {                        \
+    VDF_EXCEPTIONS_FLAG = true;                             \
+    snprintf(VDF_EXCEPTIONS_MSG, VEF_MAX_ERROR_LEN,         \
+             "VDF threw an exception (%s)", ex.what());     \
+  }                                                         \
+  catch (...) {                                             \
+    VDF_EXCEPTIONS_FLAG = true;                             \
+    snprintf(VDF_EXCEPTIONS_MSG, VEF_MAX_ERROR_LEN,         \
+             "VDF threw an exception");                     \
+  }
+
 // clang-format on
 
 #endif  // VILLAGESQL_DETAIL_EXCEPTIONS_H
