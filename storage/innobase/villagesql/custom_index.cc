@@ -1346,7 +1346,9 @@ dberr_t Custom_index::fill_profile(const row_prebuilt_t *prebuilt,
   }
   if (order_fn == nullptr) {
     ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Custom index profile has no ORDER function " << fn_id << ".";
+        << "Custom index profile '" << profile->extension_name() << "."
+        << profile->profile_name() << "' has no ORDER function " << fn_id
+        << ".";
     return DB_VILLAGESQL_ERROR;
   }
 
