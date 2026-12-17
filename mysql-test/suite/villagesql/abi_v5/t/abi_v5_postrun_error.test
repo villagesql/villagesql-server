@@ -1,0 +1,38 @@
+# A protocol 5 extension built against the stable SDK has an error reported by
+# its postrun written to the error log. The statement still succeeds.
+#
+# Requires: cmake in PATH, C++ compiler in PATH
+
+--let $veb_dir = `SELECT @@veb_dir`
+--let $test_dir = $MYSQLTEST_VARDIR/tmp/abi_v5_postrun_error
+
+--exec mkdir -p $MYSQLTEST_VARDIR/tmp
+--source abi_v5_find_sdk.inc
+
+--exec rm -rf $test_dir
+--exec mkdir -p $test_dir/build
+# unset LD_PRELOAD for the sanitizer builds; see abi_v5_bin_compat.test.
+--exec sh -c "unset LD_PRELOAD && stable_sdk=\$(cat $MYSQLTEST_VARDIR/tmp/vsql_stable_sdk.txt) && cmake -S $MYSQL_TEST_DIR/suite/villagesql/abi_v5/std_data/abi_v5_postrun -B $test_dir/build -DCMAKE_PREFIX_PATH=\$stable_sdk > $test_dir/cmake_out.txt 2>&1"
+--exec sh -c "unset LD_PRELOAD && cmake --build $test_dir/build > $test_dir/make_out.txt 2>&1"
+--exec cp $test_dir/build/abi_v5_postrun.veb $veb_dir/
+
+INSTALL EXTENSION abi_v5_postrun;
+SELECT NEGOTIATED_PROTOCOL FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'abi_v5_postrun';
+
+CREATE TABLE t1 (v INT);
+INSERT INTO t1 VALUES (1), (2), (3);
+
+--source include/save_error_log_position.inc
+SELECT abi_v5_postrun.throwing_sum(v) AS total FROM t1;
+--let $error_pattern = postrun of function .throwing_sum. failed: VDF threw an exception .state destructor threw.
+--source include/assert_error_log.inc
+
+DROP TABLE t1;
+UNINSTALL EXTENSION abi_v5_postrun;
+
+--exec rm -rf $test_dir
+--exec rm -f $veb_dir/abi_v5_postrun.veb
+--exec rm -f $MYSQLTEST_VARDIR/tmp/vsql_source_dir.txt
+--exec rm -f $MYSQLTEST_VARDIR/tmp/vsql_stable_sdk.txt
+--exec rm -f $MYSQLTEST_VARDIR/tmp/vsql_dev_sdk_include.txt

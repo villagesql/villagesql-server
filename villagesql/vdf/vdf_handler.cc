@@ -566,6 +566,9 @@ void vdf_handler::RunPostrun() {
   m_udf->vdf_func_desc->postrun(&m_context, &postrun_args, &postrun_result);
   m_vdf_args.user_data = nullptr;
 
+  // The result fields are part of protocol 5, not a later one: v5 extensions
+  // already report through them (stable_sdk/v5's auto_postrun sets
+  // VEF_RESULT_ERROR on an exception), and the server used to ignore it.
   if (m_udf->vdf_protocol < VEF_PROTOCOL_5) return;
   // Postrun runs after the statement's outcome is decided, so a failure cannot
   // fail the statement. A warning raised here would not reach the client

@@ -1,0 +1,15 @@
+Found VillageSQL SDK paths
+INSTALL EXTENSION abi_v5_postrun;
+SELECT NEGOTIATED_PROTOCOL FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'abi_v5_postrun';
+NEGOTIATED_PROTOCOL
+5
+CREATE TABLE t1 (v INT);
+INSERT INTO t1 VALUES (1), (2), (3);
+include/save_error_log_position.inc
+SELECT abi_v5_postrun.throwing_sum(v) AS total FROM t1;
+total
+6
+include/assert_error_log.inc [server: 1, pattern: postrun of function .throwing_sum. failed: VDF threw an exception .state destructor threw.]
+DROP TABLE t1;
+UNINSTALL EXTENSION abi_v5_postrun;
