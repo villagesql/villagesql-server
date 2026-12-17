@@ -36,8 +36,8 @@ class IndexKnnScanIterator final : public TableRowIterator {
   // If zero or less, no record buffer will be set up.
   // "examined_rows", if not nullptr, is incremented for each successful Read().
   IndexKnnScanIterator(THD *thd, TABLE *table, int idx, Item *query_point,
-                       ha_rows limit, bool limit_is_exact, double expected_rows,
-                       ha_rows *examined_rows);
+                       ha_rows limit, bool limit_is_exact, uint32_t order_fn_id,
+                       double expected_rows, ha_rows *examined_rows);
 
   bool Init() override;
   int Read() override;
@@ -48,6 +48,7 @@ class IndexKnnScanIterator final : public TableRowIterator {
   Item *const m_query_point;
   const ha_rows m_limit;
   const bool m_limit_is_exact;
+  const uint32_t m_order_fn_id;
   const double m_expected_rows;
   ha_rows *const m_examined_rows;
   bool m_first = true;

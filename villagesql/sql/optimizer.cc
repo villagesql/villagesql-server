@@ -100,8 +100,9 @@ const vef_index_profile_fn_binding_t *find_profile_function(
 
 // Finds a candidate key (from `map`) on `field`'s table that is
 // backed by a KNN-capable custom index type whose profile for this key
-// declares `order_call` as one of its functions. Returns the key number, or
-// -1 if no such key exists.
+// declares `order_call` as one of its functions. Returns the key number and
+// sets `*order_fn_id` to the id the profile binds `order_call` under, or
+// returns -1 if no such key exists.
 // Returns true if a KNN scan on `tab` returning `select_limit` rows fully
 // satisfies the query block's LIMIT.
 bool knn_limit_is_exact(const JOIN_TAB *tab) {
@@ -111,7 +112,8 @@ bool knn_limit_is_exact(const JOIN_TAB *tab) {
 }
 
 int find_knn_capable_key(const Field *field, const Key_map *map,
-                         const Item_udf_func *order_call) {
+                         const Item_udf_func *order_call,
+                         uint32_t *order_fn_id) {
   const TABLE *table = field->table;
   for (uint key_nr = 0; key_nr < table->s->keys; ++key_nr) {
     if (!map->is_set(key_nr)) continue;
@@ -124,8 +126,11 @@ int find_knn_capable_key(const Field *field, const Key_map *map,
     const IndexProfileDescriptor *profile =
         key.key_part[0].custom_index_profile;
     if (profile == nullptr || !profile->ordering_asc()) continue;
-    if (find_profile_function(profile, order_call) == nullptr) continue;
+    const vef_index_profile_fn_binding_t *binding =
+        find_profile_function(profile, order_call);
+    if (binding == nullptr) continue;
 
+    *order_fn_id = binding->fn_id;
     return key_nr;
   }
   return -1;
@@ -140,12 +145,14 @@ bool try_knn_order(TABLE *table, ORDER_with_src *order, ha_rows limit,
 
   int key_nr = -1;
   Item *query_point = nullptr;
+  uint32_t order_fn_id = 0;
   if (!find_knn_order_key(current_thd, table, order->order,
                           &table->keys_in_use_for_order_by, limit, &key_nr,
-                          &query_point))
+                          &query_point, &order_fn_id))
     return false;
 
-  *knn_scan_info = KnnScanInfo{query_point, limit, /*limit_is_exact=*/false};
+  *knn_scan_info =
+      KnnScanInfo{query_point, limit, /*limit_is_exact=*/false, order_fn_id};
   *key = key_nr;
   return true;
 }
@@ -156,7 +163,8 @@ AccessPath *new_knn_scan_path(THD *thd, TABLE *table, uint key,
   assert(knn_scan_info != nullptr);
   return NewIndexKnnScanAccessPath(
       thd, table, key, knn_scan_info->query_point, knn_scan_info->limit,
-      knn_scan_info->limit_is_exact, count_examined_rows);
+      knn_scan_info->limit_is_exact, knn_scan_info->order_fn_id,
+      count_examined_rows);
 }
 
 bool is_deterministic_vdf(const Item *item) {
@@ -187,7 +195,7 @@ void disable_custom_keys_for_query(TABLE *table, bool all) {
 
 bool find_knn_order_key(THD *thd, TABLE *table, const ORDER *order,
                         const Key_map *map, ha_rows select_limit, int *key_nr,
-                        Item **query_point) {
+                        Item **query_point, uint32_t *order_fn_id) {
   // KNN requires a limit.
   if (select_limit == HA_POS_ERROR) return false;
 
@@ -222,7 +230,8 @@ bool find_knn_order_key(THD *thd, TABLE *table, const ORDER *order,
 
   // The ordered field must have a KNN-capable index whose profile
   // declares `order_call` as one of its functions.
-  *key_nr = find_knn_capable_key(field_arg->field, map, order_call);
+  *key_nr =
+      find_knn_capable_key(field_arg->field, map, order_call, order_fn_id);
   return *key_nr >= 0;
 }
 
@@ -241,16 +250,19 @@ bool try_knn_order(JOIN_TAB *tab, ORDER_with_src &order, int ref_key,
 
   int key_nr = -1;
   Item *query_point_arg = nullptr;
+  uint32_t order_fn_id = 0;
   if (!find_knn_order_key(tab->join()->thd, tab->table(), order.order, map,
-                          select_limit, &key_nr, &query_point_arg))
+                          select_limit, &key_nr, &query_point_arg,
+                          &order_fn_id))
     return false;
 
   if (no_changes) return true;
 
   // Use an index scan on the KNN-capable index instead of a filesort,
-  // carrying the query point and row limit through to execution.
-  auto *knn_scan_info = new (tab->join()->thd->mem_root)
-      KnnScanInfo{query_point_arg, select_limit, knn_limit_is_exact(tab)};
+  // carrying the query point, row limit and ORDER BY function through to
+  // execution.
+  auto *knn_scan_info = new (tab->join()->thd->mem_root) KnnScanInfo{
+      query_point_arg, select_limit, knn_limit_is_exact(tab), order_fn_id};
   tab->set_index(key_nr);
   tab->set_type(JT_KNN_SCAN);
   tab->set_knn_scan_info(knn_scan_info);

@@ -3413,6 +3413,7 @@ void ha_innobase::reset_template(void) {
   m_prebuilt->m_knn_query = false;
   m_prebuilt->m_knn_limit_is_exact = true;
   m_prebuilt->m_knn_limit = 0;
+  m_prebuilt->m_knn_order_fn_id = 0;
 
   /* Reset index condition pushdown state. */
   if (m_prebuilt->idx_cond) {
@@ -10948,7 +10949,8 @@ int ha_innobase::index_init(uint keynr, /*!< in: key (index) number */
 }
 
 int ha_innobase::knn_index_init(uint keynr, const uchar *key, uint length,
-                                ha_rows limit, bool limit_is_exact) {
+                                ha_rows limit, bool limit_is_exact,
+                                uint32_t order_fn_id) {
   DBUG_TRACE;
 
   int error = change_active_index(keynr);
@@ -10963,6 +10965,7 @@ int ha_innobase::knn_index_init(uint keynr, const uchar *key, uint length,
   m_prebuilt->m_knn_query = true;
   m_prebuilt->set_knn_limit(
       limit, limit_is_exact && m_prebuilt->select_lock_type == LOCK_NONE);
+  m_prebuilt->m_knn_order_fn_id = order_fn_id;
 
   return 0;
 }
