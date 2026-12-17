@@ -23,8 +23,6 @@ template <PersistenceMode M,
           std::enable_if_t<M == PersistenceMode::PERSISTENT, int>>
 bool SystemTableMap<EntryType, Mode>::reload_from_table(
     THD *thd, const char *schema_name, const char *table_name) {
-  assert_write_lock_held();  // Caller must hold write lock
-
   if (should_assert_if_null(thd) || should_assert_if_null(schema_name) ||
       should_assert_if_null(table_name)) {
     LogVSQL(ERROR_LEVEL, "reload_from_table() called with null parameters");
@@ -125,8 +123,6 @@ template <PersistenceMode M,
           std::enable_if_t<M == PersistenceMode::PERSISTENT, int>>
 bool SystemTableMap<EntryType, Mode>::write_uncommitted_to_table(
     THD *thd, const char *schema_name, const char *table_name) const {
-  assert_read_or_write_lock_held();  // Caller must hold at least read lock
-
   if (!thd || !schema_name || !table_name) {
     return false;  // Nothing to write
   }

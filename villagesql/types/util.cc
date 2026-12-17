@@ -93,10 +93,10 @@ static const char *ER_INCOMPARABLE_TYPES =
 static const char *ER_INCOMPATIBLE_TYPES =
     "Cannot compare values of incompatible types '%s' and '%s'";
 
-// The TypeContext key of a type with these parameters. The table-open, read
-// lock and write lock paths all build it here, so their keys cannot drift
-// apart (a drifted key would make the read-lock lookup always miss and fall
-// back to the write lock).
+// The TypeContext key of a type with these parameters. The table-open, lookup
+// and creation paths all build it here, so their keys cannot drift apart (a
+// drifted key would make the lookup always miss and fall back to creating
+// the context as a writer).
 static TypeContextKey MakeTypeContextKey(const TypeDescriptor &descriptor,
                                          const TypeParameters &parameters) {
   TypeDescriptorKey type_descriptor_key(descriptor.type_name(),
@@ -190,7 +190,7 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
     return false;
   }
 
-  auto guard = vclient.get_write_guard();
+  auto guard = vclient.get_read_guard();
   const auto &columns = guard.columns();
   const ColumnEntry *column_entry = columns.get(thd, col_key.str());
   if (!column_entry) return false;
@@ -280,7 +280,7 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
   auto &vclient = VictionaryClient::instance();
   if (!vclient.is_initialized()) return false;
 
-  auto guard = vclient.get_write_guard();
+  auto guard = vclient.get_read_guard();
   const IndexEntry *index_entry =
       guard.custom_indexes().get(thd, idx_key.str());
   if (!index_entry) return false;
@@ -363,7 +363,7 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
 namespace {
 
 // Look up the TypeDescriptor for a (possibly extension-qualified) type name,
-// through view, the guard of the caller's victionary read or write lock.
+// through view, the caller's victionary guard.
 // Returns true on internal failure. A type that simply isn't found returns
 // false with result set to nullptr.
 bool resolve_type_descriptor_locked(const VictionaryReadView &view,
@@ -412,9 +412,9 @@ bool resolve_type_descriptor_locked(const VictionaryReadView &view,
 }
 
 // Acquire (create if necessary) the cached TypeContext for a descriptor and
-// its parameters, through guard, the caller's victionary write lock.
+// its parameters, through guard, the caller's victionary read guard.
 // Returns true on error (and sets the SQL error).
-bool acquire_or_create_type_context_locked(VictionaryWriteGuard &guard,
+bool acquire_or_create_type_context_locked(VictionaryReadGuard &guard,
                                            const TypeDescriptor *descriptor,
                                            const TypeParameters &parameters,
                                            MEM_ROOT &mem_root,
@@ -434,8 +434,9 @@ bool acquire_or_create_type_context_locked(VictionaryWriteGuard &guard,
   result = guard.acquire_or_create_type_context(type_context_key, mem_root,
                                                 descriptor);
   if (result == nullptr) {
-    // nullptr means OOM (SQL error already set) or TypeContext initialization
-    // failure (only logged to error log). Set the SQL error if not already set.
+    // nullptr means OOM (SQL error already set), TypeContext initialization
+    // failure, or that the type's extension was uninstalled meanwhile (both
+    // only logged to error log). Set the SQL error if not already set.
     if (!current_thd->is_error()) {
       villagesql_error(
           "Type '%s' failed to initialize; check the error log for details",
@@ -458,7 +459,7 @@ bool ResolveTypeDescriptor(std::string_view extension_name,
     return true;
   if (result == nullptr) return false;
 
-  // The caller uses the descriptor after the lock is released, so take a
+  // The caller uses the descriptor after the guard ends, so take a
   // reference that UNINSTALL EXTENSION's in-use check sees.
   const TypeDescriptor *found = result;
   result = guard.type_descriptors().acquire(found->key(), mem_root);
@@ -479,7 +480,7 @@ bool AcquireOrCreateTypeContext(const TypeDescriptor *descriptor,
   result = nullptr;
   assert(descriptor != nullptr);
   auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_write_guard();
+  auto guard = vclient.get_read_guard();
   return acquire_or_create_type_context_locked(guard, descriptor, parameters,
                                                mem_root, result);
 }
@@ -494,32 +495,7 @@ bool ResolveTypeToContext(std::string_view extension_name,
   auto &vclient = VictionaryClient::instance();
   const TypeDescriptor *type_descriptor = nullptr;
 
-  // Hot path (read lock): a TypeContext is created once per (type, parameters)
-  // and afterwards only looked up, so the common case needs no write lock
-  // (same read-first pattern as InjectCustomSpParams).
-  {
-    auto read_guard = vclient.get_read_guard();
-    if (resolve_type_descriptor_locked(read_guard, extension_name, type_name,
-                                       type_descriptor)) {
-      return true;
-    }
-
-    // The type didn't resolve, which isn't a failure here. It probably is to
-    // the caller, but they will see result is nullptr.
-    if (type_descriptor == nullptr) return false;
-
-    TypeContextKey type_context_key =
-        MakeTypeContextKey(*type_descriptor, parameters);
-    result = read_guard.type_contexts().acquire(type_context_key, mem_root);
-    if (result != nullptr) return false;
-  }
-
-  // Cold path (write lock): the TypeContext does not exist yet, or the hot
-  // path could not register it. The descriptor pointer is only valid while a
-  // lock is held, so resolve it again before creating the context.
-  type_descriptor = nullptr;
-  auto guard = vclient.get_write_guard();
-
+  auto guard = vclient.get_read_guard();
   if (resolve_type_descriptor_locked(guard, extension_name, type_name,
                                      type_descriptor)) {
     return true;
@@ -529,6 +505,9 @@ bool ResolveTypeToContext(std::string_view extension_name,
   // caller, but they will see result is nullptr.
   if (type_descriptor == nullptr) return false;
 
+  // A TypeContext is created once per (type, parameters) and afterwards only
+  // looked up, which takes no lock. Creating it is the one step that waits
+  // for other writers.
   return acquire_or_create_type_context_locked(guard, type_descriptor,
                                                parameters, mem_root, result);
 }
@@ -3045,8 +3024,8 @@ AcquireIndexProfileDescriptorClientManaged(
 namespace {
 // The injection of InjectCustomSpParams. injected_field_idx receives the field
 // index of each TypeContext appended to type_refs, in the same order;
-// generation receives the victionary generation read under the lock that
-// looked up the params (CustomSpParamsCache keeps both).
+// generation receives the victionary generation of the snapshot that the
+// params were looked up in (CustomSpParamsCache keeps both).
 bool InjectCustomSpParamsImpl(
     const char *db_name, const char *sp_name, const sp_pcontext *pctx,
     Field **fields, Bounds_checked_array<Item *> var_items,
@@ -3081,15 +3060,14 @@ bool InjectCustomSpParamsImpl(
   // Once created they live in the victionary's type_contexts cache for the
   // lifetime of the server (or until the extension is uninstalled).
   //
-  // Locking strategy:
-  //   First pass (read lock): look up sp_params, collect the matching fields,
-  //   and check whether every TypeContext is already in the cache.
-  //   Second pass:
-  //     Hot path — all cached (every CALL after the first post-restart call):
-  //       read lock + acquire_client_managed, no writes needed.
-  //     Cold path — some missing (first CALL after server start or extension
-  //       reload): write lock + get_or_create_type_context to populate the
-  //       cache. After this, the hot path is always taken.
+  // Both passes below read one snapshot, through one guard, without a lock:
+  //   First pass: look up sp_params and collect the matching fields.
+  //   Second pass: attach each TypeContext.
+  //     Hot path — cached (every CALL after the first post-restart call):
+  //       found in the snapshot, no writes needed.
+  //     Cold path — missing (first CALL after server start or extension
+  //       reload): get_or_create_type_context creates it, as a writer, to
+  //       populate the cache. After this, the hot path is always taken.
   struct Match {
     const SpParamEntry *param_entry;
     uint field_idx;
@@ -3097,72 +3075,64 @@ bool InjectCustomSpParamsImpl(
     TypeContextKey type_context_key;
   };
   std::vector<Match> matches;
-  bool needs_create = false;
 
-  {
-    // TODO(villagesql-performance): consider ways in which we would not need to
-    // grab victionary locks on every call.
-    auto guard = vclient.get_read_guard();
-    // The generation of the entries read below, through the same guard.
-    generation = guard.generation();
+  auto guard = vclient.get_read_guard();
+  // The generation of the entries read below, through the same guard.
+  generation = guard.generation();
 
-    auto sp_params = guard.GetCustomSpParamsForSP(std::string(db_name),
-                                                  std::string(sp_name));
-    if (sp_params.empty()) {
-      *had_custom_params = false;
-      return false;
-    }
+  auto sp_params =
+      guard.GetCustomSpParamsForSP(std::string(db_name), std::string(sp_name));
+  if (sp_params.empty()) {
+    *had_custom_params = false;
+    return false;
+  }
 
-    // Iterate over all SP variable definitions (params + DECLARE vars from all
-    // contexts) and collect those with a matching custom param entry.
-    List<Create_field> field_def_lst;
-    pctx->retrieve_field_definitions(&field_def_lst);
+  // Iterate over all SP variable definitions (params + DECLARE vars from all
+  // contexts) and collect those with a matching custom param entry.
+  List<Create_field> field_def_lst;
+  pctx->retrieve_field_definitions(&field_def_lst);
 
-    List_iterator_fast<Create_field> it(field_def_lst);
-    Create_field *cdef;
-    uint field_idx = 0;
-    while ((cdef = it++)) {
-      // Nameless fields are return-value placeholders added by MySQL for stored
-      // functions (index 0). Skip them but keep field_idx in sync.
-      if (!cdef->field_name) {
-        field_idx++;
-        continue;
-      }
-
-      // Find the matching sp_params entry for this field by name. Most fields
-      // are plain SQL types with no entry — only custom-typed ones match.
-      const SpParamEntry *param_entry = nullptr;
-      for (const SpParamEntry *entry : sp_params) {
-        if (column_names_equal(cdef->field_name, entry->param_name())) {
-          param_entry = entry;
-          break;
-        }
-      }
-
-      if (param_entry == nullptr) {
-        field_idx++;
-        continue;
-      }
-
-      TypeDescriptorKey tdk(param_entry->type_name, param_entry->extension_name,
-                            param_entry->extension_version);
-      TypeParameters parameters =
-          TypeParameters::from_json(param_entry->type_parameters);
-      const std::string validation_error = parameters.validation_error();
-      if (!validation_error.empty()) {
-        villagesql_error("Invalid stored routine type parameters: %s", MYF(0),
-                         validation_error.c_str());
-        return true;
-      }
-      TypeContextKey tck(tdk, std::move(parameters));
-
-      if (!guard.type_contexts().get_committed(tck)) needs_create = true;
-
-      matches.push_back(
-          {param_entry, field_idx, std::move(tdk), std::move(tck)});
+  List_iterator_fast<Create_field> it(field_def_lst);
+  Create_field *cdef;
+  uint field_idx = 0;
+  while ((cdef = it++)) {
+    // Nameless fields are return-value placeholders added by MySQL for stored
+    // functions (index 0). Skip them but keep field_idx in sync.
+    if (!cdef->field_name) {
       field_idx++;
+      continue;
     }
-  }  // read lock released
+
+    // Find the matching sp_params entry for this field by name. Most fields
+    // are plain SQL types with no entry — only custom-typed ones match.
+    const SpParamEntry *param_entry = nullptr;
+    for (const SpParamEntry *entry : sp_params) {
+      if (column_names_equal(cdef->field_name, entry->param_name())) {
+        param_entry = entry;
+        break;
+      }
+    }
+
+    if (param_entry == nullptr) {
+      field_idx++;
+      continue;
+    }
+
+    TypeDescriptorKey tdk(param_entry->type_name, param_entry->extension_name,
+                          param_entry->extension_version);
+    TypeParameters parameters =
+        TypeParameters::from_json(param_entry->type_parameters);
+    const std::string validation_error = parameters.validation_error();
+    if (!validation_error.empty()) {
+      villagesql_error("Invalid stored routine type parameters: %s", MYF(0),
+                       validation_error.c_str());
+      return true;
+    }
+    TypeContextKey tck(tdk, std::move(parameters));
+
+    matches.push_back({param_entry, field_idx, std::move(tdk), std::move(tck)});
+    field_idx++;
+  }
 
   // sp_params was non-empty but no fields matched. This means custom_sp_params
   // has entries for params that don't exist in the SP's field definitions —
@@ -3171,72 +3141,53 @@ bool InjectCustomSpParamsImpl(
 
   *had_custom_params = true;
 
-  // Second pass: inject TypeContexts into fields and items (see locking
-  // strategy above). get_tc resolves a TypeContext shared_ptr from the
-  // victionary — the only difference between the hot and cold paths.
-  auto inject = [&](const VictionaryReadView &view, auto get_tc) -> bool {
-    for (auto &m : matches) {
-      const TypeDescriptor *type_descriptor =
-          view.type_descriptors().get_committed(m.type_descriptor_key);
-      if (should_assert_if_null(type_descriptor)) {
-        LogVSQL(ERROR_LEVEL,
-                "Failed to find type %s in extension %s, version %s for SP "
-                "variable %s in %s.%s",
-                m.param_entry->type_name.c_str(),
-                m.param_entry->extension_name.c_str(),
-                m.param_entry->extension_version.c_str(),
-                m.param_entry->param_name().c_str(), db_name, sp_name);
-        return true;
-      }
-
-      std::shared_ptr<const TypeContext> tc_ref =
-          get_tc(m.type_context_key, type_descriptor);
-      if (!tc_ref) {
-        my_error(ER_OUTOFMEMORY, MYF(ME_FATALERROR), sizeof(TypeContext));
-        return true;
-      }
-
-      // fields[i] can be null for unused variable slots in the var table.
-      if (fields[m.field_idx]) {
-        fields[m.field_idx]->set_type_context(tc_ref.get());
-      }
-
-      // Sync TypeContext into the Item wrapper so SP body statements
-      // (e.g. INSERT INTO t VALUES (in_param)) see the correct custom type.
-      // The Item_field delegates has_type_context() to its field pointer, but
-      // set_type_context() on the Item base caches it for non-field items
-      // (Item_sp_variable) that call get_type_context() on this_item().
-      // TODO(villagesql-general): Once Item_field delegates set_type_context()
-      // to its underlying Field, this call can be dropped for field-backed
-      // items.
-      if (var_items.array() && var_items[m.field_idx]) {
-        var_items[m.field_idx]->set_type_context(tc_ref.get());
-      }
-
-      // Transfer ownership to caller. sp_rcontext holds these shared_ptrs in
-      // m_custom_type_refs to keep the TypeContext alive for the duration of
-      // the CALL — without this the victionary could drop the refcount to zero
-      // and free the TypeContext while the fields still point to it.
-      type_refs.push_back(std::move(tc_ref));
-      injected_field_idx.push_back(m.field_idx);
+  // Second pass: inject TypeContexts into fields and items (see above).
+  for (auto &m : matches) {
+    const TypeDescriptor *type_descriptor =
+        guard.type_descriptors().get_committed(m.type_descriptor_key);
+    if (should_assert_if_null(type_descriptor)) {
+      LogVSQL(ERROR_LEVEL,
+              "Failed to find type %s in extension %s, version %s for SP "
+              "variable %s in %s.%s",
+              m.param_entry->type_name.c_str(),
+              m.param_entry->extension_name.c_str(),
+              m.param_entry->extension_version.c_str(),
+              m.param_entry->param_name().c_str(), db_name, sp_name);
+      return true;
     }
-    return false;
-  };
 
-  if (needs_create) {
-    auto guard = vclient.get_write_guard();
-    return inject(guard,
-                  [&](const TypeContextKey &key, const TypeDescriptor *td) {
-                    // Cold path: populate the cache for future calls.
-                    return guard.get_or_create_type_context(key, td);
-                  });
-  } else {
-    auto guard = vclient.get_read_guard();
-    return inject(guard,
-                  [&](const TypeContextKey &key, const TypeDescriptor *) {
-                    return guard.type_contexts().acquire_client_managed(key);
-                  });
+    std::shared_ptr<const TypeContext> tc_ref =
+        guard.get_or_create_type_context(m.type_context_key, type_descriptor);
+    if (!tc_ref) {
+      my_error(ER_OUTOFMEMORY, MYF(ME_FATALERROR), sizeof(TypeContext));
+      return true;
+    }
+
+    // fields[i] can be null for unused variable slots in the var table.
+    if (fields[m.field_idx]) {
+      fields[m.field_idx]->set_type_context(tc_ref.get());
+    }
+
+    // Sync TypeContext into the Item wrapper so SP body statements
+    // (e.g. INSERT INTO t VALUES (in_param)) see the correct custom type.
+    // The Item_field delegates has_type_context() to its field pointer, but
+    // set_type_context() on the Item base caches it for non-field items
+    // (Item_sp_variable) that call get_type_context() on this_item().
+    // TODO(villagesql-general): Once Item_field delegates set_type_context()
+    // to its underlying Field, this call can be dropped for field-backed
+    // items.
+    if (var_items.array() && var_items[m.field_idx]) {
+      var_items[m.field_idx]->set_type_context(tc_ref.get());
+    }
+
+    // Transfer ownership to caller. sp_rcontext holds these shared_ptrs in
+    // m_custom_type_refs to keep the TypeContext alive for the duration of
+    // the CALL — without this the victionary could drop the refcount to zero
+    // and free the TypeContext while the fields still point to it.
+    type_refs.push_back(std::move(tc_ref));
+    injected_field_idx.push_back(m.field_idx);
   }
+  return false;
 }
 }  // namespace
 

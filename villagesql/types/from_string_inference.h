@@ -28,15 +28,15 @@ class THD;
 namespace villagesql {
 
 // Snapshot of the TypeDescriptor fields the inference path needs. Copied out
-// of the victionary under a read lock so callers don't retain a pointer into
+// of the victionary through a read guard so callers don't retain a pointer into
 // the registry. Populated by LookupTypeForInference().
 struct TypeInferenceSnapshot {
   bool is_parameterized;
   int64_t max_persisted_length;
 };
 
-// Reads the (extension, type) entry from the victionary under a read lock,
-// copies the inference-relevant fields into *out, releases the lock, and
+// Reads the (extension, type) entry from the victionary through a read guard,
+// copies the inference-relevant fields into *out, ends the guard, and
 // returns false. Returns true if the registry is not initialized or the
 // type is not registered (and *out is untouched).
 bool LookupTypeForInference(std::string_view extension_name,

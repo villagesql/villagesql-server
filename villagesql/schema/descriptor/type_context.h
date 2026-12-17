@@ -412,7 +412,7 @@ class TypeContext {
   friend class villagesql_unittest::TypeContextTest;
 
   // Construct a TypeContext. Use TableTraits<TypeContext>::create() instead.
-  // The TypeDescriptor must have been obtained under the victionary lock.
+  // The TypeDescriptor must have been obtained through a victionary guard.
   TypeContext(const TypeContextKey &key, const TypeDescriptor *descriptor);
 
   // Pre-encode the intrinsic default value. Called once by
@@ -456,11 +456,11 @@ class TypeContext {
 // TableTraits specialization for TypeContext
 // TypeContext is a MEMORY_ONLY entry type - it's created on-demand rather than
 // loaded from a backing table. The create() method is used by
-// VictionaryWriteGuard::acquire_or_create_type_context().
+// VictionaryReadGuard::acquire_or_create_type_context().
 template <>
 struct TableTraits<TypeContext> {
   // Create a new TypeContext from its key and its required dependency (the
-  // TypeDescriptor, which must come from the victionary under lock).
+  // TypeDescriptor, which must come from the victionary through a guard).
   // Called when the victionary has no entry for the key yet.
   // Returns a shared_ptr to the new entry, or nullptr on error.
   static std::shared_ptr<TypeContext> create(const TypeContextKey &key,

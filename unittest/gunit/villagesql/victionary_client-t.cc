@@ -57,22 +57,27 @@ class VictionaryClientTest : public ::testing::Test {
     client_->clear_all_tables();
   }
 
-  // Keeps the published snapshot alive, as a session will once readers stop
-  // taking the lock. m_snapshot is private: friendship covers this fixture
-  // but not the TEST_F classes derived from it, so the tests call this.
+  // Keeps the published snapshot alive with a reference of the test's own,
+  // so that a test can compare it with later ones. Note that such a
+  // reference adds to the use count of the snapshot's entries.
+  // m_snapshot is private: friendship covers this fixture but not the TEST_F
+  // classes derived from it, so the tests call this.
   std::shared_ptr<const villagesql::VictionarySnapshot> pin_snapshot() {
-    auto guard = client_->get_read_guard();
-    return client_->m_snapshot;
+    client_->lock_writer();
+    std::shared_ptr<const villagesql::VictionarySnapshot> snapshot =
+        client_->m_snapshot;
+    client_->unlock_writer();
+    return snapshot;
   }
 
-  // Record that the calling thread reads a snapshot of generation, as a
-  // guard does, but without the lock, so that a test can keep "reading" an
-  // old snapshot while another thread commits. Private to the registry, so
-  // the tests call these for the same reason as pin_snapshot().
-  static void begin_read(uint64_t generation) {
-    villagesql::VictionaryReaderRegistry::begin_read(generation);
+  // The number of replaced snapshots that are still kept for readers.
+  size_t retired_snapshot_count() {
+    client_->lock_writer();
+    client_->reclaim_retired_snapshots();
+    const size_t count = client_->m_retired.size();
+    client_->unlock_writer();
+    return count;
   }
-  static void end_read() { villagesql::VictionaryReaderRegistry::end_read(); }
 
   VictionaryClient *client_;
 };
@@ -263,136 +268,6 @@ TEST_F(VictionaryClientTest, LockGuardEarlyReturn) {
   auto stats = guard.properties().get_stats();
   EXPECT_EQ(stats.committed_entries, 0);
 }
-
-// The lock assertions track what this thread holds through the guards, so
-// releasing a guard must clear what it set.
-TEST_F(VictionaryClientTest, LockAssertionsFollowGuards) {
-  client_->assert_lock_not_held();
-  {
-    auto guard = client_->get_read_guard();
-    client_->assert_read_or_write_lock_held();
-  }
-  client_->assert_lock_not_held();
-  {
-    auto guard = client_->get_write_guard();
-    client_->assert_write_lock_held();
-    client_->assert_read_or_write_lock_held();
-  }
-  client_->assert_lock_not_held();
-}
-
-// Another thread holding the lock does not count as this thread holding it.
-TEST_F(VictionaryClientTest, AssertLockNotHeldIgnoresOtherThreads) {
-  std::promise<void> locked;
-  std::promise<void> done;
-  std::thread holder([&] {
-    auto guard = client_->get_read_guard();
-    client_->assert_read_or_write_lock_held();
-    locked.set_value();
-    done.get_future().wait();
-  });
-  locked.get_future().wait();
-
-  client_->assert_lock_not_held();
-
-  done.set_value();
-  holder.join();
-  client_->assert_lock_not_held();
-}
-
-#ifndef NDEBUG
-TEST_F(VictionaryClientTest, AssertLockNotHeldFailsWithReadLock) {
-  EXPECT_DEATH_IF_SUPPORTED(
-      {
-        auto guard = client_->get_read_guard();
-        client_->assert_lock_not_held();
-      },
-      "already held by this thread");
-}
-
-TEST_F(VictionaryClientTest, AssertLockNotHeldFailsWithWriteLock) {
-  EXPECT_DEATH_IF_SUPPORTED(
-      {
-        auto guard = client_->get_write_guard();
-        client_->assert_lock_not_held();
-      },
-      "already held by this thread");
-}
-
-// A thread may hold the lock only once. Re-acquiring it in any mode can
-// self-deadlock, so it fails before blocking.
-TEST_F(VictionaryClientTest, NestedReadLockFails) {
-  EXPECT_DEATH_IF_SUPPORTED(
-      {
-        auto guard = client_->get_read_guard();
-        auto nested = client_->get_read_guard();
-      },
-      "already held by this thread");
-}
-
-TEST_F(VictionaryClientTest, ReadLockWhileHoldingWriteLockFails) {
-  EXPECT_DEATH_IF_SUPPORTED(
-      {
-        auto guard = client_->get_write_guard();
-        auto nested = client_->get_read_guard();
-      },
-      "already held by this thread");
-}
-
-TEST_F(VictionaryClientTest, WriteLockWhileHoldingReadLockFails) {
-  EXPECT_DEATH_IF_SUPPORTED(
-      {
-        auto guard = client_->get_read_guard();
-        auto nested = client_->get_write_guard();
-      },
-      "already held by this thread");
-}
-
-TEST_F(VictionaryClientTest, NestedWriteLockFails) {
-  EXPECT_DEATH_IF_SUPPORTED(
-      {
-        auto guard = client_->get_write_guard();
-        auto nested = client_->get_write_guard();
-      },
-      "already held by this thread");
-}
-
-TEST_F(VictionaryClientTest, AssertWriteLockHeldFailsWithReadLock) {
-  EXPECT_DEATH_IF_SUPPORTED(
-      {
-        auto guard = client_->get_read_guard();
-        client_->assert_write_lock_held();
-      },
-      "Write lock not held by this thread");
-}
-
-TEST_F(VictionaryClientTest, AssertReadOrWriteLockHeldFailsWithoutLock) {
-  EXPECT_DEATH_IF_SUPPORTED(client_->assert_read_or_write_lock_held(),
-                            "Neither read nor write lock held");
-}
-
-// commit_all_tables() and rollback_all_tables() take the write lock, so
-// calling them while holding the lock would self-deadlock. They assert first.
-TEST_F(VictionaryClientTest, CommitAllTablesFailsWithLockHeld) {
-  villagesql::VictionarySession session;
-  EXPECT_DEATH_IF_SUPPORTED(
-      {
-        auto guard = client_->get_read_guard();
-        client_->commit_all_tables(session);
-      },
-      "already held by this thread");
-}
-
-TEST_F(VictionaryClientTest, RollbackAllTablesFailsWithLockHeld) {
-  villagesql::VictionarySession session;
-  EXPECT_DEATH_IF_SUPPORTED(
-      {
-        auto guard = client_->get_write_guard();
-        client_->rollback_all_tables(session);
-      },
-      "already held by this thread");
-}
-#endif  // NDEBUG
 
 // ===== Key Normalization Tests =====
 
@@ -1764,20 +1639,13 @@ TEST_F(VictionaryClientTest, ReadStringFieldClearsOnNull) {
 // ===== Tests for PersistenceMode::MEMORY_ONLY =====
 
 // Test fixture for MEMORY_ONLY SystemTableMap tests
-class MemoryOnlySystemTableMapTest : public ::testing::Test {
- protected:
-  void SetUp() override { mysql_rwlock_init(0, &lock_); }
-
-  void TearDown() override { mysql_rwlock_destroy(&lock_); }
-
-  mysql_rwlock_t lock_;
-};
+class MemoryOnlySystemTableMapTest : public ::testing::Test {};
 
 // Test that MEMORY_ONLY maps have the correct persistence_mode constant
 TEST_F(MemoryOnlySystemTableMapTest, PersistenceModeConstant) {
   villagesql::SystemTableMap<villagesql::TypeDescriptor,
                              villagesql::PersistenceMode::MEMORY_ONLY>
-      memory_only_map(&lock_);
+      memory_only_map;
 
   EXPECT_EQ(memory_only_map.persistence_mode,
             villagesql::PersistenceMode::MEMORY_ONLY);
@@ -1787,15 +1655,13 @@ TEST_F(MemoryOnlySystemTableMapTest, PersistenceModeConstant) {
 TEST_F(MemoryOnlySystemTableMapTest, InsertAndCommit) {
   villagesql::SystemTableMap<villagesql::TypeDescriptor,
                              villagesql::PersistenceMode::MEMORY_ONLY>
-      map(&lock_);
+      map;
   villagesql::VictionarySession session;
 
   villagesql::TypeDescriptorKey key("MYTYPE", "myext", "1.0");
   villagesql::TypeDescriptor entry(key);
 
   {
-    mysql_rwlock_wrlock(&lock_);
-
     // Mark for insertion
     EXPECT_FALSE(map.MarkForInsertion(session, std::move(entry)));
 
@@ -1815,8 +1681,6 @@ TEST_F(MemoryOnlySystemTableMapTest, InsertAndCommit) {
         map.get_committed(key.str());
     ASSERT_NE(after_commit, nullptr);
     EXPECT_EQ(after_commit->type_name(), "MYTYPE");
-
-    mysql_rwlock_unlock(&lock_);
   }
 }
 
@@ -1824,15 +1688,13 @@ TEST_F(MemoryOnlySystemTableMapTest, InsertAndCommit) {
 TEST_F(MemoryOnlySystemTableMapTest, InsertAndRollback) {
   villagesql::SystemTableMap<villagesql::TypeDescriptor,
                              villagesql::PersistenceMode::MEMORY_ONLY>
-      map(&lock_);
+      map;
   villagesql::VictionarySession session;
 
   villagesql::TypeDescriptorKey key("ROLLBACK_TYPE", "ext", "1.0");
   villagesql::TypeDescriptor entry(key);
 
   {
-    mysql_rwlock_wrlock(&lock_);
-
     // Mark for insertion
     EXPECT_FALSE(map.MarkForInsertion(session, std::move(entry)));
 
@@ -1850,8 +1712,6 @@ TEST_F(MemoryOnlySystemTableMapTest, InsertAndRollback) {
 
     const villagesql::TypeDescriptor *committed = map.get_committed(key.str());
     EXPECT_EQ(committed, nullptr);
-
-    mysql_rwlock_unlock(&lock_);
   }
 }
 
@@ -1859,15 +1719,13 @@ TEST_F(MemoryOnlySystemTableMapTest, InsertAndRollback) {
 TEST_F(MemoryOnlySystemTableMapTest, DeleteAndCommit) {
   villagesql::SystemTableMap<villagesql::TypeDescriptor,
                              villagesql::PersistenceMode::MEMORY_ONLY>
-      map(&lock_);
+      map;
   villagesql::VictionarySession session;
 
   villagesql::TypeDescriptorKey key("DELETE_TYPE", "ext", "1.0");
   villagesql::TypeDescriptor entry(key);
 
   {
-    mysql_rwlock_wrlock(&lock_);
-
     // Insert and commit
     map.MarkForInsertion(session, std::move(entry));
     map.commit(session);
@@ -1889,8 +1747,6 @@ TEST_F(MemoryOnlySystemTableMapTest, DeleteAndCommit) {
 
     // Now it should be gone from committed too
     EXPECT_EQ(map.get_committed(key.str()), nullptr);
-
-    mysql_rwlock_unlock(&lock_);
   }
 }
 
@@ -1898,7 +1754,7 @@ TEST_F(MemoryOnlySystemTableMapTest, DeleteAndCommit) {
 TEST_F(MemoryOnlySystemTableMapTest, TransactionIsolation) {
   villagesql::SystemTableMap<villagesql::TypeDescriptor,
                              villagesql::PersistenceMode::MEMORY_ONLY>
-      map(&lock_);
+      map;
   villagesql::VictionarySession session_A;
   villagesql::VictionarySession session_B;
 
@@ -1906,8 +1762,6 @@ TEST_F(MemoryOnlySystemTableMapTest, TransactionIsolation) {
   villagesql::TypeDescriptor entry(key);
 
   {
-    mysql_rwlock_wrlock(&lock_);
-
     // Session A inserts
     map.MarkForInsertion(session_A, std::move(entry));
 
@@ -1922,8 +1776,6 @@ TEST_F(MemoryOnlySystemTableMapTest, TransactionIsolation) {
 
     // Now session B can see it (committed)
     EXPECT_NE(map.get(session_B, key.str()), nullptr);
-
-    mysql_rwlock_unlock(&lock_);
   }
 }
 
@@ -2235,8 +2087,9 @@ TEST_F(VictionaryClientTest, AcquireOrCreateNew) {
   // Create a TypeContextKey
   TypeContextKey ctx_key("AOTEST_TYPE", "test_ext", "1.0.0", TypeParameters());
 
+  const TypeContext *ctx = nullptr;
   {
-    auto guard = client_->get_write_guard();
+    auto guard = client_->get_read_guard();
 
     // Get the TypeDescriptor pointer
     const TypeDescriptor *desc_ptr =
@@ -2247,8 +2100,7 @@ TEST_F(VictionaryClientTest, AcquireOrCreateNew) {
     EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), nullptr);
 
     // acquire_or_create should create the entry
-    const TypeContext *ctx =
-        guard.acquire_or_create_type_context(ctx_key, mem_root, desc_ptr);
+    ctx = guard.acquire_or_create_type_context(ctx_key, mem_root, desc_ptr);
 
     ASSERT_NE(ctx, nullptr);
     EXPECT_EQ(ctx->type_name(), "AOTEST_TYPE");
@@ -2256,8 +2108,17 @@ TEST_F(VictionaryClientTest, AcquireOrCreateNew) {
     EXPECT_EQ(ctx->extension_version(), "1.0.0");
     EXPECT_EQ(ctx->descriptor(), desc_ptr);
 
+    // The guard goes on reading its own snapshot, from before the entry was
+    // created.
+    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), nullptr);
+  }
+
+  {
+    // This guard reads the only snapshot alive, so the count is exact.
+    auto guard = client_->get_write_guard_alone();
+
     // Entry should now exist in the map
-    EXPECT_NE(guard.type_contexts().get_committed(ctx_key), nullptr);
+    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), ctx);
 
     // Reference count should be 2 (map + our acquire)
     EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 2);
@@ -2279,14 +2140,16 @@ TEST_F(VictionaryClientTest, AcquireOrCreateExisting) {
 
   MEM_ROOT mem_root1(PSI_NOT_INSTRUMENTED, 1024);
   MEM_ROOT mem_root2(PSI_NOT_INSTRUMENTED, 1024);
+  MEM_ROOT mem_root3(PSI_NOT_INSTRUMENTED, 1024);
 
   TypeContextKey ctx_key("AOTEST_TYPE2", "test_ext", "1.0.0", TypeParameters());
 
   const TypeContext *ctx1 = nullptr;
   const TypeContext *ctx2 = nullptr;
+  const TypeContext *ctx3 = nullptr;
 
   {
-    auto guard = client_->get_write_guard();
+    auto guard = client_->get_read_guard();
 
     const TypeDescriptor *desc_ptr =
         guard.type_descriptors().get_committed(ctx_key.descriptor_key());
@@ -2296,34 +2159,50 @@ TEST_F(VictionaryClientTest, AcquireOrCreateExisting) {
     ctx1 = guard.acquire_or_create_type_context(ctx_key, mem_root1, desc_ptr);
     ASSERT_NE(ctx1, nullptr);
 
-    // Refcount should be 2
-    EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 2);
-
-    // Second call should return the same entry
+    // Second call through the same guard, whose snapshot does not have the
+    // entry: the writer path finds it in the current snapshot.
     ctx2 = guard.acquire_or_create_type_context(ctx_key, mem_root2, desc_ptr);
     ASSERT_NE(ctx2, nullptr);
 
     // Both pointers should be the same
     EXPECT_EQ(ctx1, ctx2);
+  }
 
-    // Refcount should now be 3 (map + two acquires)
-    EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 3);
+  {
+    auto guard = client_->get_read_guard();
+
+    const TypeDescriptor *desc_ptr =
+        guard.type_descriptors().get_committed(ctx_key.descriptor_key());
+    ASSERT_NE(desc_ptr, nullptr);
+
+    // A call through a new guard finds the entry in its snapshot
+    ctx3 = guard.acquire_or_create_type_context(ctx_key, mem_root3, desc_ptr);
+    EXPECT_EQ(ctx1, ctx3);
+  }
+
+  // The use counts below are read through get_write_guard_alone(): such a
+  // guard reads the only snapshot alive, so the count is exact.
+  {
+    auto guard = client_->get_write_guard_alone();
+    // Refcount should be 4 (map + three acquires)
+    EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 4);
   }
 
   // Clear first MEM_ROOT
   mem_root1.Clear();
 
   {
-    auto guard = client_->get_read_guard();
-    // Refcount should be 2 now
-    EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 2);
+    auto guard = client_->get_write_guard_alone();
+    // Refcount should be 3 now
+    EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 3);
   }
 
-  // Clear second MEM_ROOT
+  // Clear the other MEM_ROOTs
   mem_root2.Clear();
+  mem_root3.Clear();
 
   {
-    auto guard = client_->get_read_guard();
+    auto guard = client_->get_write_guard_alone();
     // Refcount should be 1 now (only in map)
     EXPECT_EQ(guard.type_contexts().get_use_count(ctx_key.str()), 1);
   }
@@ -2337,13 +2216,17 @@ TEST_F(VictionaryClientTest, AcquireOrCreateFailure) {
                          TypeParameters());
 
   {
-    auto guard = client_->get_write_guard();
+    auto guard = client_->get_read_guard();
 
     // Pass nullptr for descriptor - create() should fail
     const TypeContext *ctx =
         guard.acquire_or_create_type_context(ctx_key, mem_root, nullptr);
 
     EXPECT_EQ(ctx, nullptr);
+  }
+
+  {
+    auto guard = client_->get_read_guard();
 
     // Entry should not be in the map
     EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), nullptr);
@@ -2372,8 +2255,11 @@ TEST_F(VictionaryClientTest, AcquireOrCreateWithParameters) {
   TypeContextKey ctx_key1("VECTOR", "vector_ext", "2.0.0", params1);
   TypeContextKey ctx_key2("VECTOR", "vector_ext", "2.0.0", params2);
 
+  const TypeContext *ctx1 = nullptr;
+  const TypeContext *ctx2 = nullptr;
+
   {
-    auto guard = client_->get_write_guard();
+    auto guard = client_->get_read_guard();
 
     TypeDescriptorKey desc_key("VECTOR", "vector_ext", "2.0.0");
     const TypeDescriptor *desc_ptr =
@@ -2381,10 +2267,8 @@ TEST_F(VictionaryClientTest, AcquireOrCreateWithParameters) {
     ASSERT_NE(desc_ptr, nullptr);
 
     // Create two contexts with different parameters
-    const TypeContext *ctx1 =
-        guard.acquire_or_create_type_context(ctx_key1, mem_root, desc_ptr);
-    const TypeContext *ctx2 =
-        guard.acquire_or_create_type_context(ctx_key2, mem_root, desc_ptr);
+    ctx1 = guard.acquire_or_create_type_context(ctx_key1, mem_root, desc_ptr);
+    ctx2 = guard.acquire_or_create_type_context(ctx_key2, mem_root, desc_ptr);
 
     ASSERT_NE(ctx1, nullptr);
     ASSERT_NE(ctx2, nullptr);
@@ -2395,10 +2279,14 @@ TEST_F(VictionaryClientTest, AcquireOrCreateWithParameters) {
     // Verify parameters are preserved
     EXPECT_EQ(ctx1->parameters().str(), "dimension=1536");
     EXPECT_EQ(ctx2->parameters().str(), "dimension=3");
+  }
+
+  {
+    auto guard = client_->get_read_guard();
 
     // Both should be in the map
-    EXPECT_NE(guard.type_contexts().get_committed(ctx_key1), nullptr);
-    EXPECT_NE(guard.type_contexts().get_committed(ctx_key2), nullptr);
+    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key1), ctx1);
+    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key2), ctx2);
   }
 }
 
@@ -2566,8 +2454,7 @@ TEST_F(VictionaryClientTest, SpParamOnlyHasUncommittedOnSpParams) {
   client_->rollback_all_tables(session);
 }
 
-// How long a transaction-end call may take before the test decides it is
-// blocked on the write lock.
+// How long a call may take before the test decides it is blocked.
 static constexpr std::chrono::seconds kNoLockWaitLimit{5};
 
 // A session's pending operations follow mark / commit / rollback, and each
@@ -2695,9 +2582,9 @@ TEST_F(VictionaryClientTest, UncommittedOperationsEndWithSession) {
                   .empty());
 }
 
-// A session with nothing pending must not take the write lock at commit or
+// A session with nothing pending must not wait for writers at commit or
 // rollback, even while another session has operations pending: both calls
-// complete while another thread holds the read lock.
+// complete while another thread holds a write guard.
 TEST_F(VictionaryClientTest, TransactionEndDoesNotLockWhenNothingPending) {
   villagesql::VictionarySession session;
   villagesql::VictionarySession other_session;
@@ -2712,13 +2599,13 @@ TEST_F(VictionaryClientTest, TransactionEndDoesNotLockWhenNothingPending) {
   std::future<void> done;
   std::future_status status;
   {
-    auto guard = client_->get_read_guard();
+    auto guard = client_->get_write_guard();
     done = std::async(std::launch::async, [&]() {
       client_->commit_all_tables(session);
       client_->rollback_all_tables(session);
     });
     status = done.wait_for(kNoLockWaitLimit);
-  }  // read lock released: a blocked call can now finish
+  }  // write guard ended: a blocked call can now finish
   done.get();
   EXPECT_EQ(status, std::future_status::ready);
 
@@ -2727,7 +2614,7 @@ TEST_F(VictionaryClientTest, TransactionEndDoesNotLockWhenNothingPending) {
   client_->rollback_all_tables(other_session);
 }
 
-// With an operation pending, commit still applies it (takes the write lock).
+// With an operation pending, commit still applies it.
 TEST_F(VictionaryClientTest, TransactionEndStillAppliesPendingOperations) {
   villagesql::VictionarySession session;
   {
@@ -2784,7 +2671,6 @@ TEST_F(VictionaryClientTest, SnapshotUnchangedByLaterCommit) {
   EXPECT_GT(after->generation(), before->generation());
   EXPECT_EQ(after->generation(), villagesql::VictionaryGeneration());
 
-  // The maps check that the lock is held.
   auto guard = client_->get_read_guard();
   EXPECT_EQ(before->columns().get_committed(key1), col1);
   EXPECT_EQ(before->columns().get_committed(key2), nullptr);
@@ -2835,9 +2721,9 @@ TEST_F(VictionaryClientTest, SnapshotNotReplacedWithoutChanges) {
   EXPECT_EQ(pin_snapshot(), before);
 }
 
-// Creating a TypeContext on first use publishes a snapshot that has it,
-// which the creating guard reads from then on, and leaves the generation
-// alone. A second request for the same context publishes nothing.
+// Creating a TypeContext on first use publishes a snapshot that has it and
+// leaves the generation alone. The creating guard goes on reading its own
+// snapshot. A second request for the same context publishes nothing.
 TEST_F(VictionaryClientTest, ContextCreationPublishesSnapshot) {
   villagesql::VictionarySession session;
   {
@@ -2854,7 +2740,7 @@ TEST_F(VictionaryClientTest, ContextCreationPublishesSnapshot) {
 
   std::shared_ptr<const TypeContext> created;
   {
-    auto guard = client_->get_write_guard();
+    auto guard = client_->get_read_guard();
     const TypeDescriptor *descriptor =
         guard.type_descriptors().get_committed(ctx_key.descriptor_key());
     ASSERT_NE(descriptor, nullptr);
@@ -2863,8 +2749,9 @@ TEST_F(VictionaryClientTest, ContextCreationPublishesSnapshot) {
     created = guard.get_or_create_type_context(ctx_key, descriptor);
     ASSERT_NE(created, nullptr);
 
-    // The guard sees what it created, and the entries it read before.
-    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), created.get());
+    // The guard still reads the snapshot from before the creation.
+    EXPECT_EQ(&guard.type_contexts(), &before->type_contexts());
+    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), nullptr);
     EXPECT_EQ(guard.type_descriptors().get_committed(ctx_key.descriptor_key()),
               descriptor);
     EXPECT_EQ(guard.generation(), generation);
@@ -2875,8 +2762,8 @@ TEST_F(VictionaryClientTest, ContextCreationPublishesSnapshot) {
   EXPECT_NE(before, after);
   EXPECT_EQ(&before->type_descriptors(), &after->type_descriptors());
   {
-    auto guard = client_->get_write_guard();
-    EXPECT_EQ(before->type_contexts().get_committed(ctx_key), nullptr);
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), created.get());
 
     const TypeDescriptor *descriptor =
         guard.type_descriptors().get_committed(ctx_key.descriptor_key());
@@ -2885,9 +2772,215 @@ TEST_F(VictionaryClientTest, ContextCreationPublishesSnapshot) {
   EXPECT_EQ(pin_snapshot(), after);
 }
 
+// A context is not created for a descriptor that a commit has removed since
+// the guard read it: the context would point at a descriptor that nothing
+// keeps, and no later commit would remove it.
+TEST_F(VictionaryClientTest, ContextNotCreatedForRemovedDescriptor) {
+  villagesql::VictionarySession session;
+  TypeDescriptorKey descriptor_key("GONE_TYPE", "gone_ext", "1.0.0");
+  TypeContextKey ctx_key("GONE_TYPE", "gone_ext", "1.0.0", TypeParameters());
+  {
+    auto guard = client_->get_write_guard();
+    guard.type_descriptors().MarkForInsertion(session,
+                                              TypeDescriptor(descriptor_key));
+  }
+  client_->commit_all_tables(session);
+
+  {
+    auto guard = client_->get_read_guard();
+    const TypeDescriptor *descriptor =
+        guard.type_descriptors().get_committed(descriptor_key);
+    ASSERT_NE(descriptor, nullptr);
+
+    // The descriptor is removed while the guard still reads it.
+    guard.type_descriptors().MarkForDeletion(session, descriptor_key);
+    client_->commit_all_tables(session);
+    EXPECT_EQ(guard.type_descriptors().get_committed(descriptor_key),
+              descriptor);
+
+    EXPECT_EQ(guard.get_or_create_type_context(ctx_key, descriptor), nullptr);
+  }
+
+  auto guard = client_->get_read_guard();
+  EXPECT_EQ(guard.type_descriptors().get_committed(descriptor_key), nullptr);
+  EXPECT_EQ(guard.type_contexts().get_committed(ctx_key), nullptr);
+}
+
 // How long the tests below watch a wait that must not end, before they let
 // it end.
 static constexpr std::chrono::milliseconds kStillWaitingAfter{200};
+
+// A read guard takes no lock. It goes on reading its snapshot while other
+// sessions commit, and a guard taken while the thread already holds one
+// reads the same snapshot.
+TEST_F(VictionaryClientTest, ReadGuardReadsOneSnapshot) {
+  villagesql::VictionarySession session;
+  ColumnKey key("guarddb", "t1", "col1");
+
+  {
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.columns().get_committed(key), nullptr);
+
+    // A commit, here by this thread, is not held up by the guard.
+    guard.columns().MarkForInsertion(session, ColumnEntry(key));
+    client_->commit_all_tables(session);
+
+    EXPECT_EQ(guard.columns().get_committed(key), nullptr);
+    auto nested = client_->get_read_guard();
+    EXPECT_EQ(&nested.columns(), &guard.columns());
+    EXPECT_EQ(nested.columns().get_committed(key), nullptr);
+
+    // The replaced snapshot is kept for as long as the guards read it.
+    EXPECT_EQ(retired_snapshot_count(), 1u);
+  }
+  EXPECT_EQ(retired_snapshot_count(), 0u);
+
+  auto guard = client_->get_read_guard();
+  EXPECT_NE(guard.columns().get_committed(key), nullptr);
+}
+
+// A thread that reads through a guard while another thread commits keeps
+// reading what it had: the entries of its snapshot stay alive and unchanged.
+TEST_F(VictionaryClientTest, ReaderRunsThroughCommitOfAnotherThread) {
+  villagesql::VictionarySession session;
+  ColumnKey key("guarddb", "t2", "col1");
+  {
+    auto guard = client_->get_write_guard();
+    ColumnEntry entry(key);
+    entry.type_name = "BEFORE";
+    guard.columns().MarkForInsertion(session, std::move(entry));
+  }
+  client_->commit_all_tables(session);
+
+  std::promise<void> reading;
+  std::promise<void> committed;
+  std::string seen_after_commit;
+  std::thread reader([&] {
+    auto guard = client_->get_read_guard();
+    const ColumnEntry *entry = guard.columns().get_committed(key);
+    reading.set_value();
+    committed.get_future().wait();
+    if (entry != nullptr) seen_after_commit = entry->type_name;
+  });
+  reading.get_future().wait();
+
+  // Delete the entry the reader holds; nothing waits for the reader.
+  {
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForDeletion(session, key);
+  }
+  client_->commit_all_tables(session);
+  {
+    auto guard = client_->get_read_guard();
+    EXPECT_EQ(guard.columns().get_committed(key), nullptr);
+  }
+
+  committed.set_value();
+  reader.join();
+  EXPECT_EQ(seen_after_commit, "BEFORE");
+}
+
+// Readers of the published snapshot do not hold up a write guard of either
+// kind.
+TEST_F(VictionaryClientTest, WriteGuardNotHeldUpByReaders) {
+  auto guard = client_->get_read_guard();
+
+  std::future<void> done = std::async(std::launch::async, [&] {
+    {
+      auto write_guard = client_->get_write_guard();
+    }
+    {
+      auto write_guard = client_->get_write_guard_alone();
+    }
+  });
+  EXPECT_EQ(done.wait_for(kNoLockWaitLimit), std::future_status::ready);
+  done.get();
+}
+
+// get_write_guard_alone() is granted only once no thread reads a replaced
+// snapshot, so that the snapshot it reads is the only one alive. A plain
+// write guard does not wait for such a reader.
+TEST_F(VictionaryClientTest, WriteGuardAloneWaitsForReadersOfReplacedSnapshot) {
+  villagesql::VictionarySession session;
+
+  std::promise<void> reading;
+  std::promise<void> stop;
+  std::thread reader([&] {
+    auto guard = client_->get_read_guard();
+    reading.set_value();
+    stop.get_future().wait();
+  });
+  reading.get_future().wait();
+
+  // A commit replaces the snapshot the reader is on.
+  {
+    auto guard = client_->get_read_guard();
+    guard.columns().MarkForInsertion(
+        session, ColumnEntry(ColumnKey("guarddb", "t3", "col1")));
+  }
+  client_->commit_all_tables(session);
+
+  {
+    auto write_guard = client_->get_write_guard();
+  }
+
+  std::future<void> done = std::async(std::launch::async, [&] {
+    auto write_guard = client_->get_write_guard_alone();
+  });
+  EXPECT_EQ(done.wait_for(kStillWaitingAfter), std::future_status::timeout);
+
+  stop.set_value();
+  EXPECT_EQ(done.wait_for(kNoLockWaitLimit), std::future_status::ready);
+  reader.join();
+  done.get();
+}
+
+// While get_write_guard_alone() waits for readers it does not keep writers
+// out: a reader that needs to create a context, and so to become a writer,
+// gets to finish, and only then is the write guard granted.
+TEST_F(VictionaryClientTest, ReaderCanCreateContextWhileWriteGuardWaits) {
+  villagesql::VictionarySession session;
+  TypeContextKey ctx_key("WAIT_TYPE", "wait_ext", "1.0.0", TypeParameters());
+  {
+    auto guard = client_->get_write_guard();
+    guard.type_descriptors().MarkForInsertion(
+        session,
+        TypeDescriptor(TypeDescriptorKey("WAIT_TYPE", "wait_ext", "1.0.0")));
+  }
+  client_->commit_all_tables(session);
+
+  std::promise<void> reading;
+  std::promise<void> create;
+  std::shared_ptr<const TypeContext> created;
+  std::thread reader([&] {
+    auto guard = client_->get_read_guard();
+    const TypeDescriptor *descriptor =
+        guard.type_descriptors().get_committed(ctx_key.descriptor_key());
+    reading.set_value();
+    create.get_future().wait();
+    created = guard.get_or_create_type_context(ctx_key, descriptor);
+  });
+  reading.get_future().wait();
+
+  // Replace the snapshot the reader is on, then ask for a write guard.
+  {
+    auto guard = client_->get_read_guard();
+    guard.columns().MarkForInsertion(
+        session, ColumnEntry(ColumnKey("guarddb", "t4", "col1")));
+  }
+  client_->commit_all_tables(session);
+
+  std::future<void> done = std::async(std::launch::async, [&] {
+    auto write_guard = client_->get_write_guard_alone();
+  });
+  EXPECT_EQ(done.wait_for(kStillWaitingAfter), std::future_status::timeout);
+
+  create.set_value();
+  reader.join();
+  EXPECT_NE(created, nullptr);
+  EXPECT_EQ(done.wait_for(kNoLockWaitLimit), std::future_status::ready);
+  done.get();
+}
 
 // The wait for readers of older snapshots returns at once when nothing is
 // being read, and when the only reader reads the current snapshot.
@@ -2915,17 +3008,17 @@ TEST_F(VictionaryClientTest, WaitForReadersIgnoresCurrentSnapshot) {
 
 // While a thread still reads a snapshot from before a commit, the wait for
 // readers of older snapshots blocks. It ends when that thread stops reading.
+// This is what UNINSTALL EXTENSION does between its commit and unloading the
+// extension's library.
 TEST_F(VictionaryClientTest, WaitForReadersOfOlderSnapshot) {
   villagesql::VictionarySession session;
-  const uint64_t old_generation = villagesql::VictionaryGeneration();
 
   std::promise<void> reading;
   std::promise<void> stop;
   std::thread reader([&] {
-    begin_read(old_generation);
+    auto guard = client_->get_read_guard();
     reading.set_value();
     stop.get_future().wait();
-    end_read();
   });
   reading.get_future().wait();
 
@@ -2934,12 +3027,11 @@ TEST_F(VictionaryClientTest, WaitForReadersOfOlderSnapshot) {
 
   // A commit makes the reader's snapshot an older one.
   {
-    auto guard = client_->get_write_guard();
+    auto guard = client_->get_read_guard();
     guard.columns().MarkForInsertion(
         session, ColumnEntry(ColumnKey("waitdb", "t1", "col1")));
   }
   client_->commit_all_tables(session);
-  ASSERT_GT(villagesql::VictionaryGeneration(), old_generation);
 
   std::future<void> done = std::async(std::launch::async, [&] {
     client_->wait_for_readers_of_older_snapshots();
@@ -2966,7 +3058,7 @@ TEST_F(VictionaryClientTest, WaitForReadersAfterReadersEnd) {
   {
     auto guard = client_->get_write_guard();
     guard.columns().MarkForInsertion(
-        session, ColumnEntry(ColumnKey("waitdb", "t2", "col1")));
+        session, ColumnEntry(ColumnKey("waitdb", "t3", "col1")));
   }
   client_->commit_all_tables(session);
 
@@ -2975,13 +3067,63 @@ TEST_F(VictionaryClientTest, WaitForReadersAfterReadersEnd) {
   });
   EXPECT_EQ(done.wait_for(kNoLockWaitLimit), std::future_status::ready);
   done.get();
+  EXPECT_EQ(retired_snapshot_count(), 0u);
 }
 
-// Resolving a type whose TypeContext already exists takes only the read
-// lock: it completes while another thread holds the read lock. If the
-// read-lock lookup always missed, the resolution would fall through to the
-// write lock and wait until the other thread let go.
-TEST_F(VictionaryClientTest, ResolveExistingTypeContextUnderReadLock) {
+#ifndef NDEBUG
+// A thread may hold only one write guard: a second one would wait for the
+// first forever, so it fails before blocking.
+TEST_F(VictionaryClientTest, NestedWriteGuardFails) {
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_write_guard();
+        auto nested = client_->get_write_guard();
+      },
+      "already held by this thread");
+}
+
+// get_write_guard_alone() waits for the readers of replaced snapshots, which
+// could be this thread's own read guard.
+TEST_F(VictionaryClientTest, WriteGuardAloneWhileHoldingReadGuardFails) {
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_read_guard();
+        auto nested = client_->get_write_guard_alone();
+      },
+      "while holding a read guard");
+}
+
+// commit_all_tables() becomes a writer, so calling it while holding a write
+// guard would self-deadlock. It asserts first, even with nothing to commit.
+TEST_F(VictionaryClientTest, CommitAllTablesFailsWithWriteGuardHeld) {
+  villagesql::VictionarySession session;
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_write_guard();
+        client_->commit_all_tables(session);
+      },
+      "already held by this thread");
+}
+
+// As is creating a context, which a read guard inside a write guard could
+// otherwise ask for.
+TEST_F(VictionaryClientTest, ContextCreationFailsWithWriteGuardHeld) {
+  TypeContextKey ctx_key("NOWRITE_TYPE", "test_ext", "1.0.0", TypeParameters());
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        auto guard = client_->get_write_guard();
+        auto read_guard = client_->get_read_guard();
+        read_guard.get_or_create_type_context(ctx_key, nullptr);
+      },
+      "already held by this thread");
+}
+#endif  // NDEBUG
+
+// Resolving a type whose TypeContext already exists does not wait for
+// writers: it completes while another thread holds a write guard. If the
+// lookup always missed, the resolution would fall through to creating the
+// context, as a writer, and wait until the other thread let go.
+TEST_F(VictionaryClientTest, ResolveExistingTypeContextWithoutWriting) {
   villagesql::VictionarySession session;
 
   villagesql::TypeDescriptor desc(
@@ -3002,26 +3144,26 @@ TEST_F(VictionaryClientTest, ResolveExistingTypeContextUnderReadLock) {
   MEM_ROOT mem_root(PSI_NOT_INSTRUMENTED, 1024);
   const villagesql::TypeParameters params;
 
-  // First resolution creates the TypeContext (write lock).
+  // First resolution creates the TypeContext (as a writer).
   const villagesql::TypeContext *created = nullptr;
   ASSERT_FALSE(villagesql::ResolveTypeToContext("readlock_ext", "READLOCK_TYPE",
                                                 params, mem_root, created));
   ASSERT_NE(created, nullptr);
 
   // Second resolution of the same type and parameters, while another thread
-  // holds the read lock.
+  // holds a write guard.
   const villagesql::TypeContext *found = nullptr;
   bool error = true;
   std::future<void> done;
   std::future_status status;
   {
-    auto guard = client_->get_read_guard();
+    auto guard = client_->get_write_guard();
     done = std::async(std::launch::async, [&]() {
       error = villagesql::ResolveTypeToContext("readlock_ext", "READLOCK_TYPE",
                                                params, mem_root, found);
     });
     status = done.wait_for(kNoLockWaitLimit);
-  }  // read lock released: a blocked resolution can now finish
+  }  // write guard ended: a blocked resolution can now finish
   done.get();
   EXPECT_EQ(status, std::future_status::ready);
   EXPECT_FALSE(error);

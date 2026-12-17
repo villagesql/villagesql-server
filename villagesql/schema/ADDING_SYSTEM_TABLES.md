@@ -149,9 +149,9 @@ class VictionarySnapshot {
   }
 
  private:
-  explicit VictionarySnapshot(mysql_rwlock_t *lock)
+  VictionarySnapshot()
       : ...,
-        m_your_table(std::make_shared<SystemTableMap<YourTableEntry>>(lock)) {}
+        m_your_table(std::make_shared<SystemTableMap<YourTableEntry>>()) {}
 
   template <typename Fn>
   static void for_each_map(Fn &&fn) {

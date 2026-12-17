@@ -186,8 +186,8 @@ static bool check_allow_preview_extensions(sys_var *, THD *, set_var *var) {
     // the actual variable write: another thread could INSTALL a preview
     // extension after we check but before the variable is set to OFF. Fixing
     // this requires making the check-and-set atomic with INSTALL EXTENSION,
-    // e.g. by performing the assignment inside ON_UPDATE while holding the
-    // VictionaryClient write lock (which INSTALL EXTENSION also holds).
+    // e.g. by performing the assignment inside ON_UPDATE while holding a
+    // VictionaryClient write guard (which INSTALL EXTENSION also holds).
     // SET ... = OFF is rejected while an extension that needs the flag is
     // installed.
     const std::string name = installed_extension_needing_opt_in();
@@ -358,8 +358,8 @@ void run_extension_init_hooks() {
   if (!vclient.is_initialized()) return;
 
   // A hook may run SQL or set one of its own variables, either of which can
-  // take the VictionaryClient lock, so collect the registrations under the
-  // read lock and release it before calling out to the extension. The set is
+  // read or write the victionary, so collect the registrations through a
+  // read guard and end it before calling out to the extension. The set is
   // stable: this runs before the server accepts connections, so no
   // INSTALL/UNINSTALL EXTENSION can mutate it.
   std::vector<const vef_registration_t *> targets;
@@ -397,14 +397,14 @@ void depopulate_extension_capabilities() {
   // depopulate_capabilities() BLOCKS: on_depopulate_thread_worker joins the
   // extension's background thread, and statement_event/auth spin until their
   // in-flight extension calls drain. Those extension callbacks may themselves
-  // take the VictionaryClient lock (e.g. a worker or statement-event handler
-  // touching a custom type). We therefore snapshot the registrations under a
-  // read lock and RELEASE it before depopulating: holding the VictionaryClient
-  // lock across depopulate would invert lock order against a connection thread
-  // that is mid-callback and about to take the lock (or in rollback_all_tables,
-  // which takes the write lock) -> deadlock, since wait_till_no_thd() has not
-  // yet run and those threads are still draining. The committed descriptor set
-  // is stable without the lock here: listeners are closed and connections have
+  // use the victionary (e.g. a worker or statement-event handler touching a
+  // custom type), and one that writes to it waits for a write guard to end
+  // and makes a write guard wait for the readers of the snapshot it replaced.
+  // We therefore snapshot the registrations through a read guard and END it
+  // before depopulating, so that nothing the callbacks do can wait on this
+  // thread while it waits on them, since wait_till_no_thd() has not yet run
+  // and those threads are still draining. The committed descriptor set is
+  // stable without a guard here: listeners are closed and connections have
   // been killed, so no INSTALL/UNINSTALL EXTENSION can mutate it.
   //
   // TODO(villagesql): the only reason this must run before wait_till_no_thd()
@@ -413,9 +413,9 @@ void depopulate_extension_capabilities() {
   // If we make those workers respond to the global shutdown signal so they
   // self-exit and remove their THDs during the normal kill window, this call
   // could move to after wait_till_no_thd() (still before plugin_shutdown()).
-  // At that point no connection or worker threads are alive, so the lock-order
-  // inversion above cannot occur and the snapshot-and-release dance becomes
-  // unnecessary - a plain locked iteration would do. It stays two phases
+  // At that point no connection or worker threads are alive, so the waiting
+  // described above cannot occur and the snapshot-and-release dance becomes
+  // unnecessary - a plain iteration under a guard would do. It stays two phases
   // regardless: phase 2 must remain after innodb_shutdown().
   struct DepopulateTarget {
     const vef_registration_t *registration;
@@ -468,7 +468,7 @@ void destroy_extension_state() {
   // destroy the extension state. Capabilities were already depopulated in
   // depopulate_extension_capabilities().
   if (vclient.is_initialized()) {
-    // Release the write lock before destroy() below tears the lock down.
+    // End the write guard before destroy() below, which writes too.
     auto guard = vclient.get_write_guard();
     for (const ExtensionDescriptor *desc :
          guard.extension_descriptors().get_all_committed()) {
