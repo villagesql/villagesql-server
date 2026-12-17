@@ -570,9 +570,7 @@ void vdf_handler::RunPostrun() {
   // Postrun runs after the statement's outcome is decided, so a failure cannot
   // fail the statement. A warning raised here would not reach the client
   // either. Log the failure instead.
-  if (postrun_result.type != VEF_RESULT_WARNING &&
-      postrun_result.type != VEF_RESULT_ERROR)
-    return;
+  if (postrun_result.type != VEF_RESULT_ERROR) return;
   LogVSQL(WARNING_LEVEL, "postrun of function '%s' failed: %s", m_udf->name.str,
           error_msg[0] != '\0' ? error_msg : "postrun failed");
 }
