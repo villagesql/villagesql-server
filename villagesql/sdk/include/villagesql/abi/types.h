@@ -721,9 +721,16 @@ typedef struct {
 typedef struct {
   // protocol >= VEF_PROTOCOL_5
 
-  // Result type: IS_VALUE on success, IS_ERROR on failure
+  // Result type: VEF_RESULT_VALUE on success, VEF_RESULT_ERROR on failure.
+  // Postrun runs after the statement's outcome is decided, so an error does
+  // not fail the statement. From v0.0.9 the server initializes this to
+  // VEF_RESULT_VALUE and writes a reported error to its error log. v0.0.8
+  // ignores it.
   vef_return_value_type_t type;
 
+  // Caller-provided buffer for error message (size VEF_MAX_ERROR_LEN). Can be
+  // nullptr: v0.0.8 negotiates protocol 5 without providing one. Check it
+  // before writing.
   char *error_msg;
 } vef_postrun_result_t;
 

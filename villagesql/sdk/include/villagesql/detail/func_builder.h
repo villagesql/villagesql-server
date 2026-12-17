@@ -66,7 +66,6 @@ void auto_prerun(vef_context_t *ctx, vef_prerun_args_t *,
   VDF_EXCEPTIONS_CATCH(result);
 }
 
-// TODO(villagesql-general): nothing reports/tests postrun_result
 template <typename State>
 void auto_postrun(vef_context_t *ctx, vef_postrun_args_t *args,
                   vef_postrun_result_t *postrun_result) {
@@ -423,19 +422,32 @@ struct AggResultWithOutputWrapper {
 };
 
 // Wrappers that convert a typed user prerun/postrun (void(PrerunArgs,
-// PrerunResult) / void(PostrunArgs)) into the raw vef_*_func_t ABI shape.
-// Used by FuncBuilder::prerun/postrun when the user's hook is typed.
+// PrerunResult) / void(PostrunArgs) / void(PostrunArgs, PostrunResult)) into
+// the raw vef_*_func_t ABI shape. Used by FuncBuilder::prerun/postrun when the
+// user's hook is typed. An exception from the hook is reported as an error
+// rather than escaping into the server.
 
 template <auto Hook>
 void typed_prerun_wrapper(vef_context_t *ctx, vef_prerun_args_t *args,
                           vef_prerun_result_t *result) {
-  Hook(PrerunArgs(args, ctx->protocol), PrerunResult(result));
+  VDF_EXCEPTIONS_TRY {
+    Hook(PrerunArgs(args, ctx->protocol), PrerunResult(result));
+  }
+  VDF_EXCEPTIONS_CATCH(result);
 }
 
 template <auto Hook>
-void typed_postrun_wrapper(vef_context_t *, vef_postrun_args_t *args,
-                           vef_postrun_result_t *) {
-  Hook(PostrunArgs(args));
+void typed_postrun_wrapper(vef_context_t *ctx, vef_postrun_args_t *args,
+                           vef_postrun_result_t *result) {
+  VDF_EXCEPTIONS_TRY {
+    using Params = typename FuncParamTypes<decltype(Hook)>::type;
+    if constexpr (std::tuple_size_v<Params> == 2) {
+      Hook(PostrunArgs(args), PostrunResult(result));
+    } else {
+      Hook(PostrunArgs(args));
+    }
+  }
+  VDF_EXCEPTIONS_CATCH(result);
 }
 
 // Predicates used by FuncBuilder::prerun/postrun to decide which wrapper
@@ -473,10 +485,13 @@ constexpr bool is_typed_prerun() {
 template <auto Hook>
 constexpr bool is_typed_postrun() {
   using Params = typename FuncParamTypes<decltype(Hook)>::type;
-  if constexpr (std::tuple_size_v<Params> != 1) {
-    return false;
-  } else {
+  if constexpr (std::tuple_size_v<Params> == 1) {
     return std::is_same_v<std::tuple_element_t<0, Params>, PostrunArgs>;
+  } else if constexpr (std::tuple_size_v<Params> == 2) {
+    return std::is_same_v<std::tuple_element_t<0, Params>, PostrunArgs> &&
+           std::is_same_v<std::tuple_element_t<1, Params>, PostrunResult>;
+  } else {
+    return false;
   }
 }
 

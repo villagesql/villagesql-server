@@ -22,7 +22,7 @@
 // the func builder.
 //
 //   prerun:  void(PrerunArgs, PrerunResult)
-//   postrun: void(PostrunArgs)
+//   postrun: void(PostrunArgs) or void(PostrunArgs, PostrunResult)
 //
 // Raw vef_prerun_func_t / vef_postrun_func_t signatures are rejected at
 // compile time. Extensions that need to drop to the raw ABI for these
@@ -35,6 +35,10 @@
 // If prerun succeeds, postrun runs exactly once, even if the statement fails
 // before the first row. If prerun calls PrerunResult::error(), postrun does
 // not run, so free anything allocated before calling error().
+//
+// Postrun runs after the statement's outcome is decided, so it cannot fail the
+// statement. PostrunResult::error() and an exception thrown from postrun are
+// written to the server error log.
 //
 // Prerun and postrun can be a cumbersome API. The func builder already handles
 // the simple cases (e.g. type checking for functions with fixed args and
@@ -173,6 +177,26 @@ class PostrunArgs {
 
  private:
   const vef_postrun_args_t *a_;
+};
+
+class PostrunResult {
+ public:
+  explicit PostrunResult(vef_postrun_result_t *r) : r_(r) {}
+
+  // Report a postrun failure. Postrun runs after the statement's outcome is
+  // decided, so this does not fail the statement: the server writes the
+  // message to its error log.
+  void error(std::string_view msg) {
+    r_->type = VEF_RESULT_ERROR;
+    if (r_->error_msg == nullptr) return;
+    size_t n =
+        msg.size() < VEF_MAX_ERROR_LEN - 1 ? msg.size() : VEF_MAX_ERROR_LEN - 1;
+    std::memcpy(r_->error_msg, msg.data(), n);
+    r_->error_msg[n] = '\0';
+  }
+
+ private:
+  vef_postrun_result_t *r_;
 };
 
 }  // namespace vsql
