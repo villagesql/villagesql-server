@@ -49,6 +49,7 @@
 #include "villagesql/include/version.h"
 #include "villagesql/schema/schema_manager.h"
 #include "villagesql/schema/victionary_client.h"
+#include "villagesql/sdk/include/villagesql/detail/exceptions.h"
 #include "villagesql/services/capability_registry.h"
 #include "villagesql/services/sys_var_access.h"
 #include "villagesql/veb/register.h"
@@ -2078,12 +2079,20 @@ bool open_vef_extension(const std::string &so_path, vef_protocol_t max_protocol,
       {MYSQL_VERSION_MAJOR, MYSQL_VERSION_MINOR, MYSQL_VERSION_PATCH, nullptr},
       {VSQL_MAJOR_VERSION, VSQL_MINOR_VERSION, VSQL_PATCH_VERSION, nullptr}};
 
-  vef_registration_t *reg = vef_register(&register_arg);
+  vef_registration_t *reg{nullptr};
+  VDF_EXCEPTIONS_TRY_NO_RESULT { reg = vef_register(&register_arg); }
+  VDF_EXCEPTIONS_CATCH_NO_RESULT;
+
+  if (VDF_EXCEPTIONS_FLAG) {
+    error_message = "vef_register had error: ";
+    error_message.append(VDF_EXCEPTIONS_MSG);
+    return true;
+  }
+
   if (reg == nullptr) {
     error_message = "vef_register returned nullptr";
     return true;
   }
-
   const vef_protocol_t negotiated_protocol =
       std::min(max_protocol, reg->protocol);
 
@@ -2092,7 +2101,17 @@ bool open_vef_extension(const std::string &so_path, vef_protocol_t max_protocol,
   auto unregister_guard =
       create_scope_guard([vef_unregister, reg, negotiated_protocol]() {
         vef_unregister_arg_t unregister_arg = {negotiated_protocol};
-        vef_unregister(&unregister_arg, reg);
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wshadow=compatible-local"
+        VDF_EXCEPTIONS_TRY_NO_RESULT {
+#pragma GCC diagnostic pop
+          vef_unregister(&unregister_arg, reg);
+        }
+        VDF_EXCEPTIONS_CATCH_NO_RESULT;
+        if (VDF_EXCEPTIONS_FLAG) {
+          villagesql_error("vef_unregister error: %s", MYF(0),
+                           VDF_EXCEPTIONS_MSG);
+        }
       });
 
   if (reg->error_msg != nullptr) {
@@ -2147,7 +2166,13 @@ void close_vef_extension(const ExtensionRegistration &registration) {
     vef_unregister_arg_t unregister_arg = {registration.negotiated_protocol};
     LogVSQL(INFORMATION_LEVEL, "Calling vef_unregister for extension '%s'",
             registration.so_path.c_str());
-    registration.unregister_func(&unregister_arg, registration.registration);
+    VDF_EXCEPTIONS_TRY_NO_RESULT {
+      registration.unregister_func(&unregister_arg, registration.registration);
+    }
+    VDF_EXCEPTIONS_CATCH_NO_RESULT;
+    if (VDF_EXCEPTIONS_FLAG) {
+      villagesql_error("vef_unregister error: %s", MYF(0), VDF_EXCEPTIONS_MSG);
+    }
   }
 
   dlclose(registration.dlhandle);
@@ -2178,7 +2203,14 @@ void run_extension_on_init(const vef_registration_t *reg) {
     std::lock_guard<std::mutex> lock(g_load_hook_mutex);
     if (!g_load_hook_done.insert(reg).second) return;
   }
-  if (reg->on_init != nullptr) reg->on_init();
+  if (reg->on_init != nullptr) {
+    VDF_EXCEPTIONS_TRY_NO_RESULT { reg->on_init(); }
+    VDF_EXCEPTIONS_CATCH_NO_RESULT;
+
+    if (VDF_EXCEPTIONS_FLAG) {
+      villagesql_error("Error during on_init: %s", MYF(0), VDF_EXCEPTIONS_MSG);
+    }
+  }
 }
 
 void run_extension_on_deinit(const vef_registration_t *reg) {
@@ -2187,7 +2219,15 @@ void run_extension_on_deinit(const vef_registration_t *reg) {
     std::lock_guard<std::mutex> lock(g_load_hook_mutex);
     if (g_load_hook_done.erase(reg) == 0) return;
   }
-  if (reg->on_deinit != nullptr) reg->on_deinit();
+  if (reg->on_deinit != nullptr) {
+    VDF_EXCEPTIONS_TRY_NO_RESULT { reg->on_deinit(); }
+    VDF_EXCEPTIONS_CATCH_NO_RESULT;
+
+    if (VDF_EXCEPTIONS_FLAG) {
+      villagesql_error("Error during on_deinit: %s", MYF(0),
+                       VDF_EXCEPTIONS_MSG);
+    }
+  }
 }
 
 bool load_vef_extension(const villagesql::services::PopulateContext &ctx,
