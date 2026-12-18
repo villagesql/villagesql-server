@@ -2715,7 +2715,7 @@
 # Suppress https://bugzilla.redhat.com/show_bug.cgi?id=1462258
 
 {
-   suppress_param_points_to_unaddressable_bytes 
+   suppress_param_points_to_unaddressable_bytes
    Memcheck:Param
    ppoll(sigmask)
    fun:ppoll
