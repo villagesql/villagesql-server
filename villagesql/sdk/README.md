@@ -44,7 +44,7 @@ server.
 | `VEF_PROTOCOL_3` | Deprecated     | Stable as of v0.0.4. The server still accepts it. Adds the `deterministic` VDF attribute; VDF-based type operations (encode/decode/compare/hash and int_to_params/resolve_params name fields); a values pointer array; and the preview-capability system. |
 | `VEF_PROTOCOL_4` | Unsupported    | Was the unstable development version before being promoted to `VEF_PROTOCOL_5`. The server rejects extensions that declare this version, and no `stable_sdk/v4` snapshot exists. |
 | `VEF_PROTOCOL_5` | Stable         | Stable as of v0.0.8. Adds `variable_length` on `vef_type_desc_t`, for a type whose persisted size is decided per value; adds `bind_and_check_types` on `vef_func_desc_t`, an optional hook that resolves a call's type parameters at analysis time; adds `vef_postrun_result_t`, so postrun can report an error; adds `max_result_length` on `vef_func_desc_t` so a STRING or BINARY result column can be sized to the full value instead of the argument width; adds `on_init` / `on_deinit` on `vef_registration_t`, which move the extension's load and unload hooks to the server so they run with the extension's capabilities populated; adds `VEF_TYPE_BINARY`, raw bytes that are never converted, and a STRING argument then arrives as utf8mb4; adds `const_args` on `vef_prerun_args_t`, so a prerun sees the value of each constant argument, such as a NULL literal, as the VDF will receive it; adds `from_binary_vdf_name` and `to_binary_vdf_name` on `vef_type_desc_t`, an optional encode from and decode to a type's binary form. |
-| `VEF_PROTOCOL_6` | In development | Adds `collect_aggregate_vdf_name` on `vef_type_desc_t` (builder: `collect_aggregate("name")`), naming the aggregate the server uses to collect rows into a value of the type for `RETURNING ... INTO` an array variable. Adds `binary_primary` on `vef_type_desc_t` (builder: `binary_primary()`), making the type's binary form its primary form, as for MySQL's `VECTOR`; a later version of the extension cannot turn it on or off for the type. A VDF's STRING result that is not valid utf8mb4 fails the statement; earlier protocols pass its bytes through. Adds `token` on `vef_type_params_t`, a number that identifies the parameter values, so an extension can find what it parsed from them without reading the strings on every call (the C++ SDK's parameter cache uses it). Source that initializes `vef_type_params_t` by position no longer compiles; see API_ABI.md. |
+| `VEF_PROTOCOL_6` | In development | Adds `collect_aggregate_vdf_name` on `vef_type_desc_t` (builder: `collect_aggregate("name")`), naming the aggregate the server uses to collect rows into a value of the type for `RETURNING ... INTO` an array variable. Adds `binary_primary` on `vef_type_desc_t` (builder: `binary_primary()`), making the type's binary form its primary form, as for MySQL's `VECTOR`; a later version of the extension cannot turn it on or off for the type. A VDF's STRING result that is not valid utf8mb4 fails the statement; earlier protocols pass its bytes through. Adds `token` on `vef_type_params_t`, a number that identifies the parameter values, so an extension can find what it parsed from them without reading the strings on every call (the C++ SDK's parameter cache uses it). Source that initializes `vef_type_params_t` by position no longer compiles; see API_ABI.md. Adds slots: `vef_slot_header_t` and service slots on `vef_register_arg_t`, starting with `ping`. A capability reached through a slot needs no preview registry entry. |
 
 The enum in `villagesql/sdk/include/villagesql/abi/types.h` is the source of
 truth for protocol status; keep this table in sync with it.
@@ -92,8 +92,13 @@ Any changes to the ABI/API must be done in the Unstable/Development version of
 the headers (`villagesql/sdk/include`), never in a frozen `stable_sdk/`
 snapshot. New fields go at the **end** of the relevant descriptor struct,
 guarded by a comment marking the minimum protocol required (e.g.,
-`// protocol >= VEF_PROTOCOL_6`). See [API_ABI.md](API_ABI.md) for the full
-rules.
+`// protocol >= VEF_PROTOCOL_6`). An entry that will still be unfinished at the
+next release is marked `// protocol >= VEF_PROTOCOL_UNRELEASED` instead, so the
+roll carries it into the next dev protocol rather than releasing it. A slot
+feature has one such marker, its `<FEATURE>_SLOT_PROTOCOL` macro, which its slot
+fields follow. These macros are listed together in the SLOTS section of
+`abi/types.h`. See
+[API_ABI.md](API_ABI.md) for the full rules.
 
 ### Rolling the protocol version (stabilizing)
 
@@ -136,13 +141,13 @@ its diff as the reference for the full set of edit sites.
    `villagesql/veb/veb_file.cc`, which the parity check compares against) and
    the `reg.protocol` / `desc.protocol` the dev SDK registers
    (`detail/vef_register.h`) both use it. In the new `stable_sdk/v{M+1}`
-   snapshot, `VEF_PROTOCOL_CURRENT` is `VEF_PROTOCOL_{M+1}`.
+   snapshot, `VEF_PROTOCOL_CURRENT` is `VEF_PROTOCOL_{M+1}`. Also point
+   `VEF_PROTOCOL_UNRELEASED` at `VEF_PROTOCOL_{M+2}`, so the entries checked
+   with it stay dev.
 
    Then retarget every remaining use of `VEF_PROTOCOL_M` outside `stable_sdk/`
-   and the enum to `VEF_PROTOCOL_{M+1}`, except checks for entries the roll does
-   not release (see [API_ABI.md](API_ABI.md#dev-and-released)). These name the
-   version a feature was added in, not the current version, so they do not use
-   `VEF_PROTOCOL_CURRENT`:
+   and the enum to `VEF_PROTOCOL_{M+1}`. These name the version a feature was
+   added in, not the current version, so they do not use `VEF_PROTOCOL_CURRENT`:
    - Feature checks (`protocol >= VEF_PROTOCOL_M`) in the server and the builder
      headers.
    - Versions the SDK or server writes into a descriptor (e.g. the minimum

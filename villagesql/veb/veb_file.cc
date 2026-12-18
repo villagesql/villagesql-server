@@ -50,6 +50,7 @@
 #include "villagesql/schema/schema_manager.h"
 #include "villagesql/schema/victionary_client.h"
 #include "villagesql/services/capability_registry.h"
+#include "villagesql/services/preview/ping.h"
 #include "villagesql/services/sys_var_access.h"
 #include "villagesql/veb/register.h"
 #include "villagesql/veb/sql_extension.h"
@@ -2073,10 +2074,15 @@ bool open_vef_extension(const std::string &so_path, vef_protocol_t max_protocol,
     return true;
   }
 
+  // The service slots are filled whatever protocol is offered. An extension
+  // reads them only when it registers at their protocol or later.
   vef_register_arg_t register_arg = {
-      max_protocol,
-      {MYSQL_VERSION_MAJOR, MYSQL_VERSION_MINOR, MYSQL_VERSION_PATCH, nullptr},
-      {VSQL_MAJOR_VERSION, VSQL_MINOR_VERSION, VSQL_PATCH_VERSION, nullptr}};
+      .protocol = max_protocol,
+      .mysql_version = {MYSQL_VERSION_MAJOR, MYSQL_VERSION_MINOR,
+                        MYSQL_VERSION_PATCH, nullptr},
+      .vef_version = {VSQL_MAJOR_VERSION, VSQL_MINOR_VERSION,
+                      VSQL_PATCH_VERSION, nullptr},
+      .ping = villagesql::services::ping_service()};
 
   vef_registration_t *reg = vef_register(&register_arg);
   if (reg == nullptr) {

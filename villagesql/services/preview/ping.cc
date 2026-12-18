@@ -24,9 +24,13 @@ namespace {
 std::atomic<uint64_t> g_ping_counter{0};
 uint64_t vsql_ping() { return ++g_ping_counter; }
 vef_preview_ping_t g_ping_vtable{VEF_PREVIEW_PING_ABI_VERSION, &vsql_ping};
+const vef_ping_service_t g_ping_service{{VEF_SLOT_TAG_PING_SERVICE},
+                                        &vsql_ping};
 
 }  // namespace
 
 vef_preview_ping_t *preview_ping_vtable() { return &g_ping_vtable; }
+
+const vef_ping_service_t *ping_service() { return &g_ping_service; }
 
 }  // namespace villagesql::services

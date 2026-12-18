@@ -28,7 +28,8 @@
 #define ABI_LIST "dev"
 
 ABI_SIZE(vef_context_t, 4);
-ABI_SIZE(vef_register_arg_t, 56);
+ABI_SIZE(vef_register_arg_t, 64);
+ABI_FIELD(vef_register_arg_t, ping, 56);
 ABI_SIZE(vef_unregister_arg_t, 4);
 ABI_FIELD(vef_type_params_t, token, 4);
 ABI_SIZE(vef_inferred_type_params_t, 32);
@@ -47,5 +48,17 @@ ABI_SIZE(vef_type_desc_t, 176);
 ABI_FIELD(vef_type_desc_t, collect_aggregate_vdf_name, 160);
 ABI_FIELD(vef_type_desc_t, binary_primary, 168);
 ABI_SIZE(vef_registration_t, 120);
+
+// Slots.  The header is embedded by value at the start of every sub-struct,
+// so its size is fixed.
+ABI_SIZE_FIXED(vef_slot_header_t, 4);
+ABI_FIELD(vef_slot_header_t, tag, 0);
+ABI_VALUE(VEF_SLOT_TAG_NONE, 0);
+ABI_VALUE(VEF_SLOT_TAG_PING_SERVICE, 1);
+
+// Slot sub-structs, from the feature headers.
+ABI_SIZE(vef_ping_service_t, 16);
+ABI_FIELD(vef_ping_service_t, header, 0);
+ABI_FIELD(vef_ping_service_t, ping, 8);
 
 #undef ABI_LIST

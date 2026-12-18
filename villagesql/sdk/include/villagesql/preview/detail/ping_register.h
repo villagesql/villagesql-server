@@ -27,11 +27,17 @@ struct CapabilityTraits<::vsql::preview_ping::PingCapability> {
   static constexpr const char *kName = VEF_PREVIEW_PING_NAME;
   static constexpr const char *kCppTypeName =
       "vsql::preview_ping::PingCapability";
-  static constexpr const char *kVtableHash = "ver-1";
 
-  static constexpr void *vtable_destination(
+  static constexpr vef_protocol_t kSlotProtocol = VEF_PING_SLOT_PROTOCOL;
+  using ServiceType = vef_ping_service_t;
+  static constexpr vef_slot_tag_t kServiceTag = VEF_SLOT_TAG_PING_SERVICE;
+
+  static const ServiceType *service_slot(const vef_register_arg_t *arg) {
+    return arg->ping;
+  }
+  static const ServiceType **service_destination(
       ::vsql::preview_ping::PingCapability *p) noexcept {
-    return static_cast<void *>(&p->abi_);
+    return &p->abi_;
   }
 };
 

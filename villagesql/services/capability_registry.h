@@ -95,21 +95,27 @@ bool needs_preview_opt_in(const vef_registration_t *reg);
 // Populate capabilities declared in a vef_registration_t for one extension.
 //
 // Called after vef_register() returns. First refuses the extension if it needs
-// vsql_allow_preview_extensions and the variable is OFF. Then, for each entry
-// in reg->required_capabilities, looks up the (name, vtable_hash,
-// capability_config_hash) triple in the registry. On a match, writes the
-// vtable pointer into the extension's vtable_dest slot and invokes the
-// capability's on_populate hook (if any).
+// vsql_allow_preview_extensions and the variable is OFF. Then populates in two
+// steps, in this order:
+//   1. The preview capability registry. For each entry in
+//      reg->required_capabilities, looks up the (name, vtable_hash,
+//      capability_config_hash) triple in the registry. On a match, writes the
+//      vtable pointer into the extension's vtable_dest slot and invokes the
+//      capability's on_populate hook (if any).
+//   2. The extension's request slots, through populate_active_slots() (see
+//      active_slots.h).
+// depopulate_capabilities() undoes them in the opposite order.
 //
 // On failure, sets error_message to a description of what went wrong (opt-in
-// missing, missing capability or ABI mismatch) and returns true. Returns false
-// if all capabilities were satisfied.
+// missing, missing capability, ABI mismatch, or a request slot the server
+// rejects) and returns true. Returns false if all capabilities were satisfied.
 bool populate_capabilities(const PopulateContext &ctx,
                            const vef_registration_t *reg,
                            std::string &error_message);
 
 // Called before vef_unregister() when an extension is being unloaded.
-// Invokes on_depopulate for each capability that registered one, allowing
+// Undoes the extension's request slots first (see active_slots.h), then
+// invokes on_depopulate for each capability that registered one, allowing
 // capabilities to stop threads or clean up server-side resources.
 //
 // Returns true if any capability could not release something the server

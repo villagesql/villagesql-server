@@ -16,6 +16,10 @@
 #ifndef VILLAGESQL_DETAIL_CAPABILITY_TRAITS_H
 #define VILLAGESQL_DETAIL_CAPABILITY_TRAITS_H
 
+#include <type_traits>
+
+#include <villagesql/abi/types.h>
+
 namespace vsql::detail {
 
 // Primary template for capability traits. Each capability provides a
@@ -53,10 +57,70 @@ namespace vsql::detail {
 // automatically, or rename these to kVtableVersion / kCapabilityConfigVersion
 // to reflect what they actually are.
 //
+// A capability reached through slots instead of the registry defines these
+// instead of kVtableHash, vtable_destination() and the capability_config
+// members:
+//   static constexpr vef_protocol_t kSlotProtocol;
+//       The protocol that added its slots. .with() raises the extension's
+//       minimum protocol to it.
+//
+// If it uses a service slot, it also defines:
+//   using ServiceType = ...;
+//       The service sub-struct the slot points to.
+//   static constexpr vef_slot_tag_t kServiceTag;
+//       The tag the sub-struct must carry. A wrapper method that uses a field
+//       appended later checks the server's protocol when it is called, so the
+//       extension still loads on a server without it.
+//   static const ServiceType *service_slot(const vef_register_arg_t *arg);
+//       Reads the slot. Called only at kSlotProtocol or later.
+//   static const ServiceType **service_destination(Capability* p);
+//       Where the SDK publishes the service for the wrapper to use.
+//
+// If it uses a request slot, it also defines:
+//   using RequestType = ...;
+//       The request sub-struct the slot points to. The wrapper owns it and
+//       fills in its header.
+//   static const RequestType *request(const Capability* p);
+//       The wrapper's request.
+//   static const RequestType **request_slot(vef_registration_t *reg);
+//       The field in the registration where the SDK puts the request.
+//
 // .with(Capability&) on ExtensionBuilder reads these from the
 // specialization keyed by the user's wrapper type.
 template <typename Capability>
 struct CapabilityTraits;
+
+// True for a capability reached through a slot rather than the registry.
+template <typename Traits, typename = void>
+struct has_slot : std::false_type {};
+template <typename Traits>
+struct has_slot<Traits, std::void_t<decltype(Traits::kSlotProtocol)>>
+    : std::true_type {};
+
+// True for a slot capability that uses a service slot.
+template <typename Traits, typename = void>
+struct has_service_slot : std::false_type {};
+template <typename Traits>
+struct has_service_slot<Traits, std::void_t<typename Traits::ServiceType>>
+    : std::true_type {};
+
+// True for a slot capability that uses a request slot.
+template <typename Traits, typename = void>
+struct has_request_slot : std::false_type {};
+template <typename Traits>
+struct has_request_slot<Traits, std::void_t<typename Traits::RequestType>>
+    : std::true_type {};
+
+// The minimum protocol an extension needs to use this capability.
+template <typename Capability>
+constexpr vef_protocol_t capability_min_protocol() {
+  using Traits = CapabilityTraits<Capability>;
+  if constexpr (has_slot<Traits>::value) {
+    return Traits::kSlotProtocol;
+  } else {
+    return VEF_PROTOCOL_3;
+  }
+}
 
 }  // namespace vsql::detail
 

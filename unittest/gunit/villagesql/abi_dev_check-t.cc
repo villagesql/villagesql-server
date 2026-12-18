@@ -15,14 +15,16 @@
  */
 // ABI dev compile-time layout check.
 //
-// Checks the dev headers (villagesql/sdk/include/villagesql/abi/types.h)
-// against every stable layout list and against abi_dev_layout.inc.  The
-// stable lists use minimum sizes, so the dev ABI keeps every stable offset but
-// may append fields.  The dev list uses exact sizes, so a new field must be
-// recorded there.  See abi_layout_check.h.
+// Checks the dev headers (villagesql/sdk/include/villagesql/abi/types.h and the
+// feature headers that define slot sub-structs) against every stable layout
+// list and against abi_dev_layout.inc.  The stable lists use minimum sizes, so
+// the dev ABI keeps every stable offset but may append fields.  The dev list
+// uses exact sizes, so a new field must be recorded there.  See
+// abi_layout_check.h.
 
 #include <gtest/gtest.h>
 
+#include "villagesql/sdk/include/villagesql/abi/preview/ping.h"
 #include "villagesql/sdk/include/villagesql/abi/types.h"
 
 // Minimum sizes and the dev headers' field names.  See abi_layout_check.h.

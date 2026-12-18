@@ -30,7 +30,8 @@
 namespace vsql::preview_ping {
 
 // Declare a PingCapability by value in your extension and pass it to
-// .with(). VEF populates the capability during registration. Inheriting
+// .with(). The server provides it through the ping service slot, so .with()
+// raises the extension's minimum protocol to the slot's protocol. Inheriting
 // CapabilityBase enrolls each declared instance in a per-.so registry; the
 // extension fails to load if any instance is not registered via .with()
 // or if the same instance is passed to .with() more than once.
@@ -42,7 +43,7 @@ class PingCapability : public ::vsql::detail::CapabilityBase<PingCapability> {
   template <typename Capability>
   friend struct ::vsql::detail::CapabilityTraits;
 
-  const vef_preview_ping_t *abi_ = nullptr;
+  const vef_ping_service_t *abi_ = nullptr;
 };
 
 }  // namespace vsql::preview_ping

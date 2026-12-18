@@ -1,6 +1,16 @@
-# Test the preview ping capability for vsql_preview_ping_test extension.
-# Verifies that the ping() VDF returns an incrementing counter, proving
-# the server-side preview capability was populated correctly.
+# Test both paths by which an extension can reach the ping capability:
+#   - vsql_preview_ping_test, built with the dev SDK, reaches it through the
+#     server's ping service slot.
+#   - vsql_preview_ping_v5_test, built against the stable_sdk/v5 snapshot,
+#     reaches it through the preview capability registry.
+# Each ping() VDF returns an incrementing counter, proving the capability was
+# populated.
+#
+# Both need vsql_allow_preview_extensions, for different reasons: the slot
+# path because the extension is built against the dev ABI, the registry path
+# because it requires a preview capability.
+
+call mtr.add_suppression("vsql_allow_preview_extensions");
 
 --echo # SET GLOBAL is rejected in both directions; must use SET PERSIST
 --error ER_VILLAGESQL_GENERIC_ERROR
@@ -8,8 +18,15 @@ SET GLOBAL vsql_allow_preview_extensions = ON;
 --error ER_VILLAGESQL_GENERIC_ERROR
 SET GLOBAL vsql_allow_preview_extensions = OFF;
 
-SET PERSIST vsql_allow_preview_extensions = ON;
+--echo # With the flag OFF, both paths are refused
+SET PERSIST vsql_allow_preview_extensions = OFF;
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION vsql_preview_ping_test;
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION vsql_preview_ping_v5_test;
 
+--echo # Through the service slot
+SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_preview_ping_test;
 
 --echo # ping() returns a positive integer
@@ -18,10 +35,17 @@ SELECT vsql_preview_ping_test.ping() > 0 AS ping_positive;
 --echo # Consecutive calls return strictly increasing values
 SELECT vsql_preview_ping_test.ping() < vsql_preview_ping_test.ping() AS ping_increases;
 
+--echo # Through the registry
+INSTALL EXTENSION vsql_preview_ping_v5_test;
+
+--echo # Both paths share the server's counter
+SELECT vsql_preview_ping_v5_test.ping() < vsql_preview_ping_test.ping() AS shared_counter;
+
 --echo # SET ... = OFF is rejected while preview extensions are installed
 --error ER_VILLAGESQL_GENERIC_ERROR
 SET PERSIST vsql_allow_preview_extensions = OFF;
 
+UNINSTALL EXTENSION vsql_preview_ping_v5_test;
 UNINSTALL EXTENSION vsql_preview_ping_test;
 
 RESET PERSIST vsql_allow_preview_extensions;

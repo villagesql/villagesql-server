@@ -1,8 +1,16 @@
+call mtr.add_suppression("vsql_allow_preview_extensions");
 # SET GLOBAL is rejected in both directions; must use SET PERSIST
 SET GLOBAL vsql_allow_preview_extensions = ON;
 ERROR HY000: vsql_allow_preview_extensions must be set with SET PERSIST, not SET GLOBAL, to ensure the setting survives server restart
 SET GLOBAL vsql_allow_preview_extensions = OFF;
 ERROR HY000: vsql_allow_preview_extensions must be set with SET PERSIST, not SET GLOBAL, to ensure the setting survives server restart
+# With the flag OFF, both paths are refused
+SET PERSIST vsql_allow_preview_extensions = OFF;
+INSTALL EXTENSION vsql_preview_ping_test;
+ERROR HY000: Failed to load VEF extension 'vsql_preview_ping_test': extension is built against the dev ABI but vsql_allow_preview_extensions is OFF
+INSTALL EXTENSION vsql_preview_ping_v5_test;
+ERROR HY000: Failed to load VEF extension 'vsql_preview_ping_v5_test': extension requires preview capabilities but vsql_allow_preview_extensions is OFF
+# Through the service slot
 SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_preview_ping_test;
 # ping() returns a positive integer
@@ -13,8 +21,15 @@ ping_positive
 SELECT vsql_preview_ping_test.ping() < vsql_preview_ping_test.ping() AS ping_increases;
 ping_increases
 1
+# Through the registry
+INSTALL EXTENSION vsql_preview_ping_v5_test;
+# Both paths share the server's counter
+SELECT vsql_preview_ping_v5_test.ping() < vsql_preview_ping_test.ping() AS shared_counter;
+shared_counter
+1
 # SET ... = OFF is rejected while preview extensions are installed
 SET PERSIST vsql_allow_preview_extensions = OFF;
 ERROR HY000: Cannot set vsql_allow_preview_extensions = OFF while extension 'vsql_preview_ping_test' is installed. It is built against the dev ABI or uses preview capabilities. Uninstall it first.
+UNINSTALL EXTENSION vsql_preview_ping_v5_test;
 UNINSTALL EXTENSION vsql_preview_ping_test;
 RESET PERSIST vsql_allow_preview_extensions;

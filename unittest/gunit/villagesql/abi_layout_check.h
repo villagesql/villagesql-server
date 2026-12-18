@@ -38,6 +38,8 @@
 //   ABI_SIZE_FIXED(T, n)  Size of a struct embedded by value in another
 //                         struct or laid out in an array.  It can never grow.
 //   ABI_FIELD(T, f, off)  Offset of field f.
+//   ABI_VALUE(name, v)    Value of an enum constant or macro.  Values are ABI
+//                         too, for example a slot tag or a base version.
 //   ABI_FIELD_RENAMED(T, snapshot_name, dev_name, off)
 //                         Offset of a field that the dev headers renamed.
 //
@@ -83,6 +85,9 @@ constexpr bool abi_size_ok(size_t actual, size_t expected, bool exact) {
 #define ABI_SIZE_FIXED(T, n) static_assert(sizeof(T) == n, ABI_SIZE_MSG(T))
 #define ABI_FIELD(T, f, off) \
   static_assert(offsetof(T, f) == off, ABI_FIELD_MSG(T, f))
+#define ABI_VALUE(name, v)                                  \
+  static_assert(static_cast<unsigned long long>(name) == v, \
+                "ABI " ABI_LIST " break: " #name " value changed")
 
 // A snapshot check uses the field's name in that snapshot.  The dev check uses
 // its current name.  Both must find the field at the same offset.
