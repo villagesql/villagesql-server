@@ -2715,7 +2715,7 @@
 # Suppress https://bugzilla.redhat.com/show_bug.cgi?id=1462258
 
 {
-   suppress_param_points_to_unaddressable_bytes 
+   suppress_param_points_to_unaddressable_bytes
    Memcheck:Param
    ppoll(sigmask)
    fun:ppoll
@@ -2753,4 +2753,26 @@
    ...
    fun:_ZL18do_shutdown_serverP10st_command
    fun:main
+}
+
+#
+# VillageSQL: the victionary reader registry is never freed. Each thread
+# removes its record from the registry when it exits. Some threads exit after
+# static destructors have started to run, so the registry has to outlive them.
+# The registry object and the buckets of its set stay reachable.
+#
+{
+   villagesql_victionary_reader_records
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   ...
+   fun:_ZN10villagesql12_GLOBAL__N_116AllReaderRecordsEv
+}
+
+{
+   villagesql_victionary_reader_records_set
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   ...
+   fun:*N10villagesql12_GLOBAL__N_112ReaderRecordE*
 }
