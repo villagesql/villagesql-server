@@ -106,15 +106,17 @@ Worked example: PR #581 promoted the unstable `VEF_PROTOCOL_2` to stable
 its diff as the reference for the full set of edit sites.
 
 **1. Freeze the snapshot.** Stop changing `villagesql/sdk/` and copy its current
-   contents to `villagesql/stable_sdk/v{M+1}/` (the new odd/stable snapshot).
-   Even versions are never snapshotted, which is why there is no
-   `stable_sdk/v2`. Give the snapshot a frozen `sdk_version.h` pinned to the
-   version at which the protocol was stabilized (the same way `stable_sdk/v1`
-   hard-codes its version in the `VEF_GENERATE_ENTRY_POINTS` macro). This is the
-   value an extension sees when it builds directly against the frozen snapshot —
-   which is exactly what the `abi_v{N}` compliance tests do, so they exercise
-   the ABI as a pinned extension would. Do **not** copy the dev
-   `sdk_version.h.in` template into the snapshot.
+   contents to `villagesql/stable_sdk/v{M+1}/` (the new odd/stable snapshot),
+   minus any entries the roll does not release (see
+   [API_ABI.md](API_ABI.md#dev-and-released)). Even versions are never
+   snapshotted, which is why there is no `stable_sdk/v2`. Give the snapshot a
+   frozen `sdk_version.h` pinned to the version at which the protocol was
+   stabilized (the same way `stable_sdk/v1` hard-codes its version in the
+   `VEF_GENERATE_ENTRY_POINTS` macro). This is the value an extension sees when
+   it builds directly against the frozen snapshot — which is exactly what the
+   `abi_v{N}` compliance tests do, so they exercise the ABI as a pinned
+   extension would. Do **not** copy the dev `sdk_version.h.in` template into the
+   snapshot.
 
    The shipped SDK does not use that frozen value: when the SDK package is
    built, packaging overwrites `sdk_version.h` in both `include/` and
@@ -137,8 +139,10 @@ its diff as the reference for the full set of edit sites.
    snapshot, `VEF_PROTOCOL_CURRENT` is `VEF_PROTOCOL_{M+1}`.
 
    Then retarget every remaining use of `VEF_PROTOCOL_M` outside `stable_sdk/`
-   and the enum to `VEF_PROTOCOL_{M+1}`. These name the version a feature was
-   added in, not the current version, so they do not use `VEF_PROTOCOL_CURRENT`:
+   and the enum to `VEF_PROTOCOL_{M+1}`, except checks for entries the roll does
+   not release (see [API_ABI.md](API_ABI.md#dev-and-released)). These name the
+   version a feature was added in, not the current version, so they do not use
+   `VEF_PROTOCOL_CURRENT`:
    - Feature checks (`protocol >= VEF_PROTOCOL_M`) in the server and the builder
      headers.
    - Versions the SDK or server writes into a descriptor (e.g. the minimum
