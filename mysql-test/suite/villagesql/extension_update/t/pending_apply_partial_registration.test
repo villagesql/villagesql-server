@@ -8,6 +8,7 @@
 # The failure injection needs a debug build. It fires once, after v2's
 # COUNTER type is marked, then disarms so the v1 fallback can load.
 --source include/have_debug.inc
+--source include/villagesql/internal_schema_test.inc
 
 call mtr.add_suppression("pending update to version .* not applied");
 call mtr.add_suppression("injected failure after marking type");
@@ -19,6 +20,14 @@ CREATE TABLE t (id INT PRIMARY KEY, val update_test.COUNTER);
 INSERT INTO t VALUES (1, '10'), (2, '20'), (3, '5');
 
 ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
+
+let MYSQLD_DATADIR = `SELECT @@datadir`;
+let V1_SHA = `SELECT veb_sha256 FROM villagesql.extensions
+              WHERE extension_name = 'update_test'`;
+let V2_SHA = `SELECT JSON_UNQUOTE(JSON_EXTRACT(pending_action,
+                '\$.target_veb_sha256'))
+              FROM villagesql.extensions
+              WHERE extension_name = 'update_test'`;
 
 # Verbosity 3 logs the unregister call that shows the target .so unloaded.
 --let $restart_parameters = restart: --debug=d,villagesql_fail_register_after_type_mark --log-error-verbosity=3
@@ -40,6 +49,9 @@ SELECT id, update_test.counter_double(val) AS doubled FROM t ORDER BY id;
 --let $assert_only_after = injected failure after marking type
 --source include/assert_grep.inc
 
+# The update is still pending, so the startup sweep keeps both builds.
+--source suite/villagesql/extension_update/t/show_expansion_cache.inc
+
 # The update is still pending, so a restart without the injection retries
 # it. The failed attempt left nothing behind to block it. counter_double now
 # resolves to v2 (returns N*3).
@@ -49,6 +61,9 @@ SELECT id, update_test.counter_double(val) AS doubled FROM t ORDER BY id;
 SELECT extension_name, extension_version, pending_version, pending_last_error
   FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
 SELECT id, update_test.counter_double(val) AS doubled FROM t ORDER BY id;
+
+# The applied update is committed, so the sweep removes the v1 build.
+--source suite/villagesql/extension_update/t/show_expansion_cache.inc
 
 DROP TABLE t;
 UNINSTALL EXTENSION update_test;

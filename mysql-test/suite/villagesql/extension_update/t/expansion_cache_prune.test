@@ -29,7 +29,7 @@ let V2_SHA = `SELECT JSON_UNQUOTE(JSON_EXTRACT(pending_action,
               WHERE extension_name = 'update_test'`;
 
 --echo # Before any restart, every entry is present
---source include/villagesql/show_expansion_cache.inc
+--source suite/villagesql/extension_update/t/show_expansion_cache.inc
 
 --echo # Restart with the pending update skipped: both builds stay
 call mtr.add_suppression("--villagesql-skip-extension-updates is set");
@@ -38,7 +38,7 @@ call mtr.add_suppression("--villagesql-skip-extension-updates is set");
 
 SELECT extension_name, extension_version, pending_version
   FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
---source include/villagesql/show_expansion_cache.inc
+--source suite/villagesql/extension_update/t/show_expansion_cache.inc
 
 --echo # Restart that applies the update: only the target build stays
 --let $restart_parameters =
@@ -46,7 +46,7 @@ SELECT extension_name, extension_version, pending_version
 
 SELECT extension_name, extension_version, pending_version
   FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
---source include/villagesql/show_expansion_cache.inc
+--source suite/villagesql/extension_update/t/show_expansion_cache.inc
 
 UNINSTALL EXTENSION update_test;
 --force-rmdir $MYSQLD_DATADIR/.veb_expansion_cache/update_test

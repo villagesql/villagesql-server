@@ -1,3 +1,4 @@
+SET SESSION debug='+d,skip_dd_table_access_check';
 call mtr.add_suppression("pending update to version .* not applied");
 call mtr.add_suppression("injected failure after marking type");
 call mtr.add_suppression("Failed to register extension 'update_test'");
@@ -16,6 +17,9 @@ id	doubled
 2	40
 3	10
 include/assert_grep.inc [The target .so was unloaded after its registration failed]
+Expansion cache entries:
+  v1 build
+  v2 build
 # restart:
 SELECT extension_name, extension_version, pending_version, pending_last_error
 FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
@@ -26,5 +30,7 @@ id	doubled
 1	30
 2	60
 3	15
+Expansion cache entries:
+  v2 build
 DROP TABLE t;
 UNINSTALL EXTENSION update_test;
