@@ -84,12 +84,10 @@ using StoreCtx = storage::Column::StorageCtx<WideBlobCtx>;
 
 // Absolute page offsets for each field within the DATA area of a data page.
 constexpr storage::Page::Offset kValueOff = storage::Page::HEADER_SIZE;
-constexpr storage::Page::Offset kRowidOff =
-    storage::Page::HEADER_SIZE + kColDataSize;
 constexpr storage::Page::Offset kTrxOff =
-    storage::Page::HEADER_SIZE + kColDataSize + 8;
+    storage::Page::HEADER_SIZE + kColDataSize;
 constexpr storage::Page::Offset kDelTrxOff =
-    storage::Page::HEADER_SIZE + kColDataSize + 16;
+    storage::Page::HEADER_SIZE + kColDataSize + 8;
 
 // StorageRef packs (space_ref, root_page_num) into a uint64:
 //   high 32 bits — space_ref
@@ -183,7 +181,6 @@ bool wide_blob_load(StoreCtx *ctx, storage::Column::StorageRef storage_ref,
 bool wide_blob_insert(StoreCtx *ctx, storage::MtrCtx::Ref mctx,
                       storage::Segment::TrxRef trx,
                       storage::Column::Data col_data,
-                      storage::Column::Data rowid_prefix,
                       storage::Column::Ref *col_ref, char *err,
                       uint32_t err_len) {
   if (col_data.length != kColDataSize) {
@@ -216,12 +213,6 @@ bool wide_blob_insert(StoreCtx *ctx, storage::MtrCtx::Ref mctx,
 
   data_page.write_string(kValueOff, col_data.data, col_data.length, mctx);
 
-  // Store up to 8 bytes of rowid_prefix, zero-padded.
-  unsigned char rowid_buf[8] = {};
-  uint32_t rowid_copy = rowid_prefix.length < 8 ? rowid_prefix.length : 8;
-  if (rowid_copy > 0) memcpy(rowid_buf, rowid_prefix.data, rowid_copy);
-  data_page.write_string(kRowidOff, rowid_buf, 8, mctx);
-
   data_page.write_integer_8(kTrxOff, static_cast<uint64_t>(trx), mctx);
   data_page.clear_trx_id(kDelTrxOff, mctx);
 
@@ -232,7 +223,6 @@ bool wide_blob_insert(StoreCtx *ctx, storage::MtrCtx::Ref mctx,
 bool wide_blob_select(StoreCtx *ctx, storage::MtrCtx::Ref mctx,
                       storage::Column::Ref col_ref,
                       storage::Column::Data *col_data,
-                      storage::Column::Data *rowid_prefix,
                       storage::Segment::TrxRef *trx_ref,
                       storage::Segment::TrxRef *delete_trx_ref, char *err,
                       uint32_t err_len) {
@@ -250,8 +240,6 @@ bool wide_blob_select(StoreCtx *ctx, storage::MtrCtx::Ref mctx,
   const unsigned char *base = page.get_data();
   col_data->data = base + kValueOff;
   col_data->length = kColDataSize;
-  rowid_prefix->data = base + kRowidOff;
-  rowid_prefix->length = 8;
   *trx_ref =
       static_cast<storage::Segment::TrxRef>(page.read_integer_8(kTrxOff));
   *delete_trx_ref =
