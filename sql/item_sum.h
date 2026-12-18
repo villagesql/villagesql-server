@@ -1688,13 +1688,6 @@ class Item_sum_hybrid : public Item_sum {
     assert(sum_func() == MAX_FUNC || sum_func() == MIN_FUNC);
     return arguments()[0]->get_typelib();
   }
-  // VillageSQL: Propagate TypeContext from argument for custom type support
-  bool has_type_context() const override {
-    return arguments()[0]->has_type_context();
-  }
-  const villagesql::TypeContext *get_type_context() const override {
-    return arguments()[0]->get_type_context();
-  }
   void update_field() override;
   void cleanup() override;
   bool has_values() { return m_has_values; }
@@ -2774,13 +2767,6 @@ class Item_rollup_sum_switcher final : public Item_sum {
   bool resolve_type(THD *) override {
     set_data_type_from_item(master());
     return false;
-  }
-  // VillageSQL: the result has the custom type of the wrapped aggregate.
-  bool has_type_context() const override {
-    return master()->has_type_context();
-  }
-  const villagesql::TypeContext *get_type_context() const override {
-    return master()->get_type_context();
   }
   void print(const THD *thd, String *str,
              enum_query_type query_type) const override;
