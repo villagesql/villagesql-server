@@ -848,7 +848,10 @@ class VictionaryReaderRegistry {
   // the thread is already reading, the snapshot it is reading.
   static const VictionarySnapshot *begin_read(
       const std::atomic<const VictionarySnapshot *> &published);
-  static void end_read();
+
+  // Ends a read. Returns true if the thread no longer reads a snapshot, and
+  // false if it still holds another read guard.
+  static bool end_read();
 
   // True while the calling thread is between begin_read() and end_read().
   static bool is_reading();
@@ -1018,33 +1021,25 @@ class VictionaryClient {
 
   // ===== Writers =====
 
-  // Lock and unlock m_writer_mutex only through these, so that the debug
+  // Lock and unlock m_writer_mutex only through these, so that the
   // ownership tracking stays accurate. A thread that already holds the mutex
   // would deadlock, so debug builds reject that.
   void lock_writer() {
     assert_writer_not_held();
     m_writer_mutex.lock();
-#ifndef NDEBUG
     t_writer_held = true;
-#endif
   }
 
-  void unlock_writer() {
-#ifndef NDEBUG
-    assert(t_writer_held &&
-           "Releasing a writer mutex this thread does not hold");
-    t_writer_held = false;
-#endif
-    m_writer_mutex.unlock();
-  }
+  // Whoever releases the mutex first frees the replaced snapshots that no
+  // thread reads any more, including those whose last reader left while the
+  // mutex was held (see reclaim_after_read()).
+  void unlock_writer();
 
   // Assert that this thread does not hold the writer mutex: neither a write
   // guard nor a snapshot writer. A no-op in release builds.
   void assert_writer_not_held() const {
-#ifndef NDEBUG
     assert(!t_writer_held &&
            "Victionary writer mutex already held by this thread");
-#endif
   }
 
   // Locks m_writer_mutex once the published snapshot is the only one alive,
@@ -1056,17 +1051,21 @@ class VictionaryClient {
   // m_writer_mutex.
   void reclaim_retired_snapshots();
 
+  // Called by a read guard that ends after its snapshot was replaced: frees
+  // the replaced snapshots that no thread reads any more. If another thread
+  // holds m_writer_mutex, leaves that to it instead: a reader never waits
+  // for a writer.
+  void reclaim_after_read();
+
   // Serializes writers: whoever builds the next snapshot holds it from
   // reading the current snapshot until publishing the next one, so that no
   // change is lost between two writers. A write guard holds it too, to keep
   // writers out. Readers never take it. See VictionarySnapshotWriter.
   std::mutex m_writer_mutex;
 
-#ifndef NDEBUG
   // Whether the current thread holds m_writer_mutex. VictionaryClient is a
   // singleton, so per-thread state is enough.
   static inline thread_local bool t_writer_held = false;
-#endif
 
   // The published snapshot: the committed state of every map. It is replaced,
   // never changed, by VictionarySnapshotWriter. m_snapshot owns it and is
@@ -1076,15 +1075,20 @@ class VictionaryClient {
   std::atomic<const VictionarySnapshot *> m_published;
 
   // The replaced snapshots that a thread may still be reading, oldest first,
-  // each with its position in the order of replacement. A writer frees them
-  // when it publishes, and the waits for readers free them too. Requires
-  // m_writer_mutex.
+  // each with its position in the order of replacement. Each is freed once
+  // no thread reads it: by the read guard that was last on it, or by whoever
+  // next releases m_writer_mutex. Requires m_writer_mutex.
   struct RetiredSnapshot {
     uint64_t sequence;
     std::shared_ptr<const VictionarySnapshot> snapshot;
   };
   std::vector<RetiredSnapshot> m_retired;
   uint64_t m_retired_count{0};
+
+  // Set by a reader that left a replaced snapshot and could not free it,
+  // because another thread held m_writer_mutex. That thread sees it when it
+  // releases the mutex. Written only on that rare path.
+  std::atomic<bool> m_reclaim_wanted{false};
 
   std::atomic<bool> m_initialized{false};
   std::atomic<bool> m_initializing{false};
@@ -1220,7 +1224,16 @@ class VictionaryReadView {
 // been replaced.
 class VictionaryReadGuard : public VictionaryReadView {
  public:
-  ~VictionaryReadGuard() { VictionaryReaderRegistry::end_read(); }
+  ~VictionaryReadGuard() {
+    // A snapshot that was replaced while this guard read it is kept for its
+    // readers. If this was the last of them, free it now instead of leaving
+    // it to the next writer. Nothing in the usual case, where the snapshot
+    // is still the published one.
+    if (VictionaryReaderRegistry::end_read() &&
+        m_snapshot != m_client.m_published.load(std::memory_order_relaxed)) {
+      m_client.reclaim_after_read();
+    }
+  }
 
   // Acquire the TypeContext for key, creating it from descriptor if it
   // doesn't exist. descriptor must be alive: read through this guard, or
