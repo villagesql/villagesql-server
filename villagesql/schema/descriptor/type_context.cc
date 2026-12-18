@@ -18,8 +18,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cerrno>
-#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -35,6 +33,7 @@
 #include "villagesql/schema/identifier_names.h"
 #include "villagesql/schema/systable/helpers.h"
 #include "villagesql/types/special_vdf_call.h"
+#include "villagesql/types/util.h"
 
 namespace villagesql {
 
@@ -231,60 +230,7 @@ void TypeContext::resolve_cached_values() {
   // Build qualified_base_name_ once: "ext.type" (no parameters)
   qualified_base_name_ = descriptor_->qualified_base_name();
 
-  // Build qualified_name_: "ext.type", "ext.type(N)", or
-  // "ext.type('k1=v1,k2=v2,...')".
-  // When int_to_params is available, try each integer-valued parameter and,
-  // after filling defaults via resolve_params, check if the result reproduces
-  // our exact params. If so, use the shorter TYPE(N) form. Otherwise fall back
-  // to TYPE('k=v,...').
-  qualified_name_ = descriptor_->qualified_base_name();
-  if (!key_.parameters().empty()) {
-    bool used_shorthand = false;
-    if (descriptor_->int_to_params_fn().has_value()) {
-      for (unsigned int i = 0; i < key_.parameters().count(); i++) {
-        const char *val = key_.parameters().value_data()[i];
-        char *end = nullptr;
-        errno = 0;
-        int64_t n = strtoll(val, &end, 10);
-        if (errno != 0 || end == val || *end != '\0') continue;
-        std::string result;
-        char err[VEF_MAX_ERROR_LEN] = {0};
-        if (!descriptor_->int_to_params_fn()->invoke(n, &result, err)) {
-          // Check whether TYPE(N) reproduces the stored params. Responsibility
-          // for filling in defaults is now split between int_to_params and
-          // resolve_params: int_to_params (should) emits only the pair derived
-          // from N, so we run resolve_params on its output here to fill the
-          // rest before comparing. A type providing int_to_params must also
-          // provide resolve_params (enforced at registration), so it is always
-          // present here.
-          assert(descriptor_->resolve_params_fn().has_value());
-          // Validate and normalize int_to_params output before resolving
-          // defaults. Missing parameters are allowed; malformed entries are
-          // not.
-          TypeParameters initial = TypeParameters::from_raw(result);
-          if (initial.has_error()) continue;
-          ResolvedTypeParams tmp = {};
-          char rerr[VEF_MAX_ERROR_LEN] = {0};
-          if (descriptor_->resolve_params_fn()->invoke(initial.str(), &tmp,
-                                                       rerr, &result))
-            continue;
-          TypeParameters candidate = TypeParameters::from_raw(result);
-          if (!candidate.has_error() && candidate == key_.parameters()) {
-            qualified_name_ += "(";
-            qualified_name_ += std::to_string(n);
-            qualified_name_ += ")";
-            used_shorthand = true;
-            break;
-          }
-        }
-      }
-    }
-    if (!used_shorthand) {
-      qualified_name_ += "('";
-      qualified_name_ += key_.parameters().str();
-      qualified_name_ += "')";
-    }
-  }
+  qualified_name_ = BuildQualifiedName(*descriptor_, key_.parameters());
 
   if (!key_.parameters().empty() &&
       descriptor_->resolve_params_fn().has_value()) {

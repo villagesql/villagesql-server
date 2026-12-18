@@ -18,7 +18,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cinttypes>
+#include <cstdlib>
 #include <map>
 #include <optional>
 #include <span>
@@ -510,6 +512,82 @@ bool ResolveTypeToContext(std::string_view extension_name,
   // for other writers.
   return acquire_or_create_type_context(guard, type_descriptor, parameters,
                                         mem_root, result);
+}
+
+std::string BuildQualifiedName(const TypeDescriptor &descriptor,
+                               const TypeParameters &parameters) {
+  // When int_to_params is available, try each integer-valued parameter and,
+  // after filling defaults via resolve_params, check if the result reproduces
+  // our exact params. If so, use the shorter TYPE(N) form. Otherwise fall back
+  // to TYPE('k=v,...').
+  std::string name = descriptor.qualified_base_name();
+  if (parameters.empty()) return name;
+  if (descriptor.int_to_params_fn().has_value()) {
+    for (unsigned int i = 0; i < parameters.count(); i++) {
+      const char *val = parameters.value_data()[i];
+      char *end = nullptr;
+      errno = 0;
+      int64_t n = strtoll(val, &end, 10);
+      if (errno != 0 || end == val || *end != '\0') continue;
+      std::string result;
+      char err[VEF_MAX_ERROR_LEN] = {0};
+      if (!descriptor.int_to_params_fn()->invoke(n, &result, err)) {
+        // Check whether TYPE(N) reproduces the stored params. Responsibility
+        // for filling in defaults is now split between int_to_params and
+        // resolve_params: int_to_params (should) emits only the pair derived
+        // from N, so we run resolve_params on its output here to fill the
+        // rest before comparing. A type providing int_to_params must also
+        // provide resolve_params (enforced at registration), so it is always
+        // present here.
+        assert(descriptor.resolve_params_fn().has_value());
+        // Validate and normalize int_to_params output before resolving
+        // defaults. Missing parameters are allowed; malformed entries are
+        // not.
+        TypeParameters initial = TypeParameters::from_raw(result);
+        if (initial.has_error()) continue;
+        ResolvedTypeParams tmp = {};
+        char rerr[VEF_MAX_ERROR_LEN] = {0};
+        if (descriptor.resolve_params_fn()->invoke(initial.str(), &tmp, rerr,
+                                                   &result))
+          continue;
+        TypeParameters candidate = TypeParameters::from_raw(result);
+        if (!candidate.has_error() && candidate == parameters) {
+          name += "(";
+          name += std::to_string(n);
+          name += ")";
+          return name;
+        }
+      }
+    }
+  }
+  name += "('";
+  name += parameters.str();
+  name += "')";
+  return name;
+}
+
+bool GetCustomTypeName(const std::string &extension_name,
+                       const std::string &type_name,
+                       const std::string &extension_version,
+                       const std::string &parameters_json, std::string *out) {
+  TypeParameters parameters = TypeParameters::from_json(parameters_json);
+  if (!parameters.validation_error().empty()) return true;
+
+  auto guard = VictionaryClient::instance().get_read_guard();
+  const TypeDescriptor *descriptor = guard.type_descriptors().get_committed(
+      TypeDescriptorKey(type_name, extension_name, extension_version));
+  if (descriptor == nullptr) return true;
+
+  // Take the name from the TypeContext if it is in the type cache. Otherwise
+  // build the name here rather than create the TypeContext. Creating it would
+  // publish a new victionary snapshot and since this function is used to fill
+  // INFORMATION_SCHEMA.COLUMNS, a single query could do that for all the
+  // custom columns in the database.
+  const TypeContext *tc = guard.type_contexts().get_committed(
+      MakeTypeContextKey(*descriptor, parameters));
+  *out = tc != nullptr ? tc->qualified_name()
+                       : BuildQualifiedName(*descriptor, parameters);
+  return false;
 }
 
 bool HasCustomTypeColumns(const List<Create_field> &create_list) {
