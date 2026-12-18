@@ -17,6 +17,7 @@
 
 SET(VILLAGESQL_SYSTEM_VIEWS_SOURCES
   columns.cc
+  custom_column_type.cc
   extension_registration.cc
   extensions.cc
   statistics.cc

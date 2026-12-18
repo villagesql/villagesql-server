@@ -334,11 +334,16 @@ INSERT INTO I_S_published_schema
 # Upstream's new values cannot be used here because this tree's I_S schema is
 # not upstream's.
 #
-# lctn=0 recorded 2026-09-24 on a case-sensitive FS (Linux debug build), after
-# porting #1076.
-# lctn=1 is STILL the value inherited from before #1076 and is WRONG here. It
-# needs a case-insensitive filesystem, so it has to come from a macOS run --
-# the CI failure output prints it.
+# Both values moved again with the COLUMNS.COLUMN_TYPE change for custom type
+# parameters (#1834), which rewrites the COLUMNS view definition.
+#
+# lctn=0 recorded 2026-12-19 on a case-sensitive FS (Linux debug build), after
+# porting #1834.
+# lctn=1 recorded 2026-12-19 on the same Linux debug build, initialized and run
+# with lower_case_table_names=1 (mtr --initialize=--lower_case_table_names=1
+# --mysqld=--lower_case_table_names=1). It has not been confirmed on a
+# case-insensitive filesystem (macOS); the CI failure output prints the value
+# if it differs there.
 #
 # Keep this note outside the INSERT statements below: mysqltest scans the
 # statement text for the terminating delimiter and counts quotes while doing
@@ -346,10 +351,10 @@ INSERT INTO I_S_published_schema
 # parenthesis silently swallows the rest of the statement.
 INSERT INTO I_S_published_schema
   VALUES ('80400', '80400', 0,
-        'b6582caae4dbfe8e14f56c341f5e18d3f7a791619fdb3a35a69690771bd005ea');
+        'b6d845e1a39dda1610040ec41a015714aa503101433950d6c86f811574aae63a');
 INSERT INTO I_S_published_schema
   VALUES ('80400', '80400', 1,
-        'ae04b8cdd6081fad18d298fe1072e067a147992eb9efaa3fd53500de84e3deea');
+        '7b0dc525f6c5ea50844dc73608267c8119b61d9462c3b83f5cde667ba846eae8');
 
 LET $checksum_version = `SELECT IF(ISNULL(mysqld_version), "0", i_s_version)
                   FROM I_S_published_schema i RIGHT OUTER JOIN whole_schema w

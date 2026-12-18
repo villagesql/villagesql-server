@@ -104,7 +104,8 @@ Columns::Columns() {
       "END");
   m_target_def.add_field(
       FIELD_COLUMN_TYPE, "COLUMN_TYPE",
-      "COALESCE(CONCAT(vcc.extension_name, '.', vcc.type_name), "
+      "COALESCE(INTERNAL_GET_CUSTOM_COLUMN_TYPE(vcc.extension_name, "
+      "vcc.type_name, vcc.extension_version, vcc.type_parameters), "
       "col.column_type_utf8)");
   m_target_def.add_field(FIELD_COLUMN_KEY, "COLUMN_KEY", "col.column_key");
   m_target_def.add_field(

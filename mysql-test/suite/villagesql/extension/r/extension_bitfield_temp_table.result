@@ -66,7 +66,7 @@ id	b
 SELECT COLUMN_TYPE, CHARACTER_OCTET_LENGTH FROM information_schema.columns
 WHERE table_schema = 'test' AND table_name = 't3' AND column_name = 'b';
 COLUMN_TYPE	CHARACTER_OCTET_LENGTH
-vsql_bitfield_test.BITFIELD	514
+vsql_bitfield_test.BITFIELD('max_number_of_bits=8')	514
 DROP TABLE t3;
 DROP TABLE t2;
 DROP TABLE t1;
@@ -137,7 +137,7 @@ id	b
 SELECT COLUMN_TYPE, CHARACTER_OCTET_LENGTH FROM information_schema.columns
 WHERE table_schema = 'test' AND table_name = 't3' AND column_name = 'b';
 COLUMN_TYPE	CHARACTER_OCTET_LENGTH
-vsql_bitfield_test.BITFIELD	514
+vsql_bitfield_test.BITFIELD('max_number_of_bits=4096')	514
 DROP TABLE t3;
 DROP TABLE t2;
 DROP TABLE t1;
