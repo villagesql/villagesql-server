@@ -172,11 +172,10 @@ and the server then rejects extensions built against the old dev protocol. Any
 two binaries that load together at the dev protocol were therefore built with
 the same value of `VEF_PROTOCOL_UNRELEASED`.
 
-A dev entry that a roll does not release stays dev under the new dev protocol.
-Leave it out of the `stable_sdk/v{M+1}` snapshot, and retarget its check to
-`VEF_PROTOCOL_{M+2}`, not `M+1`. A struct field also moves to the end of its
-struct (see [Layout checks](#layout-checks)). Give every value of an ABI enum
-an explicit number, so leaving one out does not renumber the values after it.
+The roll leaves an entry checked with `VEF_PROTOCOL_UNRELEASED` out of the
+`stable_sdk/v{M+1}` snapshot. A struct field also moves to the end of its struct
+(see [Layout checks](#layout-checks)). Give every value of an ABI enum an
+explicit number, so leaving one out does not renumber the values after it.
 
 Changing what the server does with a released entry, without changing the
 layout, can also break a released extension. If a change in meaning is
