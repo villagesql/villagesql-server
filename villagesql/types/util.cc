@@ -366,10 +366,10 @@ namespace {
 // through view, the caller's victionary guard.
 // Returns true on internal failure. A type that simply isn't found returns
 // false with result set to nullptr.
-bool resolve_type_descriptor_locked(const VictionaryReadView &view,
-                                    std::string_view extension_name,
-                                    std::string_view type_name,
-                                    const TypeDescriptor *&result) {
+bool resolve_type_descriptor(const VictionaryReadView &view,
+                             std::string_view extension_name,
+                             std::string_view type_name,
+                             const TypeDescriptor *&result) {
   result = nullptr;
 
   if (should_assert_if_false(VictionaryClient::instance().is_initialized())) {
@@ -414,11 +414,11 @@ bool resolve_type_descriptor_locked(const VictionaryReadView &view,
 // Acquire (create if necessary) the cached TypeContext for a descriptor and
 // its parameters, through guard, the caller's victionary read guard.
 // Returns true on error (and sets the SQL error).
-bool acquire_or_create_type_context_locked(VictionaryReadGuard &guard,
-                                           const TypeDescriptor *descriptor,
-                                           const TypeParameters &parameters,
-                                           MEM_ROOT &mem_root,
-                                           const TypeContext *&result) {
+bool acquire_or_create_type_context(VictionaryReadGuard &guard,
+                                    const TypeDescriptor *descriptor,
+                                    const TypeParameters &parameters,
+                                    MEM_ROOT &mem_root,
+                                    const TypeContext *&result) {
   if (should_assert_if_null(descriptor)) {
     if (!current_thd->is_error()) {
       villagesql_error(
@@ -455,7 +455,7 @@ bool ResolveTypeDescriptor(std::string_view extension_name,
                            const TypeDescriptor *&result) {
   auto &vclient = VictionaryClient::instance();
   auto guard = vclient.get_read_guard();
-  if (resolve_type_descriptor_locked(guard, extension_name, type_name, result))
+  if (resolve_type_descriptor(guard, extension_name, type_name, result))
     return true;
   if (result == nullptr) return false;
 
@@ -481,8 +481,8 @@ bool AcquireOrCreateTypeContext(const TypeDescriptor *descriptor,
   assert(descriptor != nullptr);
   auto &vclient = VictionaryClient::instance();
   auto guard = vclient.get_read_guard();
-  return acquire_or_create_type_context_locked(guard, descriptor, parameters,
-                                               mem_root, result);
+  return acquire_or_create_type_context(guard, descriptor, parameters, mem_root,
+                                        result);
 }
 
 // Documented in util.h.
@@ -496,8 +496,8 @@ bool ResolveTypeToContext(std::string_view extension_name,
   const TypeDescriptor *type_descriptor = nullptr;
 
   auto guard = vclient.get_read_guard();
-  if (resolve_type_descriptor_locked(guard, extension_name, type_name,
-                                     type_descriptor)) {
+  if (resolve_type_descriptor(guard, extension_name, type_name,
+                              type_descriptor)) {
     return true;
   }
 
@@ -508,8 +508,8 @@ bool ResolveTypeToContext(std::string_view extension_name,
   // A TypeContext is created once per (type, parameters) and afterwards only
   // looked up, which takes no lock. Creating it is the one step that waits
   // for other writers.
-  return acquire_or_create_type_context_locked(guard, type_descriptor,
-                                               parameters, mem_root, result);
+  return acquire_or_create_type_context(guard, type_descriptor, parameters,
+                                        mem_root, result);
 }
 
 bool HasCustomTypeColumns(const List<Create_field> &create_list) {
@@ -518,39 +518,6 @@ bool HasCustomTypeColumns(const List<Create_field> &create_list) {
       return true;
     }
   }
-  return false;
-}
-
-bool HandleCustomColumnsForTableRename(const VictionaryWriteGuard &guard,
-                                       THD &thd, const char *old_db,
-                                       const char *old_table,
-                                       const char *new_db,
-                                       const char *new_table) {
-  if (!VictionaryClient::instance().is_initialized()) {
-    return false;  // VictionaryClient not initialized, skip
-  }
-
-  // Get all custom columns for the old table
-  auto custom_columns = guard.GetCustomColumnsForTable(old_db, old_table);
-
-  if (custom_columns.empty()) {
-    return false;  // No custom columns to rename
-  }
-
-  // Mark each column for update with new db/table names
-  for (const ColumnEntry *old_col : custom_columns) {
-    ColumnEntry new_entry(ColumnKey(new_db, new_table, old_col->column_name()),
-                          old_col->extension_name, old_col->extension_version,
-                          old_col->type_name, old_col->type_parameters);
-
-    if (should_assert_if_true(guard.columns().MarkForUpdate(
-            thd, std::move(new_entry), old_col->key()))) {
-      LogVSQL(ERROR_LEVEL, "Failed to mark custom column for rename: %s.%s.%s",
-              old_db, old_table, old_col->column_name().c_str());
-      return true;
-    }
-  }
-
   return false;
 }
 

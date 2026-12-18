@@ -560,7 +560,7 @@ bool VictionaryClient::reload_all_tables(THD *thd) {
                              SchemaManager::EXTENSIONS_TABLE_NAME)) {
     error = true;
   }
-  if (reload_ddl_tables_locked(thd, writer)) {
+  if (load_ddl_tables(thd, writer)) {
     error = true;
   }
 
@@ -581,14 +581,14 @@ bool VictionaryClient::reload_ddl_tables(THD *thd) {
   LogVSQL(INFORMATION_LEVEL, "Reloading DDL system table metadata");
 
   VictionarySnapshotWriter writer(*this);
-  const bool error = reload_ddl_tables_locked(thd, writer);
+  const bool error = load_ddl_tables(thd, writer);
   // See reload_all_tables(): published even after an error.
   writer.publish(/*entries_changed=*/true);
   return error;
 }
 
-bool VictionaryClient::reload_ddl_tables_locked(
-    THD *thd, VictionarySnapshotWriter &writer) {
+bool VictionaryClient::load_ddl_tables(THD *thd,
+                                       VictionarySnapshotWriter &writer) {
   bool error = false;
 
   if (writer.replace_with_empty(&VictionarySnapshot::m_columns)

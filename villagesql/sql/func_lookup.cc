@@ -49,8 +49,8 @@ const FuncDescriptor *find_func(std::string_view ext_name,
   return guard.funcs().acquire(key, cleanup_scope);
 }
 
-bool func_exists_locked(const VictionaryReadView &view,
-                        std::string_view ext_name, std::string_view func_name) {
+bool func_exists(const VictionaryReadView &view, std::string_view ext_name,
+                 std::string_view func_name) {
   if (ext_name.empty() || func_name.empty()) {
     return false;
   }
@@ -73,14 +73,14 @@ bool func_exists(std::string_view ext_name, std::string_view func_name) {
 
   VictionaryClient &victionary = VictionaryClient::instance();
 
-  // See func_exists_locked(). Checked here as well because the guard cannot
-  // be taken before the VictionaryClient is initialized.
+  // As in the overload that takes a view. Checked here as well because a
+  // guard cannot be taken before the VictionaryClient is initialized.
   if (!victionary.is_initialized()) {
     return false;
   }
 
   auto guard = victionary.get_read_guard();
-  return func_exists_locked(guard, ext_name, func_name);
+  return func_exists(guard, ext_name, func_name);
 }
 
 const FuncDescriptor *find_func_unqualified(

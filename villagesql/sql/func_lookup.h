@@ -53,13 +53,13 @@ const FuncDescriptor *find_func(std::string_view ext_name,
 // Returns: true if the function exists, false otherwise.
 bool func_exists(std::string_view ext_name, std::string_view func_name);
 
-// Same as func_exists(), but for a caller that already holds a
-// VictionaryClient read (or write) guard: it looks the function up through
-// that guard instead of creating one.
+// Same, but for a caller that already holds a VictionaryClient read (or
+// write) guard: it looks the function up through that guard instead of
+// creating one.
 //
 // Returns: true if the function exists, false otherwise.
-bool func_exists_locked(const VictionaryReadView &view,
-                        std::string_view ext_name, std::string_view func_name);
+bool func_exists(const VictionaryReadView &view, std::string_view ext_name,
+                 std::string_view func_name);
 
 // Find VDF by function name only (unqualified lookup).
 // Returns the FuncDescriptor if exactly one extension provides the function.
