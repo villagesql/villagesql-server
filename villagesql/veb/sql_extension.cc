@@ -35,6 +35,7 @@
 #include "sql/lock.h"
 #include "sql/mdl.h"
 #include "sql/protocol_callback.h"
+#include "sql/sp_cache.h"
 #include "sql/sql_backup_lock.h"
 #include "sql/sql_base.h"
 #include "sql/sql_class.h"
@@ -978,6 +979,18 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
     return true;
   }
   DEBUG_SYNC_C("uninstall_after_extension_lock");
+
+  // A cached routine keeps references to the extension's functions and types
+  // until its next lookup, even after it was dropped, and those references
+  // would fail the in-use checks below. Clear this session's routine caches;
+  // they refill on the next CALL. Skip this inside a routine, where clearing
+  // would free the routine being executed.
+  // TODO(villagesql-general): Other sessions' cached routines still block
+  // UNINSTALL until those sessions look the routine up again or disconnect.
+  if (thd->sp_runtime_ctx == nullptr) {
+    sp_cache_clear(&thd->sp_proc_cache);
+    sp_cache_clear(&thd->sp_func_cache);
+  }
 
   // Start transaction
   const Disable_autocommit_guard autocommit_guard(thd);
