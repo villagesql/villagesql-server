@@ -29,6 +29,7 @@
 #include <rapidjson/writer.h>
 
 #include "my_sys.h"
+#include "sql/debug_sync.h"
 #include "sql/field.h"
 #include "sql/sql_show.h"
 #include "sql/table.h"
@@ -220,6 +221,10 @@ int fill_extension_registration(THD *thd, Table_ref *tables, Item *) {
   villagesql::VictionaryClient &vclient =
       villagesql::VictionaryClient::instance();
   auto guard = vclient.get_read_guard();
+
+  // Parks a reader while it holds a guard, before it reads the registrations,
+  // which point into the extensions' libraries.
+  DEBUG_SYNC(thd, "villagesql_extension_registration_reading");
 
   for (const villagesql::ExtensionDescriptor *desc :
        guard.extension_descriptors().get_all_committed()) {
