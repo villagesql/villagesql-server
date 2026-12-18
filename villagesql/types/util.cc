@@ -152,7 +152,7 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
   // An earlier column of this table found that the victionary has no custom
   // columns for it, so there is nothing to look up for this one. Never set
   // for a user temporary table, which is not looked up in the victionary.
-  if (share.vsql_custom_columns == TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE) {
+  if (share.vsql_custom_columns == CustomMetadataCheck::NONE) {
     return false;
   }
 
@@ -173,7 +173,7 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
 
   // Skip special databases
   if (::villagesql::is_system_schema(db_name.c_str())) {
-    share.vsql_custom_columns = TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE;
+    share.vsql_custom_columns = CustomMetadataCheck::NONE;
     return false;
   }
 
@@ -206,13 +206,12 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
   // which for a table without custom columns saves building a key and
   // looking it up for every column. The session's uncommitted columns count
   // too: during DDL, the table's own are not committed yet.
-  if (share.vsql_custom_columns ==
-      TABLE_SHARE::VSQL_CUSTOM_METADATA_UNCHECKED) {
+  if (share.vsql_custom_columns == CustomMetadataCheck::UNCHECKED) {
     const bool maybe =
         columns.has_uncommitted(thd) ||
         columns.has_prefix_committed(ColumnKeyPrefix(db_name, table_name));
-    share.vsql_custom_columns = maybe ? TABLE_SHARE::VSQL_CUSTOM_METADATA_MAYBE
-                                      : TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE;
+    share.vsql_custom_columns =
+        maybe ? CustomMetadataCheck::MAYBE : CustomMetadataCheck::NONE;
     if (!maybe) return false;
   }
 
@@ -288,7 +287,7 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
   // An earlier index of this table found that the victionary has no custom
   // indexes for it, so there is nothing to look up for this one.
   if (!uses_alter_target &&
-      share.vsql_custom_indexes == TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE) {
+      share.vsql_custom_indexes == CustomMetadataCheck::NONE) {
     return false;
   }
 
@@ -296,7 +295,7 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
 
   if (::villagesql::is_system_schema(db_name.c_str())) {
     if (!uses_alter_target) {
-      share.vsql_custom_indexes = TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE;
+      share.vsql_custom_indexes = CustomMetadataCheck::NONE;
     }
     return false;
   }
@@ -326,13 +325,13 @@ bool MaybeInjectCustomIndex(THD *thd, TABLE_SHARE &share, KEY *keyinfo,
 
   // As for the columns in MaybeInjectCustomType(): the first index of the
   // table to get here checks the table as a whole.
-  if (!uses_alter_target && share.vsql_custom_indexes ==
-                                TABLE_SHARE::VSQL_CUSTOM_METADATA_UNCHECKED) {
+  if (!uses_alter_target &&
+      share.vsql_custom_indexes == CustomMetadataCheck::UNCHECKED) {
     const bool maybe = custom_indexes.has_uncommitted(thd) ||
                        custom_indexes.has_prefix_committed(
                            IndexKeyPrefix(db_name, table_name));
-    share.vsql_custom_indexes = maybe ? TABLE_SHARE::VSQL_CUSTOM_METADATA_MAYBE
-                                      : TABLE_SHARE::VSQL_CUSTOM_METADATA_NONE;
+    share.vsql_custom_indexes =
+        maybe ? CustomMetadataCheck::MAYBE : CustomMetadataCheck::NONE;
     if (!maybe) return false;
   }
 

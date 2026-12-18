@@ -121,8 +121,8 @@ class VictionarySession {
         m_uncommitted);
   }
 
-  // Discards the session's uncommitted operations on every map.
-  void discard_uncommitted() {
+  // Discards every uncommitted operation of the session, on every map.
+  void clear() {
     std::apply([](auto &...list) { (list.clear(), ...); }, m_uncommitted);
   }
 

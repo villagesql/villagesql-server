@@ -17,6 +17,11 @@
 --source include/count_sessions.inc
 --source include/villagesql/install_complex_extension.inc
 
+--echo #
+--echo # Only vsql_complex is installed to begin with
+--echo #
+SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+
 connect (con_reader,localhost,root,,test);
 
 --echo #

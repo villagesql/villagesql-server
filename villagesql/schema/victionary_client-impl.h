@@ -122,7 +122,7 @@ template <typename EntryType, PersistenceMode Mode>
 template <PersistenceMode M,
           std::enable_if_t<M == PersistenceMode::PERSISTENT, int>>
 bool SystemTableMap<EntryType, Mode>::write_uncommitted_to_table(
-    THD *thd, const char *schema_name, const char *table_name) const {
+    THD *thd, const char *schema_name, const char *table_name) {
   if (!thd || !schema_name || !table_name) {
     return false;  // Nothing to write
   }
