@@ -1,0 +1,19 @@
+INSTALL EXTENSION vsql_test_only;
+CREATE TABLE t_drop (v LENIENT_PARAM_TYPE('length=3,label=abc'));
+CREATE DATABASE db_drop;
+CREATE TABLE db_drop.t_drop (v LENIENT_PARAM_TYPE('length=3,label=abc'));
+SET SESSION debug='+d,skip_dd_table_access_check';
+UPDATE villagesql.custom_columns
+SET type_parameters = JSON_OBJECT('length', '3', 'label', 'a,b')
+WHERE db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop';
+# restart
+SELECT COUNT(*) FROM t_drop;
+ERROR HY000: Invalid stored type parameters: invalid delimiter in stored type parameters
+DROP TABLE t_drop;
+DROP DATABASE db_drop;
+SET SESSION debug='+d,skip_dd_table_access_check';
+SELECT COUNT(*) FROM villagesql.custom_columns
+WHERE db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop';
+COUNT(*)
+0
+UNINSTALL EXTENSION vsql_test_only;
