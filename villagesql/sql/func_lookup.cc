@@ -83,6 +83,15 @@ bool func_exists(std::string_view ext_name, std::string_view func_name) {
   return func_exists_locked(guard, ext_name, func_name);
 }
 
+bool func_exists_unqualified(std::string_view func_name) {
+  VictionaryClient &victionary = VictionaryClient::instance();
+  if (func_name.empty() || !victionary.is_initialized()) return false;
+
+  FuncKeyPrefix prefix{std::string{func_name}};
+  auto lock = victionary.get_read_lock();
+  return victionary.funcs().has_prefix_committed(prefix);
+}
+
 const FuncDescriptor *find_func_unqualified(
     std::string_view func_name, MEM_ROOT &cleanup_scope,
     std::vector<std::string> *ambiguous_extensions) {

@@ -61,6 +61,10 @@ bool func_exists(std::string_view ext_name, std::string_view func_name);
 bool func_exists_locked(const VictionaryReadView &view,
                         std::string_view ext_name, std::string_view func_name);
 
+// Check whether any extension provides this name without retaining a
+// descriptor.
+bool func_exists_unqualified(std::string_view func_name);
+
 // Find VDF by function name only (unqualified lookup).
 // Returns the FuncDescriptor if exactly one extension provides the function.
 // Sets *ambiguous_extensions to the names of the providing extensions if

@@ -2402,6 +2402,10 @@ bool Prepared_statement::prepare(THD *thd, const char *query_str,
   if (get_max_digest_length() != 0)
     parser_state.m_input.m_compute_digest = true;
 
+  // Itemization can lock a routine name while resolving a VDF. Include those
+  // locks in the same cleanup as locks acquired during prepare_query().
+  const MDL_savepoint mdl_savepoint = thd->mdl_context.mdl_savepoint();
+
   thd->m_parser_state = &parser_state;
   invoke_pre_parse_rewrite_plugins(thd);
   thd->m_parser_state = nullptr;
@@ -2445,12 +2449,6 @@ bool Prepared_statement::prepare(THD *thd, const char *query_str,
     external changes when cleaning up after validation.
   */
   assert(thd->change_list.is_empty());
-
-  /*
-    Marker used to release metadata locks acquired while the prepared
-    statement is being checked.
-  */
-  MDL_savepoint mdl_savepoint = thd->mdl_context.mdl_savepoint();
 
   // A subsystem, such as the Audit plugin, may have set error unnoticed:
   error |= thd->is_error();
