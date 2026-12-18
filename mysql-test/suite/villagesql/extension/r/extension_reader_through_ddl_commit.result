@@ -1,0 +1,36 @@
+#
+# Park a reader while it reads the installed extensions
+#
+SET DEBUG_SYNC = 'villagesql_extension_registration_reading SIGNAL reading WAIT_FOR resume';
+SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+SET DEBUG_SYNC = 'now WAIT_FOR reading';
+#
+# DDL that changes the victionary commits without waiting for the reader
+#
+INSTALL EXTENSION vsql_tvector;
+CREATE TABLE t1 (id INT PRIMARY KEY, c COMPLEX);
+INSERT INTO t1 VALUES (1, '(1,2)');
+SELECT id, c FROM t1;
+id	c
+1	(1,2)
+ALTER TABLE t1 ADD COLUMN d COMPLEX;
+SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+EXTENSION_NAME
+vsql_complex
+vsql_tvector
+#
+# The reader still sees the extensions as they were when it began
+#
+SET DEBUG_SYNC = 'now SIGNAL resume';
+EXTENSION_NAME
+vsql_complex
+SET DEBUG_SYNC = 'RESET';
+#
+# Its next statement sees the current ones
+#
+SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+EXTENSION_NAME
+vsql_complex
+vsql_tvector
+SET DEBUG_SYNC = 'RESET';
+DROP TABLE t1;

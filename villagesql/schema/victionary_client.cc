@@ -25,6 +25,7 @@
 #include "scope_guard.h"
 #include "sql/auth/auth_common.h"
 #include "sql/auth/sql_security_ctx.h"
+#include "sql/current_thd.h"
 #include "sql/field.h"
 #include "sql/handler.h"
 #include "sql/sql_base.h"
@@ -367,6 +368,11 @@ void VictionaryClient::wait_for_readers_of_older_snapshots() {
         !m_retired.empty() && m_retired.front().sequence <= last_to_wait_for;
     unlock_writer();
     if (!still_read) return;
+    // Reached only when there is a reader to wait for, the first time round.
+    if (attempt == 0) {
+      DEBUG_SYNC_C_IF_THD(current_thd,
+                          "villagesql_waiting_for_victionary_readers");
+    }
     PauseForReaders(attempt);
   }
 }

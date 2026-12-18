@@ -1,0 +1,40 @@
+#
+# Park a reader before it reads the extension's registration
+#
+SET DEBUG_SYNC = 'villagesql_extension_registration_reading SIGNAL reading WAIT_FOR resume';
+SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+SET DEBUG_SYNC = 'now WAIT_FOR reading';
+#
+# UNINSTALL commits, then waits for the reader
+#
+SET DEBUG_SYNC = 'villagesql_waiting_for_victionary_readers SIGNAL waiting';
+UNINSTALL EXTENSION vsql_complex;
+SET DEBUG_SYNC = 'now WAIT_FOR waiting';
+#
+# Other sessions no longer see the extension
+#
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS ORDER BY extension_name;
+EXTENSION_NAME
+SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+EXTENSION_NAME
+#
+# The reader still reads the registration, from the loaded library
+#
+SET DEBUG_SYNC = 'now SIGNAL resume';
+EXTENSION_NAME
+vsql_complex
+SET DEBUG_SYNC = 'RESET';
+#
+# UNINSTALL finishes once the reader is done
+#
+SET DEBUG_SYNC = 'RESET';
+#
+# The extension can be installed and used again
+#
+SET DEBUG_SYNC = 'RESET';
+CREATE TABLE t1 (id INT PRIMARY KEY, c COMPLEX);
+INSERT INTO t1 VALUES (1, '(1,2)');
+SELECT id, c FROM t1;
+id	c
+1	(1,2)
+DROP TABLE t1;

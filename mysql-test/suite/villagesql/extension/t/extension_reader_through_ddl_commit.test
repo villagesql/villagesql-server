@@ -1,0 +1,62 @@
+# A statement that is reading the victionary must not hold up DDL that changes
+# it, and must go on reading the state it began with.
+#
+# Readers take no lock: a reader reads one snapshot of the victionary for as
+# long as it holds its guard, and a commit publishes a new snapshot without
+# waiting for it. The villagesql_extension_registration_reading sync point
+# parks a SELECT on INFORMATION_SCHEMA.EXTENSION_REGISTRATION after it has
+# taken its guard and before it reads the installed extensions.
+#
+# Expected: while the reader is parked, INSTALL EXTENSION and DDL on a custom
+# column complete, and other sessions see their effect at once. The parked
+# reader then returns the extensions as they were when it began: only
+# vsql_complex. Under a reader-writer lock the INSTALL would wait for the
+# reader, and this test would time out.
+
+--source include/have_debug_sync.inc
+--source include/count_sessions.inc
+--source include/villagesql/install_complex_extension.inc
+
+connect (con_reader,localhost,root,,test);
+
+--echo #
+--echo # Park a reader while it reads the installed extensions
+--echo #
+connection con_reader;
+SET DEBUG_SYNC = 'villagesql_extension_registration_reading SIGNAL reading WAIT_FOR resume';
+--send SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME
+
+connection default;
+SET DEBUG_SYNC = 'now WAIT_FOR reading';
+
+--echo #
+--echo # DDL that changes the victionary commits without waiting for the reader
+--echo #
+INSTALL EXTENSION vsql_tvector;
+CREATE TABLE t1 (id INT PRIMARY KEY, c COMPLEX);
+INSERT INTO t1 VALUES (1, '(1,2)');
+SELECT id, c FROM t1;
+ALTER TABLE t1 ADD COLUMN d COMPLEX;
+SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+
+--echo #
+--echo # The reader still sees the extensions as they were when it began
+--echo #
+SET DEBUG_SYNC = 'now SIGNAL resume';
+
+connection con_reader;
+--reap
+SET DEBUG_SYNC = 'RESET';
+
+--echo #
+--echo # Its next statement sees the current ones
+--echo #
+SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+
+connection default;
+disconnect con_reader;
+SET DEBUG_SYNC = 'RESET';
+DROP TABLE t1;
+--source include/villagesql/uninstall_tvector_extension.inc
+--source include/villagesql/uninstall_complex_extension.inc
+--source include/wait_until_count_sessions.inc
