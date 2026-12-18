@@ -1010,8 +1010,7 @@ static dberr_t purge_impl(const dict_table_t *table, const upd_t *upd,
     }
 
     // Purge of a deleted row: wait for the custom index entries referring to
-    // the data to be purged first. No page latch is held here; the cursor is
-    // restored below.
+    // the data to be purged first. No page latch is held here.
     if (check_index_entries &&
         purge_skip_indexed(table, ind_field->col, ref_val)) {
       continue;
@@ -1021,8 +1020,12 @@ static dberr_t purge_impl(const dict_table_t *table, const upd_t *upd,
     mtr_t mtr;
     mtr_start(&mtr);
 
-    ut_a(pcur->restore_position(BTR_MODIFY_LEAF, &mtr, UT_LOCATION_HERE));
-    ut_a(pcur->m_rel_pos == BTR_PCUR_ON);
+    // Without a cursor the record is already removed, and only the data is
+    // freed.
+    if (pcur != nullptr) {
+      ut_a(pcur->restore_position(BTR_MODIFY_LEAF, &mtr, UT_LOCATION_HERE));
+      ut_a(pcur->m_rel_pos == BTR_PCUR_ON);
+    }
 
     // 1. Remove Extended column
     // check_index_entries is true only for purge of a deleted row. Rollback
@@ -1037,6 +1040,11 @@ static dberr_t purge_impl(const dict_table_t *table, const upd_t *upd,
         log_extended_error("Remove", nullptr, index, index_i);
       }
       break;
+    }
+
+    if (pcur == nullptr) {
+      mtr_commit(&mtr);
+      continue;
     }
 
     // 2. Set B-Tree record reference empty
@@ -1062,35 +1070,15 @@ static dberr_t purge_impl(const dict_table_t *table, const upd_t *upd,
   return error;
 }
 
-dberr_t Custom_column::purge_at_pcur(const dict_table_t *table,
-                                     btr_pcur_t *pcur) {
+dberr_t Custom_column::purge_deleted(const dict_table_t *table,
+                                     const dtuple_t *row) {
   if (!table->has_extended_storage) {
     return DB_SUCCESS;
   }
 
-  const dict_index_t *index = table->first_index();
-  ut_a(index->is_clustered());
-
-  mtr_t mtr;
   ulint *offsets = nullptr;
   mem_heap_t *heap = nullptr;
-
-  // Build row entry since it's not available during purge.
-  mtr_start(&mtr);
-  ut_a(pcur->restore_position(BTR_MODIFY_LEAF, &mtr, UT_LOCATION_HERE));
-  ut_a(pcur->m_rel_pos == BTR_PCUR_ON);
-
-  rec_t *rec = pcur->get_rec();
-  offsets = rec_get_offsets(rec, index, offsets, ULINT_UNDEFINED,
-                            UT_LOCATION_HERE, &heap);
-
-  // TODO(villagesql-performance): Optimize: We could exclude copying column
-  // data other than extended columns.
-  const dtuple_t *row_entry =
-      row_build(ROW_COPY_DATA, index, rec, offsets, nullptr, nullptr, nullptr,
-                nullptr, heap);
-  mtr_commit(&mtr);
-  dberr_t error = purge_impl(table, nullptr, nullptr, row_entry, pcur, heap,
+  dberr_t error = purge_impl(table, nullptr, nullptr, row, nullptr, heap,
                              offsets, /*check_index_entries=*/true);
   if (heap != nullptr) {
     mem_heap_free(heap);
