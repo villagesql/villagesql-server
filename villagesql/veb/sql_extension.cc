@@ -1004,11 +1004,12 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
   auto &victionary = villagesql::VictionaryClient::instance();
 
   // State tracking for three-phase operation:
-  // Phase 1 (under lock): lookups and mark operations
-  // Phase 2 (lock released): write to tables
-  // Phase 3 (lock still released): commit, then unload the .so only after
-  // the commit succeeds. If the commit fails and rolls back, the extension
-  // remains installed and its .so must stay loaded.
+  // Phase 1 (under a write guard): lookups and mark operations
+  // Phase 2 (guard ended): write to tables
+  // Phase 3 (still no guard): commit, then unload the .so only after the
+  // commit succeeds and no statement still reads the extension's entries. If
+  // the commit fails and rolls back, the extension remains installed and its
+  // .so must stay loaded.
 
   std::optional<villagesql::veb::ExtensionRegistration> to_unregister;
   // Phase 1: Do all lookups and mark operations while holding lock

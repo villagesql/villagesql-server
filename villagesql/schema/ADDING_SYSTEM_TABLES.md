@@ -196,7 +196,7 @@ Savepoints list the maps by name: add yours to `VictionaryClient::Savepoint`,
 ### 5. Load and write the table (villagesql/schema/victionary_client.cc)
 
 Load the table at startup, in `VictionaryClient::reload_all_tables()` (or in
-`reload_ddl_tables_locked()` if DDL writes it), and write its uncommitted
+`load_ddl_tables()` if DDL writes it), and write its uncommitted
 operations in `VictionaryClient::write_all_uncommitted_entries()`. Follow the
 pattern of the tables already there.
 
