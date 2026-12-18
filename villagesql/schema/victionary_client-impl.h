@@ -87,14 +87,14 @@ bool SystemTableMap<EntryType, Mode>::reload_from_table(
       continue;  // Skip this row, try to load others
     }
 
-    // Use entry's key() method
-    std::string key_str = entry.key().str();
+    // The map's key views the key inside the entry.
+    auto entry_ptr = std::make_shared<EntryType>(std::move(entry));
+    const std::string &key_str = entry_ptr->key().str();
 
     // Duplicate canonical keys are a datadir fault, not a code bug, so
     // fail without asserting. Keep scanning so one failed startup reports
     // every conflict.
-    auto inserted = m_committed.emplace(
-        key_str, std::make_shared<EntryType>(std::move(entry)));
+    auto inserted = m_committed.emplace(key_str, entry_ptr);
     if (!inserted.second) {
       LogVSQL(ERROR_LEVEL,
               "Duplicate canonical key '%s' while loading %s.%s; "
