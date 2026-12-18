@@ -162,6 +162,11 @@ appended and guarded by the protocol that releases it.
 There is only ever one dev protocol. A roll releases it and opens the next one,
 and the server then rejects extensions built against the old dev protocol.
 
+A dev entry that a roll does not release stays dev under the new dev protocol.
+Leave it out of the `stable_sdk/v{M+1}` snapshot, and retarget its check to
+`VEF_PROTOCOL_{M+2}`, not `M+1`. A struct field also moves to the end of its
+struct (see [Layout checks](#layout-checks)).
+
 Changing what the server does with a released entry, without changing the
 layout, can also break a released extension. If a change in meaning is
 unavoidable, apply it only from the protocol that introduces it, and say so in
@@ -204,8 +209,8 @@ checks each frozen snapshot, and `abi_dev_check-t.cc` checks that the dev
 headers keep every released offset. Record each new field and its struct's new
 size in `abi_dev_layout.inc`. Never edit a released `abi_v{N}_layout.inc`.
 
-A roll moves each dev entry it does not release to the end of its struct, after
-every entry it releases. Otherwise the released layout would fix that entry's
+A roll moves each dev field it does not release to the end of its struct, after
+every field it releases. Otherwise the released layout would fix that field's
 size and offset.
 
 ## How the API and ABI Evolve Together

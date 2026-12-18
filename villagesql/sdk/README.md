@@ -137,8 +137,10 @@ its diff as the reference for the full set of edit sites.
    snapshot, `VEF_PROTOCOL_CURRENT` is `VEF_PROTOCOL_{M+1}`.
 
    Then retarget every remaining use of `VEF_PROTOCOL_M` outside `stable_sdk/`
-   and the enum to `VEF_PROTOCOL_{M+1}`. These name the version a feature was
-   added in, not the current version, so they do not use `VEF_PROTOCOL_CURRENT`:
+   and the enum to `VEF_PROTOCOL_{M+1}`, except checks for entries the roll does
+   not release (see [API_ABI.md](API_ABI.md#dev-and-released)). These name the
+   version a feature was added in, not the current version, so they do not use
+   `VEF_PROTOCOL_CURRENT`:
    - Feature checks (`protocol >= VEF_PROTOCOL_M`) in the server and the builder
      headers.
    - Versions the SDK or server writes into a descriptor (e.g. the minimum
