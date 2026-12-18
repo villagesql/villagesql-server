@@ -70,6 +70,10 @@
 class Field;
 class Field_longlong;
 
+namespace villagesql {
+enum class CustomMetadataCheck : uint8_t;
+}  // namespace villagesql
+
 namespace histograms {
 class Histogram;
 }  // namespace histograms
@@ -842,24 +846,11 @@ struct TABLE_SHARE {
   // columns live only in the session-local metadata map.
   bool is_user_tmp_table{false};
 
-  // VillageSQL: Whether the victionary can have custom columns, or custom
-  // indexes, for this table. MaybeInjectCustomType and MaybeInjectCustomIndex
-  // each set theirs the first time they look while the share is filled, so
-  // that a table without any costs one victionary lookup, not one per column
-  // and per index. A share is filled by one thread before any other can see
-  // it, and is rebuilt when the table's definition changes, so the answer
-  // holds for the life of the share. Placed with is_user_tmp_table: both are
-  // what those two functions keep on the share.
-  enum enum_vsql_custom_metadata : uint8_t {
-    VSQL_CUSTOM_METADATA_UNCHECKED = 0,
-    // The victionary has none for this table.
-    VSQL_CUSTOM_METADATA_NONE = 1,
-    // It has some, or the session has uncommitted changes that may add some:
-    // look each column or index up.
-    VSQL_CUSTOM_METADATA_MAYBE = 2,
-  };
-  enum_vsql_custom_metadata vsql_custom_columns{VSQL_CUSTOM_METADATA_UNCHECKED};
-  enum_vsql_custom_metadata vsql_custom_indexes{VSQL_CUSTOM_METADATA_UNCHECKED};
+  // VillageSQL: what MaybeInjectCustomType and MaybeInjectCustomIndex found
+  // for this share; see villagesql::CustomMetadataCheck. Placed with
+  // is_user_tmp_table, the other VillageSQL state they keep on the share.
+  villagesql::CustomMetadataCheck vsql_custom_columns{};
+  villagesql::CustomMetadataCheck vsql_custom_indexes{};
 
   /**
     Only for internal temporary tables.

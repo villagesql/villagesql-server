@@ -33,6 +33,43 @@ namespace villagesql_unittest {
 
 using namespace villagesql;
 
+// A snapshot kept alive by a read guard on a thread of its own, from
+// construction to destruction. A read guard on the test's own thread would
+// not do: every guard the test takes while holding it would read the same
+// snapshot. Read runs under the pinning guard and returns the snapshot.
+class PinnedSnapshot {
+ public:
+  template <typename Read>
+  PinnedSnapshot(villagesql::VictionaryClient &client, Read read)
+      : m_thread([this, &client, read] {
+          auto guard = client.get_read_guard();
+          m_pinned.set_value(read());
+          m_release.get_future().wait();
+        }) {
+    m_snapshot = m_pinned.get_future().get();
+  }
+
+  ~PinnedSnapshot() {
+    m_release.set_value();
+    m_thread.join();
+  }
+
+  PinnedSnapshot(const PinnedSnapshot &) = delete;
+  PinnedSnapshot &operator=(const PinnedSnapshot &) = delete;
+
+  const villagesql::VictionarySnapshot *get() const { return m_snapshot; }
+  const villagesql::VictionarySnapshot *operator->() const {
+    return m_snapshot;
+  }
+
+ private:
+  std::promise<const villagesql::VictionarySnapshot *> m_pinned;
+  std::promise<void> m_release;
+  const villagesql::VictionarySnapshot *m_snapshot{nullptr};
+  // Last, so that the thread starts once the promises exist.
+  std::thread m_thread;
+};
+
 class VictionaryClientTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -57,17 +94,14 @@ class VictionaryClientTest : public ::testing::Test {
     client_->clear_all_tables();
   }
 
-  // Keeps the published snapshot alive with a reference of the test's own,
-  // so that a test can compare it with later ones. Note that such a
-  // reference adds to the use count of the snapshot's entries.
-  // m_snapshot is private: friendship covers this fixture but not the TEST_F
-  // classes derived from it, so the tests call this.
-  std::shared_ptr<const villagesql::VictionarySnapshot> pin_snapshot() {
-    client_->lock_writer();
-    std::shared_ptr<const villagesql::VictionarySnapshot> snapshot =
-        client_->m_snapshot;
-    client_->unlock_writer();
-    return snapshot;
+  // Keeps the published snapshot alive, for as long as the returned object
+  // lives, so that a test can compare it with later ones. Note that a kept
+  // snapshot adds to the use count of its entries.
+  // m_published is private: friendship covers this fixture but not the
+  // TEST_F classes derived from it, so the tests call this.
+  std::unique_ptr<PinnedSnapshot> pin_snapshot() {
+    return std::make_unique<PinnedSnapshot>(
+        *client_, [this] { return client_->m_published.load(); });
   }
 
   // The number of replaced snapshots that are still kept, as found: nothing
@@ -2652,7 +2686,8 @@ TEST_F(VictionaryClientTest, SnapshotUnchangedByLaterCommit) {
   }
   client_->commit_all_tables(session);
 
-  std::shared_ptr<const villagesql::VictionarySnapshot> before = pin_snapshot();
+  auto before_pin = pin_snapshot();
+  const VictionarySnapshot *before = before_pin->get();
   const ColumnEntry *col1 = nullptr;
   {
     auto guard = client_->get_read_guard();
@@ -2670,7 +2705,8 @@ TEST_F(VictionaryClientTest, SnapshotUnchangedByLaterCommit) {
   }
   client_->commit_all_tables(session);
 
-  std::shared_ptr<const villagesql::VictionarySnapshot> after = pin_snapshot();
+  auto after_pin = pin_snapshot();
+  const VictionarySnapshot *after = after_pin->get();
   EXPECT_NE(before, after);
   EXPECT_GT(after->generation(), before->generation());
   EXPECT_EQ(after->generation(), villagesql::VictionaryGeneration());
@@ -2688,14 +2724,16 @@ TEST_F(VictionaryClientTest, SnapshotUnchangedByLaterCommit) {
 TEST_F(VictionaryClientTest, SnapshotSharesUnchangedMaps) {
   villagesql::VictionarySession session;
 
-  std::shared_ptr<const villagesql::VictionarySnapshot> before = pin_snapshot();
+  auto before_pin = pin_snapshot();
+  const VictionarySnapshot *before = before_pin->get();
   {
     auto guard = client_->get_write_guard();
     guard.columns().MarkForInsertion(
         session, ColumnEntry(ColumnKey("snapdb", "t2", "col1")));
   }
   client_->commit_all_tables(session);
-  std::shared_ptr<const villagesql::VictionarySnapshot> after = pin_snapshot();
+  auto after_pin = pin_snapshot();
+  const VictionarySnapshot *after = after_pin->get();
 
   EXPECT_NE(&before->columns(), &after->columns());
   EXPECT_EQ(&before->properties(), &after->properties());
@@ -2711,10 +2749,11 @@ TEST_F(VictionaryClientTest, SnapshotSharesUnchangedMaps) {
 TEST_F(VictionaryClientTest, SnapshotNotReplacedWithoutChanges) {
   villagesql::VictionarySession session;
 
-  std::shared_ptr<const villagesql::VictionarySnapshot> before = pin_snapshot();
+  auto before_pin = pin_snapshot();
+  const VictionarySnapshot *before = before_pin->get();
   client_->commit_all_tables(session);
   client_->rollback_all_tables(session);
-  EXPECT_EQ(pin_snapshot(), before);
+  EXPECT_EQ(pin_snapshot()->get(), before);
 
   {
     auto guard = client_->get_write_guard();
@@ -2722,7 +2761,7 @@ TEST_F(VictionaryClientTest, SnapshotNotReplacedWithoutChanges) {
         session, ColumnEntry(ColumnKey("snapdb", "t3", "col1")));
   }
   client_->rollback_all_tables(session);
-  EXPECT_EQ(pin_snapshot(), before);
+  EXPECT_EQ(pin_snapshot()->get(), before);
 }
 
 // Creating a TypeContext on first use publishes a snapshot that has it and
@@ -2738,7 +2777,8 @@ TEST_F(VictionaryClientTest, ContextCreationPublishesSnapshot) {
   }
   client_->commit_all_tables(session);
 
-  std::shared_ptr<const villagesql::VictionarySnapshot> before = pin_snapshot();
+  auto before_pin = pin_snapshot();
+  const VictionarySnapshot *before = before_pin->get();
   const uint64_t generation = villagesql::VictionaryGeneration();
   TypeContextKey ctx_key("SNAP_TYPE", "snap_ext", "1.0.0", TypeParameters());
 
@@ -2762,7 +2802,8 @@ TEST_F(VictionaryClientTest, ContextCreationPublishesSnapshot) {
   }
   EXPECT_EQ(villagesql::VictionaryGeneration(), generation);
 
-  std::shared_ptr<const villagesql::VictionarySnapshot> after = pin_snapshot();
+  auto after_pin = pin_snapshot();
+  const VictionarySnapshot *after = after_pin->get();
   EXPECT_NE(before, after);
   EXPECT_EQ(&before->type_descriptors(), &after->type_descriptors());
   {
@@ -2773,7 +2814,7 @@ TEST_F(VictionaryClientTest, ContextCreationPublishesSnapshot) {
         guard.type_descriptors().get_committed(ctx_key.descriptor_key());
     EXPECT_EQ(guard.get_or_create_type_context(ctx_key, descriptor), created);
   }
-  EXPECT_EQ(pin_snapshot(), after);
+  EXPECT_EQ(pin_snapshot()->get(), after);
 }
 
 // A context is not created for a descriptor that a commit has removed since

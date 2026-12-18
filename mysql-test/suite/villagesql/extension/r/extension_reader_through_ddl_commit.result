@@ -1,4 +1,10 @@
 #
+# Only vsql_complex is installed to begin with
+#
+SELECT EXTENSION_NAME FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
+EXTENSION_NAME
+vsql_complex
+#
 # Park a reader while it reads the installed extensions
 #
 SET DEBUG_SYNC = 'villagesql_extension_registration_reading SIGNAL reading WAIT_FOR resume';
