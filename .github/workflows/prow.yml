@@ -62,7 +62,7 @@ jobs:
 
   label-sync:
     if: github.repository_owner == 'villagesql' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
-    uses: cncf/prow-github-actions/.github/workflows/prow.yml@d4dc3eebd4b78099a9b154eaa961f6fa7858df11
+    uses: cncf/prow-github-actions/.github/workflows/prow.yml@60000f809db80fb27d55a752977d01be5c4ae9ab
     secrets:
       token: ${{ secrets.PROW_BOT_TOKEN }}
     with:
