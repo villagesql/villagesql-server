@@ -286,43 +286,29 @@ typedef struct {
 // TODO(villagesql-windows): Export symbols with __declspec(dllexport) on
 // Windows so that extensions can link against these functions.
 
-// Storage engine interface version constants.
+// Storage engine interface version constants. Superseded by the protocol
+// check. The server fills the vtable's version field with
+// VEF_STORAGE_SE_INTF_VERSION, and nothing reads it or
+// VEF_STORAGE_MINIMUM_SE_INTF_VERSION. Do not bump them. The port to slots
+// removes them.
 #define VEF_STORAGE_SE_INTF_VERSION_1 1
 #define VEF_STORAGE_SE_INTF_VERSION VEF_STORAGE_SE_INTF_VERSION_1
 #define VEF_STORAGE_MINIMUM_SE_INTF_VERSION VEF_STORAGE_SE_INTF_VERSION_1
 
-// ABI compatibility guarantee:
-// 1. Extensions built against any ABI version in the range
-//    [VEF_STORAGE_MINIMUM_SE_INTF_VERSION, VEF_STORAGE_SE_INTF_VERSION]
-//    MUST continue to work with this server.
+// ABI change rules: this header follows "How the ABI evolves" in
+// villagesql/sdk/API_ABI.md, like the rest of the ABI. Until a protocol roll
+// releases it, its functions, structs and constants may change in place, and
+// an extension that uses it must be built with the SDK from the same server
+// build. Once released, changes are appended and guarded by the protocol that
+// releases them.
 //
-// 2. Extensions built against an ABI version greater than
-//    VEF_STORAGE_SE_INTF_VERSION MUST fail to load.
-//
-// 3. Extensions built against an ABI version lower than
-//    VEF_STORAGE_MINIMUM_SE_INTF_VERSION MUST fail to load.
-//
-// ABI change rules:
-// 1. Functions:
-//     A. Modify existing functions (signature, behavior, ownership): NEVER
-//     B. Add new functions: Bump VEF_STORAGE_SE_INTF_VERSION
-//
-// 2. Structures/Enums:
-//     A. Modify, remove, reorder existing fields: NEVER
-//     B. Add new fields at the end only (with size/version guarding):
-//        Bump VEF_STORAGE_SE_INTF_VERSION
-//
-// 3. Constants:
-//     A. Constants appearing in this file affects ABI-visible memory layout,
-//        buffer size, on-disk format, or extension-visible limit.
-//
-//     B. If a constant must be changed:
-//        Bump VEF_STORAGE_MINIMUM_SE_INTF_VERSION and document the break.
-//
+// The page format constants below are also an on-disk format. Data written by
+// one build is read by the next, so a change to them, or to how the server
+// lays out the pages they describe, must say in its PR what happens to data an
+// earlier build wrote.
 
 // Constants defining the on-page storage format used by the storage engine.
-// These values are part of the persistent page layout and must not change
-// without an incompatible format revision.
+// These values are part of the persistent page layout.
 #define VEF_STORAGE_SEGMENT_NUM_SEGMENTS_SIZE 1
 #define VEF_STORAGE_SEGMENT_HEADER_SIZE 10
 #define VEF_STORAGE_PAGE_HEADER_SIZE 38

@@ -730,6 +730,9 @@ typedef struct {
   // User-visible SQL functions. The optimizer pattern-matches calls to these
   // functions in queries and substitutes an index scan.
   uint32_t function_count;
+  // TODO(villagesql-indexing): Change functions and helpers to arrays of
+  // pointers before index is released, so vef_index_profile_fn_binding_t can
+  // grow without changing the array stride.
   // Pointer to a flat array of function_count bindings. NULL when
   // function_count is zero.
   const vef_index_profile_fn_binding_t *functions;
@@ -753,9 +756,9 @@ typedef struct {
 #define VEF_INDEX_ORDERING_DESC 0x02
 
 // Extension descriptor for vsql::preview::index_profile.
-// TODO(villagesql-indexing): Consider changing profiles to
-// const vef_index_profile_reg_t ** so vef_index_profile_reg_t can grow
-// without changing the array stride.
+// TODO(villagesql-indexing): Change profiles to
+// const vef_index_profile_reg_t ** before index is released, so
+// vef_index_profile_reg_t can grow without changing the array stride.
 typedef struct {
   // Must be set to VEF_PREVIEW_INDEX_PROFILE_ABI_VERSION.
   uint32_t version;
