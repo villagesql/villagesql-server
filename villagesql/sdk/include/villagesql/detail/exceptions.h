@@ -66,7 +66,6 @@
     snprintf(VDF_EXCEPTIONS_MSG, VEF_MAX_ERROR_LEN,         \
              "VDF threw an exception");                     \
   }
-
 // clang-format on
 
 #endif  // VILLAGESQL_DETAIL_EXCEPTIONS_H
