@@ -2158,11 +2158,12 @@ bool open_vef_extension(const std::string &so_path, vef_protocol_t max_protocol,
   return false;
 }
 
-void close_vef_extension(const ExtensionRegistration &registration) {
+bool close_vef_extension(const ExtensionRegistration &registration) {
   if (registration.dlhandle == nullptr) {
-    return;
+    return true;
   }
 
+  bool err_flag{false};
   if (registration.registration != nullptr) {
     vef_unregister_arg_t unregister_arg = {registration.negotiated_protocol};
     LogVSQL(INFORMATION_LEVEL, "Calling vef_unregister for extension '%s'",
@@ -2173,10 +2174,12 @@ void close_vef_extension(const ExtensionRegistration &registration) {
     VDF_EXCEPTIONS_CATCH_NO_RESULT;
     if (VDF_EXCEPTIONS_FLAG) {
       villagesql_error("vef_unregister error: %s", MYF(0), VDF_EXCEPTIONS_MSG);
+      err_flag = true;
     }
   }
 
   dlclose(registration.dlhandle);
+  return err_flag;
 }
 
 namespace {
@@ -2198,28 +2201,32 @@ bool has_lifecycle_hooks(const vef_registration_t *reg) {
 
 }  // namespace
 
-void run_extension_on_init(const vef_registration_t *reg) {
-  if (!has_lifecycle_hooks(reg)) return;
+bool run_extension_on_init(const vef_registration_t *reg) {
+  if (!has_lifecycle_hooks(reg)) return false;
   {
     std::lock_guard<std::mutex> lock(g_load_hook_mutex);
-    if (!g_load_hook_done.insert(reg).second) return;
+    if (!g_load_hook_done.insert(reg).second) return false;
   }
+  bool err_flag{false};
   if (reg->on_init != nullptr) {
     VDF_EXCEPTIONS_TRY_NO_RESULT { reg->on_init(); }
     VDF_EXCEPTIONS_CATCH_NO_RESULT;
 
     if (VDF_EXCEPTIONS_FLAG) {
       villagesql_error("Error during on_init: %s", MYF(0), VDF_EXCEPTIONS_MSG);
+      err_flag = true;
     }
   }
+  return err_flag;
 }
 
-void run_extension_on_deinit(const vef_registration_t *reg) {
-  if (!has_lifecycle_hooks(reg)) return;
+bool run_extension_on_deinit(const vef_registration_t *reg) {
+  if (!has_lifecycle_hooks(reg)) return false;
   {
     std::lock_guard<std::mutex> lock(g_load_hook_mutex);
-    if (g_load_hook_done.erase(reg) == 0) return;
+    if (g_load_hook_done.erase(reg) == 0) return false;
   }
+  bool err_flag{false};
   if (reg->on_deinit != nullptr) {
     VDF_EXCEPTIONS_TRY_NO_RESULT { reg->on_deinit(); }
     VDF_EXCEPTIONS_CATCH_NO_RESULT;
@@ -2227,8 +2234,10 @@ void run_extension_on_deinit(const vef_registration_t *reg) {
     if (VDF_EXCEPTIONS_FLAG) {
       villagesql_error("Error during on_deinit: %s", MYF(0),
                        VDF_EXCEPTIONS_MSG);
+      err_flag = true;
     }
   }
+  return err_flag;
 }
 
 bool load_vef_extension(const villagesql::services::PopulateContext &ctx,
@@ -2275,21 +2284,24 @@ bool load_vef_extension(const villagesql::services::PopulateContext &ctx,
   // after that, so a hook run here would read declared defaults. The startup
   // path runs the hooks itself once that pass is done (see
   // run_extension_init_hooks() in villagesql/sql/initialize.h).
+  bool err_flag{false};
   if (ctx.reason != villagesql::services::LoadReason::kStartup)
-    run_extension_on_init(registration.registration);
-  return false;
+    err_flag = run_extension_on_init(registration.registration);
+  return err_flag;
 }
 
-void unload_vef_extension(const villagesql::services::DepopulateContext &ctx,
+bool unload_vef_extension(const villagesql::services::DepopulateContext &ctx,
                           const ExtensionRegistration &registration) {
   if (registration.dlhandle == nullptr) {
-    return;
+    return true;
   }
 
   if (registration.registration != nullptr) {
     // Mirror of load: the unload hook runs while the capabilities it was
     // handed in on_init are still populated.
-    run_extension_on_deinit(registration.registration);
+    if (run_extension_on_deinit(registration.registration)) {
+      return true;
+    }
     // If something the server still references could not be released, leave
     // the library loaded; see depopulate_capabilities().
     if (villagesql::services::depopulate_capabilities(
@@ -2298,11 +2310,11 @@ void unload_vef_extension(const villagesql::services::DepopulateContext &ctx,
               "Keeping '%s' loaded until restart: some of its capabilities "
               "could not be released",
               registration.so_path.c_str());
-      return;
+      return true;
     }
   }
 
-  close_vef_extension(registration);
+  return close_vef_extension(registration);
 }
 
 }  // namespace veb
