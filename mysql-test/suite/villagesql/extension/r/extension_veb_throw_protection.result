@@ -1,0 +1,44 @@
+call mtr.add_suppression("Failed to load VEF extension");
+call mtr.add_suppression("had error during uninstall");
+# restart: --veb-dir=MYSQLTEST_VARDIR/veb
+Creating extension veb_register_throw using SDK...
+Created veb_register_throw.veb
+Attempt install extension:  veb_register_throw
+INSTALL EXTENSION veb_register_throw;
+ERROR HY000: Failed to load VEF extension 'veb_register_throw': vef_register had error: VDF threw an exception (vef_register throw)
+VillageSQL: Failed to load VEF extension 'veb_register_throw': vef_register had error: VDF threw an exception (vef_register throw)
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_register_throw';
+COUNT(*)
+0
+Creating extension veb_unregister_throw using SDK...
+Created veb_unregister_throw.veb
+Attempt install extension:  veb_unregister_throw
+INSTALL EXTENSION veb_unregister_throw;
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_unregister_throw';
+COUNT(*)
+1
+UNINSTALL EXTENSION veb_unregister_throw;
+ERROR HY000: vef_unregister error: VDF threw an exception (vef_unregister throw)
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_unregister_throw';
+COUNT(*)
+0
+Creating extension veb_on_init_throw using SDK...
+Created veb_on_init_throw.veb
+Attempt install extension:  veb_on_init_throw
+INSTALL EXTENSION veb_on_init_throw;
+ERROR HY000: Error during on_init: VDF threw an exception (on_init throw)
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_on_init_throw';
+COUNT(*)
+0
+Creating extension veb_on_deinit_throw using SDK...
+Created veb_on_deinit_throw.veb
+Attempt install extension:  veb_on_deinit_throw
+INSTALL EXTENSION veb_on_deinit_throw;
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_on_deinit_throw';
+COUNT(*)
+1
+UNINSTALL EXTENSION veb_on_deinit_throw;
+ERROR HY000: Error during on_deinit: VDF threw an exception (on_deinit throw)
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_on_deinit_throw';
+COUNT(*)
+0
