@@ -6,7 +6,6 @@
 # Extended column storage does not support compressed pages, so a table with
 # compressed pages and a column with extended storage is refused.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_storage_test;
 
 --echo # CREATE TABLE with compressed pages
@@ -75,5 +74,3 @@ SELECT id, n FROM t1;
 DROP TABLE t1;
 
 UNINSTALL EXTENSION vsql_storage_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

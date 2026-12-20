@@ -91,8 +91,8 @@ bool Custom_column::check_compressed(const TABLE *table) {
     // Only stored columns get extended storage, see load().
     if (f->is_virtual_gcol() || tc == nullptr || !tc->storage_intf()) continue;
     villagesql_error(
-        "ROW_FORMAT=COMPRESSED is not supported for column '%s' with "
-        "extended storage.",
+        "ROW_FORMAT=COMPRESSED is not supported for column '%s' in a custom "
+        "column store.",
         MYF(0), f->field_name);
     return true;
   }

@@ -1,0 +1,67 @@
+# A custom index in a table with compressed pages. Custom indexes do not
+# support compressed pages, so such a table is refused: CREATE TABLE, CREATE
+# INDEX and ALTER TABLE to compressed pages.
+#
+# dummy_type_vector is stored in the row, not in a custom column store, so
+# only the custom index makes the table refused.
+
+INSTALL EXTENSION vsql_index_test;
+
+--echo # CREATE TABLE with compressed pages
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector,
+  INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw)) ROW_FORMAT=COMPRESSED;
+SHOW WARNINGS;
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector,
+  INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw)) KEY_BLOCK_SIZE=8;
+
+--echo # CREATE INDEX on a compressed table
+CREATE TABLE t2 (id INT PRIMARY KEY, a dummy_type_vector) ROW_FORMAT=COMPRESSED;
+INSERT INTO t2 VALUES (1, '[1,2,3,4]');
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX idx_a ON t2 (a) USING EXTENDED(dummy_index_hnsw);
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t2 ADD INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw),
+  ALGORITHM=INPLACE;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t2 ADD INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw),
+  ALGORITHM=COPY;
+SHOW CREATE TABLE t2;
+DROP TABLE t2;
+
+--echo # ALTER TABLE to compressed pages
+CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector,
+  INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw));
+INSERT INTO t1 VALUES (1, '[1,2,3,4]');
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t1 ROW_FORMAT=COMPRESSED;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t1 ROW_FORMAT=COMPRESSED, ALGORITHM=INPLACE;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t1 ROW_FORMAT=COMPRESSED, ALGORITHM=COPY;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t1 KEY_BLOCK_SIZE=4;
+SHOW CREATE TABLE t1;
+DROP TABLE t1;
+
+--echo # A compressed table without a custom index is allowed
+CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector) ROW_FORMAT=COMPRESSED;
+INSERT INTO t1 VALUES (1, '[1,2,3,4]');
+SELECT id, a FROM t1;
+DROP TABLE t1;
+
+--echo # KEY_BLOCK_SIZE ignored with innodb_strict_mode=OFF: the table is not
+--echo # compressed, so it is allowed
+SET SESSION innodb_strict_mode = OFF;
+CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector,
+  INDEX idx_a (a) USING EXTENDED(dummy_index_hnsw))
+  ROW_FORMAT=DYNAMIC KEY_BLOCK_SIZE=4;
+SET SESSION innodb_strict_mode = DEFAULT;
+INSERT INTO t1 VALUES (1, '[1,2,3,4]');
+SELECT id, a FROM t1;
+SELECT ROW_FORMAT FROM INFORMATION_SCHEMA.INNODB_TABLES
+  WHERE NAME = 'test/t1';
+DROP TABLE t1;
+
+UNINSTALL EXTENSION vsql_index_test;

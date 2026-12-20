@@ -13775,9 +13775,11 @@ bool create_table_info_t::innobase_table_flags() {
     zip_ssize = 0;
   }
 
-  // VillageSQL: extended column storage does not support compressed pages.
+  // VillageSQL: custom column stores and custom indexes do not support
+  // compressed pages.
   if (zip_ssize != 0 &&
-      villagesql::innodb::Custom_column::check_compressed(m_form)) {
+      (villagesql::innodb::Custom_column::check_compressed(m_form) ||
+       villagesql::innodb::Custom_index::check_compressed(m_form))) {
     return false;
   }
 
