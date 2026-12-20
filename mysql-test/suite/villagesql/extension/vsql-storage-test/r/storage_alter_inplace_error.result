@@ -1,0 +1,78 @@
+SET PERSIST vsql_allow_preview_extensions = ON;
+# Install extension
+INSTALL EXTENSION vsql_storage_test;
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT, i INT);
+INSERT INTO t1 VALUES (1, '42', 10), (2, '-7', 20), (3, NULL, 30);
+#
+# Extended storage column to a binary string
+#
+ALTER TABLE t1 MODIFY n VARBINARY(100), ALGORITHM=INPLACE;
+ERROR 0A000: ALGORITHM=INPLACE is not supported. Reason: Changing the type of a column with extended storage. Try ALGORITHM=COPY.
+ALTER TABLE t1 MODIFY n VARBINARY(100), ALGORITHM=INSTANT;
+ERROR 0A000: ALGORITHM=INSTANT is not supported. Reason: Changing the type of a column with extended storage. Try ALGORITHM=COPY/INPLACE.
+# Together with a rename
+ALTER TABLE t1 CHANGE n n2 VARBINARY(100), ALGORITHM=INPLACE;
+ERROR 0A000: ALGORITHM=INPLACE is not supported. Reason: Changing the type of a column with extended storage. Try ALGORITHM=COPY.
+# Together with an unrelated change in the same statement
+ALTER TABLE t1 MODIFY n VARBINARY(100), ADD COLUMN c INT, ALGORITHM=INPLACE;
+ERROR 0A000: ALGORITHM=INPLACE is not supported. Reason: Changing the type of a column with extended storage. Try ALGORITHM=COPY.
+# Definition and data are unchanged
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id` int NOT NULL,
+  `n` vsql_storage_test.STORED_INT DEFAULT NULL,
+  `i` int DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, n, i FROM t1 ORDER BY id;
+id	n	i
+1	42	10
+2	-7	20
+3	NULL	30
+#
+# Only the changed column matters: two extended storage columns
+#
+CREATE TABLE t2 (id INT PRIMARY KEY, a STORED_INT, b STORED_INT_2);
+INSERT INTO t2 VALUES (1, '1', '2'), (2, '3', '4');
+ALTER TABLE t2 MODIFY b VARBINARY(100), ALGORITHM=INPLACE;
+ERROR 0A000: ALGORITHM=INPLACE is not supported. Reason: Changing the type of a column with extended storage. Try ALGORITHM=COPY.
+SHOW CREATE TABLE t2;
+Table	Create Table
+t2	CREATE TABLE `t2` (
+  `id` int NOT NULL,
+  `a` vsql_storage_test.STORED_INT DEFAULT NULL,
+  `b` vsql_storage_test.STORED_INT_2 DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, a, b FROM t2 ORDER BY id;
+id	a	b
+1	1	2
+2	3	4
+#
+# Changes that leave the extended storage columns alone still work
+#
+ALTER TABLE t1 ADD COLUMN c INT, ALGORITHM=INPLACE;
+ALTER TABLE t1 MODIFY i INT NOT NULL, ALGORITHM=INPLACE;
+ALTER TABLE t1 FORCE, ALGORITHM=INPLACE;
+ALTER TABLE t1 MODIFY n STORED_INT, ALGORITHM=INPLACE;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id` int NOT NULL,
+  `n` vsql_storage_test.STORED_INT DEFAULT NULL,
+  `i` int NOT NULL,
+  `c` int DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, n, i, c FROM t1 ORDER BY id;
+id	n	i	c
+1	42	10	NULL
+2	-7	20	NULL
+3	NULL	30	NULL
+# Cleanup
+DROP TABLE t1, t2;
+# Uninstall extension
+UNINSTALL EXTENSION vsql_storage_test;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;

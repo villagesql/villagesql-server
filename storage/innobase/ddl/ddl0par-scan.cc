@@ -1,6 +1,7 @@
 /*****************************************************************************
 
 Copyright (c) 2020, 2026, Oracle and/or its affiliates.
+Copyright (c) 2026 VillageSQL Contributors
 
 This program is free software; you can redistribute it and/or modify it under
 the terms of the GNU General Public License, version 2.0, as published by the
@@ -34,6 +35,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "row0pread.h"
 #include "row0row.h"
 #include "ut0stage.h"
+#include "villagesql/custom_column.h"
 
 #ifdef UNIV_DEBUG
 #include <current_thd.h>
@@ -231,6 +233,24 @@ dberr_t Parallel_cursor::scan(Builders &builders) noexcept {
   auto bulk_inserter = [&](Thread_ctx *thread_ctx, Row &row) {
     bool latches_released{};
     const auto thread_id = thread_ctx->m_thread_id;
+
+    {
+      using villagesql::innodb::Custom_column;
+
+      /* A table rebuild gives each extended column value a new REF in the new
+      table's column store. The builders see the new REF in the row. */
+      const auto err = Custom_column::insert_for_rebuild(
+          m_ctx.m_old_table, m_ctx.m_new_table, m_ctx.m_col_map,
+          m_ctx.m_trx->id, const_cast<dtuple_t *>(row.m_ptr),
+          m_heaps[thread_id], m_ctx.flush_observer());
+
+      if (err != DB_SUCCESS) {
+        for (auto current_builder : builders) {
+          static_cast<void>(current_builder->handle_error(err));
+        }
+        return err;
+      }
+    }
 
     for (auto builder : builders) {
       const auto err = builder->add_row(*this, row, thread_id, [&]() {
