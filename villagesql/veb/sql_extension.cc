@@ -33,7 +33,6 @@
 #include "sql/current_thd.h"
 #include "sql/dd/cache/dictionary_client.h"
 #include "sql/debug_sync.h"
-#include "sql/sql_exception_handler.h"
 #include "sql/iterators/row_iterator.h"
 #include "sql/lock.h"
 #include "sql/mdl.h"
@@ -41,6 +40,7 @@
 #include "sql/sql_backup_lock.h"
 #include "sql/sql_base.h"
 #include "sql/sql_class.h"
+#include "sql/sql_exception_handler.h"
 #ifndef NDEBUG
 #include "sql/item_func.h"
 #endif
@@ -129,7 +129,7 @@ bool Sql_cmd_install_extension::execute(THD *thd) {
     if (check_extension_admin(thd)) return true;
     if (m_update_version) return execute_update_version(thd);
     return execute_install(thd);
-  } catch(...) {
+  } catch (...) {
     handle_std_exception(__func__);
     return true;
   }
@@ -976,7 +976,8 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
       throw std::invalid_argument("Sql_cmd_uninstall_extension throw");
     }
 #endif
-    // Privilege gate before taking any locks: fail fast on an unprivileged user.
+    // Privilege gate before taking any locks: fail fast on an unprivileged
+    // user.
     if (check_extension_admin(thd)) return true;
 
     // We do not replicate the UNINSTALL EXTENSION statement
@@ -985,7 +986,8 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
     // Acquire global shared read lock to check and prevent installation in
     // "read only mode". Acquire shared backup lock to synchronize with final
     // phase of backup operation.
-    if (acquire_shared_global_read_lock(thd, thd->variables.lock_wait_timeout) ||
+    if (acquire_shared_global_read_lock(thd,
+                                        thd->variables.lock_wait_timeout) ||
         acquire_shared_backup_lock(thd, thd->variables.lock_wait_timeout))
       return true;
 
@@ -997,7 +999,8 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
     // acquire IX lock on the extension name.
     // 1. Concurrent install/uninstall operations with same extension name.
     // 2. Concurrent DDL creating columns with types defined by the extension.
-    // 3. Concurrent statement running custom functions defined by the extension.
+    // 3. Concurrent statement running custom functions defined by the
+    // extension.
     if (villagesql::Metadata_modifier::lock_extension_exclusive(
             thd, extension_name, MDL_STATEMENT)) {
       return true;
@@ -1006,21 +1009,24 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
 
     // Start transaction
     const Disable_autocommit_guard autocommit_guard(thd);
-    const dd::cache::Dictionary_client::Auto_releaser releaser(thd->dd_client());
+    const dd::cache::Dictionary_client::Auto_releaser releaser(
+        thd->dd_client());
 
     LogVSQL(INFORMATION_LEVEL, "Uninstalling extension: '%s'",
             extension_name.c_str());
 
     // Open all required tables in one call:
     // - extensions (WRITE) - to delete extension record
-    Table_ref extensions_table(villagesql::SchemaManager::VILLAGESQL_SCHEMA_NAME,
-                               villagesql::SchemaManager::EXTENSIONS_TABLE_NAME,
-                               TL_WRITE, MDL_SHARED_WRITE);
+    Table_ref extensions_table(
+        villagesql::SchemaManager::VILLAGESQL_SCHEMA_NAME,
+        villagesql::SchemaManager::EXTENSIONS_TABLE_NAME, TL_WRITE,
+        MDL_SHARED_WRITE);
 
     // Set the links for open_and_lock_tables
     extensions_table.next_global = extensions_table.next_local = nullptr;
 
-    if (open_and_lock_tables(thd, &extensions_table, MYSQL_LOCK_IGNORE_TIMEOUT)) {
+    if (open_and_lock_tables(thd, &extensions_table,
+                             MYSQL_LOCK_IGNORE_TIMEOUT)) {
       villagesql_error("Cannot open extension tables", MYF(0));
       return end_transaction(thd, true);
     }
@@ -1069,7 +1075,8 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
       victionary.wait_for_readers_of_older_snapshots();
 
       err_flag = villagesql::veb::unload_vef_extension(
-          {.reason = villagesql::services::UnloadReason::kUninstall, .thd = thd},
+          {.reason = villagesql::services::UnloadReason::kUninstall,
+           .thd = thd},
           *to_unregister);
     }
 
@@ -1082,7 +1089,7 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
               extension_name.c_str());
     }
     return err_flag;
-  } catch(...) {
+  } catch (...) {
     handle_std_exception(__func__);
     return true;
   }
