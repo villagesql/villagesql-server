@@ -1,13 +1,6 @@
-# GitHub usernames of people who may apply /lgtm
+# Members of these GitHub teams may apply /lgtm (reviewers) and /approve (approvers).
+# A team is written '@<org>/<team-slug>'.
 reviewers:
-  - malone-at-work
-  - tomas-villagesql
-  - leeca-vsql
-  - robgolebiowski-vsql
-  - villagestevers
-  - villagesql-adam
-
-# GitHub usernames of people who may apply /approve
+  - '@villagesql/villagesql-server-reviewers'
 approvers:
-  - villagestevers
-  - villagedominic
+  - '@villagesql/villagesql-approvers'
