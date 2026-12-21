@@ -10,6 +10,10 @@
 # <extension_clones_dir>: Directory of cloned extension repos (one subdir per
 #                         extension), produced by checkout_bundled_extensions.sh.
 #
+# Without EXT_LOCK, every clone in <extension_clones_dir> is tested. With it,
+# the cmake extensions the lock file lists are tested, each from its path in
+# its repository's clone; checkout_bundled_extensions.sh clones only those.
+#
 # Before you run this script, make sure to run build_bundled_extensions.sh, and
 # have it copy the built .veb files to <build_dir>/veb_output_directory.
 #
@@ -19,6 +23,7 @@
 # source tree while tests run, then removed on exit.
 #
 # Env vars:
+#   EXT_LOCK         - extension lock file naming the extensions to test
 #   MTR_EXTRA_FLAGS  - additional mysql-test-run.pl flags appended verbatim
 #                      (e.g. --sanitize for a sanitized build, or
 #                      --valgrind for a WITH_VALGRIND=1 build).
@@ -55,10 +60,29 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# One "<suite name><tab><extension dir>" row per extension to test.
+if [[ -n "${EXT_LOCK:-}" ]]; then
+    ENTRIES="$("$SOURCE_DIR/villagesql/bld_matrix/json_extensions.sh")"
+    SUITE_DIRS="$(jq -r --arg d "$EXTENSION_CLONES_DIR" '
+        .[]
+        | select(.build == "cmake")
+        | [.extension,
+           "\($d)/\(.url | split("/") | last)\(if .path != "" then "/" + .path else "" end)"]
+        | @tsv' <<< "$ENTRIES")"
+else
+    SUITE_DIRS=""
+    for ext_dir in "$EXTENSION_CLONES_DIR"/*/; do
+        [[ -d "$ext_dir" ]] || continue
+        SUITE_DIRS+="$(basename "$ext_dir")"$'\t'"${ext_dir%/}"$'\n'
+    done
+fi
+
 SUITES=""
-for ext_dir in "$EXTENSION_CLONES_DIR"/*/; do
-    [[ -d "$ext_dir" ]] || continue
-    name="$(basename "$ext_dir")"
+while IFS=$'\t' read -r name ext_dir; do
+    [[ -n "$name" ]] || continue
+    if [[ ! -d "$ext_dir" ]]; then
+        die "$name: not checked out at $ext_dir"
+    fi
 
     if [[ ! -d "$ext_dir/mysql-test" ]]; then
         log_warn "$name: no mysql-test/ directory, skipping tests"
@@ -69,7 +93,7 @@ for ext_dir in "$EXTENSION_CLONES_DIR"/*/; do
     cp -r "$ext_dir/mysql-test" "$MTR_SUITE_DIR/$name"
     STAGED+=("$name")
     SUITES="${SUITES:+$SUITES,}$name"
-done
+done <<< "$SUITE_DIRS"
 
 if [[ -z "$SUITES" ]]; then
     log_info "No extension test suites found, skipping."
