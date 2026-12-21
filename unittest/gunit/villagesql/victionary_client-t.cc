@@ -2716,6 +2716,40 @@ TEST_F(VictionaryClientTest, SnapshotUnchangedByLaterCommit) {
   EXPECT_EQ(&guard.columns(), &after->columns());
 }
 
+// The committed map's keys view the keys inside the entries. Committing an
+// update under the same key frees the old entry, whose key the map viewed,
+// so the map must view the new entry's key from then on.
+TEST_F(VictionaryClientTest, CommittedUpdateUnderSameKeyRekeysEntry) {
+  villagesql::VictionarySession session;
+  ColumnKey key("rekeydb", "t1", "col1");
+
+  ColumnEntry v1(key);
+  v1.type_name = "TYPE1";
+  {
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForInsertion(session, std::move(v1));
+  }
+  client_->commit_all_tables(session);
+
+  ColumnEntry v2(key);
+  v2.type_name = "TYPE2";
+  {
+    auto guard = client_->get_write_guard();
+    guard.columns().MarkForUpdate(session, std::move(v2), key);
+  }
+  client_->commit_all_tables(session);
+
+  auto guard = client_->get_read_guard();
+  const ColumnEntry *found = guard.columns().get_committed(key);
+  ASSERT_NE(found, nullptr);
+  EXPECT_EQ(found->type_name, "TYPE2");
+
+  std::vector<const ColumnEntry *> prefix =
+      guard.columns().get_prefix_committed(ColumnKeyPrefix("rekeydb", "t1"));
+  ASSERT_EQ(prefix.size(), 1u);
+  EXPECT_EQ(prefix[0], found);
+}
+
 // A commit copies only the maps it changes: the next snapshot shares the
 // others with the one before.
 TEST_F(VictionaryClientTest, SnapshotSharesUnchangedMaps) {

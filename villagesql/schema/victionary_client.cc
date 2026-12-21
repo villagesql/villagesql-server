@@ -728,7 +728,8 @@ static std::shared_ptr<const Context> GetOrCreateContext(
       TableTraits<Context>::create(key, descriptor);
   if (!created) return nullptr;
 
-  writer.edit(contexts).insert(key.str(), created);
+  assert(created->key().str() == key.str());
+  writer.edit(contexts).insert(created);
   writer.publish(/*entries_changed=*/false);
   return created;
 }
