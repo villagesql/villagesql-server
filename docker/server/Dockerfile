@@ -78,6 +78,7 @@ RUN groupadd -r mysql && useradd -r -g mysql mysql
 
 # Install runtime dependencies and extension build toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
         gosu \
         libaio1t64 \
         libncurses6 \

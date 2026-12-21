@@ -119,6 +119,11 @@ for ext in vsql_uuid vsql_network_address vsql_ai vsql_crypto; do
     mysql_cmd "UNINSTALL EXTENSION $ext;"
 done
 
+if docker exec "$CONTAINER" sh -c 'test \( \! -f /etc/ssl/certs/ca-certificates.crt \) || test $(stat --printf=%s /etc/ssl/certs/ca-certificates.crt) -eq 0'; then
+    echo "FAIL: /etc/ssl/certs/ca-certificates.crt is missing or empty; the ca-certificates package should be installed"
+    exit 1
+fi
+
 # --- First-time initialization regression tests -------------------------
 # Guard the init logic in docker-entrypoint.sh: the caching_sha2_password hash
 # path (including the remote root user), the fail-fast temporary-server
