@@ -82,6 +82,7 @@ add_custom_command(
     "${CMAKE_BINARY_DIR}/sdk/villagesql_config"
     "${CMAKE_SOURCE_DIR}/cmake/VillageSQLExtensionFrameworkConfig.cmake"
     "${CMAKE_SOURCE_DIR}/cmake/FindVillageSQL.cmake"
+    "${CMAKE_SOURCE_DIR}/cmake/VillageSQLGenerateManifest.cmake"
 
   # Clean and create staging directory structure
   COMMAND ${CMAKE_COMMAND} -E remove_directory "${SDK_STAGING_DIR}"
@@ -101,6 +102,7 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -E copy
     "${CMAKE_SOURCE_DIR}/cmake/VillageSQLExtensionFrameworkConfig.cmake"
     "${CMAKE_SOURCE_DIR}/cmake/FindVillageSQL.cmake"
+    "${CMAKE_SOURCE_DIR}/cmake/VillageSQLGenerateManifest.cmake"
     "${SDK_STAGING_DIR}/lib/cmake/VillageSQLExtensionFramework/"
 
   # Copy stable SDK headers (the full feature set with subdirectories)

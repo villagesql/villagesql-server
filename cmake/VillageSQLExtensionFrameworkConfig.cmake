@@ -62,8 +62,23 @@
 #     MANIFEST ${CMAKE_CURRENT_SOURCE_DIR}/manifest.json
 #     INSTALL_SQL ${CMAKE_CURRENT_SOURCE_DIR}/install.sql
 #   )
+#
+# VEF_GENERATE_MANIFEST - Generate manifest.json from an extension descriptor
+#
+# Usage:
+#   VEF_GENERATE_MANIFEST(
+#     DESCRIPTOR /path/to/villagesql_extension.json
+#     OUTPUT /path/to/manifest.json
+#   )
+#
+# Writes OUTPUT at configure time (CMake 3.19+), and reconfigures when the
+# descriptor changes. Pass OUTPUT to VEF_CREATE_VEB as MANIFEST. See
+# VillageSQLGenerateManifest.cmake for the keys copied.
 
 set(VillageSQLExtensionFramework_FOUND TRUE)
+
+set_property(GLOBAL PROPERTY VEF_GENERATE_MANIFEST_SCRIPT
+  "${CMAKE_CURRENT_LIST_DIR}/VillageSQLGenerateManifest.cmake")
 
 # Compute the installation prefix from this file's location.
 # This file is at: <prefix>/lib/cmake/VillageSQLExtensionFramework/VillageSQLExtensionFrameworkConfig.cmake
@@ -214,3 +229,22 @@ FUNCTION(VEF_CREATE_VEB)
 
   MESSAGE(STATUS "VEB will be created at: ${VEB_OUTPUT_FILE}")
 ENDFUNCTION()
+
+function(VEF_GENERATE_MANIFEST)
+  cmake_parse_arguments(ARG "" "DESCRIPTOR;OUTPUT" "" ${ARGN})
+  if(NOT ARG_DESCRIPTOR OR NOT ARG_OUTPUT)
+    message(FATAL_ERROR "VEF_GENERATE_MANIFEST: DESCRIPTOR and OUTPUT are required")
+  endif()
+  get_property(_script GLOBAL PROPERTY VEF_GENERATE_MANIFEST_SCRIPT)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ARG_DESCRIPTOR}")
+  execute_process(
+    COMMAND ${CMAKE_COMMAND}
+      -DDESCRIPTOR=${ARG_DESCRIPTOR}
+      -DOUTPUT=${ARG_OUTPUT}
+      -P ${_script}
+    RESULT_VARIABLE _result
+  )
+  if(NOT _result EQUAL 0)
+    message(FATAL_ERROR "VEF_GENERATE_MANIFEST: failed for ${ARG_DESCRIPTOR}")
+  endif()
+endfunction()
