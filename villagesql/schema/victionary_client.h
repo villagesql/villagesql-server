@@ -44,18 +44,22 @@
 #include <atomic>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 #include "my_alloc.h"
 #include "my_base.h"
-#include "scope_guard.h"  // create_scope_guard
+#include "my_dbug.h"
+#include "my_sys.h"
+#include "mysqld_error.h"
+#include "scope_guard.h"
 #include "sql/auth/auth_common.h"
-#include "sql/auth/sql_security_ctx.h"
 #include "sql/handler.h"
 #include "sql/sql_base.h"
 #include "sql/sql_class.h"
@@ -501,12 +505,13 @@ class SystemTableMap {
   bool reload_from_table(THD *thd, const char *schema_name,
                          const char *table_name);
 
-  // Write this THD's uncommitted operations to the backing system table
+  // Write this THD's uncommitted operations to the backing system table.
+  // They are the session's own, so this reads no map and needs no guard.
   // Returns false on success, true on error
   template <PersistenceMode M = Mode,
             std::enable_if_t<M == PersistenceMode::PERSISTENT, int> = 0>
-  bool write_uncommitted_to_table(THD *thd, const char *schema_name,
-                                  const char *table_name) const;
+  static bool write_uncommitted_to_table(THD *thd, const char *schema_name,
+                                         const char *table_name);
 
   // ===== Prefix queries =====
   // These methods use the EntryType's key_prefix_type for type safety.
@@ -849,12 +854,15 @@ class VictionaryReaderRegistry {
   static const VictionarySnapshot *begin_read(
       const std::atomic<const VictionarySnapshot *> &published);
 
-  // Ends a read. Returns true if the thread no longer reads a snapshot, and
-  // false if it still holds another read guard.
+  // Ends a read.
+  //
+  // Returns true if the thread is still reading: it holds an outer read guard,
+  // so the snapshot stays in use. Returns false if that was the thread's last
+  // read guard: it reads no snapshot now, and the one it read may be freed.
   static bool end_read();
 
   // True while the calling thread is between begin_read() and end_read().
-  static bool is_reading();
+  static bool is_this_thread_reading();
 
   // The snapshots that threads are reading at this moment.
   static std::vector<const VictionarySnapshot *> snapshots_being_read();
@@ -1071,7 +1079,11 @@ class VictionaryClient {
   // never changed, by VictionarySnapshotWriter. m_snapshot owns it and is
   // read and written only with m_writer_mutex held. m_published is the same
   // snapshot for readers, who take no lock: see VictionaryReaderRegistry.
-  std::shared_ptr<const VictionarySnapshot> m_snapshot;
+  //
+  // A snapshot has one owner at a time: m_snapshot while it is published,
+  // then its entry in m_retired. Readers keep it alive through the registry,
+  // not through ownership.
+  std::unique_ptr<const VictionarySnapshot> m_snapshot;
   std::atomic<const VictionarySnapshot *> m_published;
 
   // The replaced snapshots that a thread may still be reading, oldest first,
@@ -1080,7 +1092,7 @@ class VictionaryClient {
   // next releases m_writer_mutex. Requires m_writer_mutex.
   struct RetiredSnapshot {
     uint64_t sequence;
-    std::shared_ptr<const VictionarySnapshot> snapshot;
+    std::unique_ptr<const VictionarySnapshot> snapshot;
   };
   std::vector<RetiredSnapshot> m_retired;
   uint64_t m_retired_count{0};
@@ -1229,7 +1241,14 @@ class VictionaryReadGuard : public VictionaryReadView {
     // readers. If this was the last of them, free it now instead of leaving
     // it to the next writer. Nothing in the usual case, where the snapshot
     // is still the published one.
-    if (VictionaryReaderRegistry::end_read() &&
+    //
+    // The check is a shortcut, not what keeps the snapshot safe: the load may
+    // be ordered before end_read() clears the record. If a writer replaces
+    // the snapshot just then, each can take the other to be the one that
+    // frees it, and the snapshot waits for the next writer. Making that
+    // impossible would need a full fence each time a guard ends.
+    const bool still_reading = VictionaryReaderRegistry::end_read();
+    if (!still_reading &&
         m_snapshot != m_client.m_published.load(std::memory_order_relaxed)) {
       m_client.reclaim_after_read();
     }

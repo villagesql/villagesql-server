@@ -17,20 +17,20 @@
 #include "villagesql/schema/victionary_client.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <memory>
+#include <mutex>
 #include <thread>
 #include <unordered_set>
+#include <vector>
 
+#include "my_dbug.h"
 #include "my_inttypes.h"
+#include "my_sys.h"
 #include "scope_guard.h"
-#include "sql/auth/auth_common.h"
-#include "sql/auth/sql_security_ctx.h"
 #include "sql/current_thd.h"
-#include "sql/field.h"
-#include "sql/handler.h"
-#include "sql/sql_base.h"
 #include "sql/sql_class.h"
-#include "sql/table.h"
 #include "sql/thd_raii.h"
 #include "villagesql/include/error.h"
 #include "villagesql/schema/schema_manager.h"
@@ -121,12 +121,14 @@ const VictionarySnapshot *VictionaryReaderRegistry::begin_read(
 bool VictionaryReaderRegistry::end_read() {
   ReaderRecord &record = ThisThreadReaderRecord();
   assert(record.depth > 0);
-  if (--record.depth > 0) return false;
-  record.reading.store(nullptr);
-  return true;
+  if (--record.depth > 0) return true;
+  // Release is enough: a writer that sees the cleared record must also see
+  // that this thread is done with the snapshot, and nothing more.
+  record.reading.store(nullptr, std::memory_order_release);
+  return false;
 }
 
-bool VictionaryReaderRegistry::is_reading() {
+bool VictionaryReaderRegistry::is_this_thread_reading() {
   return ThisThreadReaderRecord().depth > 0;
 }
 
@@ -196,13 +198,18 @@ class VictionarySnapshotWriter {
   // victionary generation; creating a context on first use does not.
   // The writer must not be used afterwards.
   void publish(bool entries_changed) {
+    // Make room for the replaced snapshot first. If push_back() threw after
+    // the swap, the replaced snapshot would be freed while readers may still
+    // be on it; if reserve() throws, nothing has changed yet.
+    m_client.m_retired.reserve(m_client.m_retired.size() + 1);
+
     // The generation changes before the snapshot does. Whoever checks what
     // it kept from an older snapshot against the generation then finds it
     // stale no later than the new entries can be read.
     if (entries_changed) BumpVictionaryGeneration();
     m_next->m_generation = VictionaryGeneration();
 
-    std::shared_ptr<const VictionarySnapshot> replaced =
+    std::unique_ptr<const VictionarySnapshot> replaced =
         std::move(m_client.m_snapshot);
     m_client.m_snapshot = std::move(m_next);
     m_client.m_published.store(m_client.m_snapshot.get());
@@ -216,7 +223,7 @@ class VictionarySnapshotWriter {
 
  private:
   VictionaryClient &m_client;
-  std::shared_ptr<VictionarySnapshot> m_next;
+  std::unique_ptr<VictionarySnapshot> m_next;
 };
 
 // ===== VictionaryClient implementation =====
@@ -373,7 +380,7 @@ void VictionaryClient::reclaim_after_read() {
 void VictionaryClient::lock_writer_alone() {
   // This thread's own read would keep its snapshot alive, and the wait would
   // never end if that snapshot has been replaced.
-  assert(!VictionaryReaderRegistry::is_reading() &&
+  assert(!VictionaryReaderRegistry::is_this_thread_reading() &&
          "This write guard cannot be taken while holding a read guard");
 
   for (unsigned attempt = 0;; attempt++) {
@@ -387,7 +394,7 @@ void VictionaryClient::lock_writer_alone() {
 
 void VictionaryClient::wait_for_readers_of_older_snapshots() {
   // As in lock_writer_alone(): the wait would never end.
-  assert(!VictionaryReaderRegistry::is_reading() &&
+  assert(!VictionaryReaderRegistry::is_this_thread_reading() &&
          "Cannot wait for readers while holding a read guard");
 
   // The snapshots replaced so far are the ones to wait for, not those that
@@ -463,7 +470,7 @@ void VictionaryClient::rollback_all_tables(VictionarySessionRef session) {
 
   // Only the session's own operations change: nothing that is shared is
   // read or written, so there is nothing to lock or publish.
-  if (VictionarySession *state = session.get()) state->discard_uncommitted();
+  if (VictionarySession *state = session.get()) state->clear();
 }
 
 VictionaryClient::Savepoint VictionaryReadView::savepoint_all_tables(
@@ -523,45 +530,28 @@ bool VictionaryClient::write_all_uncommitted_entries(THD *thd) {
   // based on the DDL statements that are replicated.
   const Disable_binlog_guard binlog_guard(thd);
 
-  // The maps know how to write their entries; the uncommitted entries
-  // themselves are the session's own.
-  auto guard = get_read_guard();
-
-  bool error = false;
-
-  // Write uncommitted entries for each system table
-  if (guard.properties().write_uncommitted_to_table(
-          thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-          SchemaManager::PROPERTIES_TABLE_NAME)) {
-    error = true;
-  }
-  if (guard.columns().write_uncommitted_to_table(
-          thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-          SchemaManager::COLUMNS_TABLE_NAME)) {
-    error = true;
-  }
-  if (guard.sp_params().write_uncommitted_to_table(
-          thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-          SchemaManager::SP_PARAMS_TABLE_NAME)) {
-    error = true;
-  }
-  if (guard.extensions().write_uncommitted_to_table(
-          thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-          SchemaManager::EXTENSIONS_TABLE_NAME)) {
-    error = true;
-  }
+  // The uncommitted entries are the session's own, so no guard is needed.
   // custom_indexes must be written before custom_index_columns so the parent
   // row exists when the per-column rows reference it.
-  if (guard.custom_indexes().write_uncommitted_to_table(
-          thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-          SchemaManager::INDEXES_TABLE_NAME)) {
-    error = true;
-  }
-  if (guard.custom_index_columns().write_uncommitted_to_table(
-          thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
-          SchemaManager::INDEX_COLUMNS_TABLE_NAME)) {
-    error = true;
-  }
+  bool error = false;
+  error |= SystemTableMap<PropertyEntry>::write_uncommitted_to_table(
+      thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+      SchemaManager::PROPERTIES_TABLE_NAME);
+  error |= SystemTableMap<ColumnEntry>::write_uncommitted_to_table(
+      thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+      SchemaManager::COLUMNS_TABLE_NAME);
+  error |= SystemTableMap<SpParamEntry>::write_uncommitted_to_table(
+      thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+      SchemaManager::SP_PARAMS_TABLE_NAME);
+  error |= SystemTableMap<ExtensionEntry>::write_uncommitted_to_table(
+      thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+      SchemaManager::EXTENSIONS_TABLE_NAME);
+  error |= SystemTableMap<IndexEntry>::write_uncommitted_to_table(
+      thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+      SchemaManager::INDEXES_TABLE_NAME);
+  error |= SystemTableMap<IndexColumnEntry>::write_uncommitted_to_table(
+      thd, SchemaManager::VILLAGESQL_SCHEMA_NAME,
+      SchemaManager::INDEX_COLUMNS_TABLE_NAME);
 
   // Errors are already set by write_uncommitted_to_table and TableTraits
   // functions
