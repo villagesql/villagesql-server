@@ -15,10 +15,10 @@ vsql_exceptions_test.exception_clear(bad_data)
 15
 SELECT vsql_exceptions_test.exception_constr(bad_data) FROM exceptions_ints;
 ERROR HY000: Can't initialize function 'exception_constr'; VDF threw an exception (vsql_exceptions_test::ExConstrState::ExConstrState)
-include/save_error_log_position.inc
+call mtr.add_suppression("postrun of function .exception_destructr. failed");
 SELECT vsql_exceptions_test.exception_destructr(bad_data) FROM exceptions_ints;
 vsql_exceptions_test.exception_destructr(bad_data)
 15
-include/assert_error_log.inc [server: 1, pattern: postrun of function .exception_destructr. failed: VDF threw an exception]
+include/assert_grep.inc [the destructor exception is logged once]
 DROP TABLE exceptions_ints;
 UNINSTALL EXTENSION vsql_exceptions_test;

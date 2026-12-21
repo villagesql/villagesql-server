@@ -1,28 +1,28 @@
 Creating extension vdf_postrun_error using SDK...
 Created vdf_postrun_error.veb
 INSTALL EXTENSION vdf_postrun_error;
-include/save_error_log_position.inc
+call mtr.add_suppression("postrun of function .* failed");
 # SELECT
 SELECT vdf_postrun_error.postrun_error_probe(1) AS v;
 v
 1
-include/assert_error_log.inc [server: 1, pattern: postrun of function .postrun_error_probe. failed: forced postrun error 1]
+include/assert_grep.inc [forced postrun error 1 is logged once]
 # A postrun that throws
 SELECT vdf_postrun_error.postrun_throw_probe(2) AS v;
 v
 2
-include/assert_error_log.inc [server: 1, pattern: postrun of function .postrun_throw_probe. failed: VDF threw an exception .postrun threw.]
+include/assert_grep.inc [the postrun exception is logged once]
 # A prerun that throws fails the statement, and nothing is logged
 SELECT vdf_postrun_error.prerun_throw_probe(3) AS v;
 ERROR HY000: Can't initialize function 'prerun_throw_probe'; VDF threw an exception (prerun threw)
-include/assert_error_log.inc [server: 1, pattern: NONE]
+include/assert_grep.inc [after the throwing prerun: still 2 postrun errors in the log]
 # INSERT: the row is stored
 CREATE TABLE t (a INT);
 INSERT INTO t VALUES (vdf_postrun_error.postrun_error_probe(4));
 SELECT a FROM t;
 a
 4
-include/assert_error_log.inc [server: 1, pattern: postrun of function .postrun_error_probe. failed: forced postrun error 2]
+include/assert_grep.inc [forced postrun error 2 is logged once]
 # Prepared statement: one message per EXECUTE
 PREPARE s FROM 'SELECT vdf_postrun_error.postrun_error_probe(?) AS v';
 SET @x = 5;
@@ -34,9 +34,8 @@ EXECUTE s USING @x;
 v
 6
 DEALLOCATE PREPARE s;
-include/assert_error_log.inc [server: 1, pattern: postrun of function .postrun_error_probe. failed: forced postrun error 3
-postrun of function .postrun_error_probe. failed: forced postrun error 4
-]
+include/assert_grep.inc [forced postrun error 3 is logged once]
+include/assert_grep.inc [forced postrun error 4 is logged once]
 # Stored function
 CREATE FUNCTION f(x INT) RETURNS INT DETERMINISTIC
 BEGIN
@@ -46,22 +45,22 @@ SELECT f(7) AS v;
 v
 7
 DROP FUNCTION f;
-include/assert_error_log.inc [server: 1, pattern: postrun of function .postrun_error_probe. failed: forced postrun error 5]
+include/assert_grep.inc [forced postrun error 5 is logged once]
 # Generated column: postrun runs when the table is closed
 CREATE TABLE g (a INT, b INT AS (vdf_postrun_error.postrun_error_probe(a)) STORED);
-include/assert_error_log.inc [server: 1, pattern: postrun of function .postrun_error_probe. failed: forced postrun error 6]
+include/assert_grep.inc [forced postrun error 6 is logged once]
 INSERT INTO g (a) VALUES (8);
-include/assert_error_log.inc [server: 1, pattern: postrun of function .postrun_error_probe. failed: forced postrun error 7]
+include/assert_grep.inc [forced postrun error 7 is logged once]
 SELECT a, b FROM g;
 a	b
 8	8
-include/assert_error_log.inc [server: 1, pattern: NONE]
+include/assert_grep.inc [after reading g: still 8 postrun errors in the log]
 # A step after prerun fails: the statement fails with its own error
 SET SESSION debug='+d,vdf_fail_after_prerun';
 SELECT vdf_postrun_error.postrun_error_probe(9) AS v;
 ERROR HY000: Out of memory; check if mysqld or some other process uses all available memory; if not, you may have to use 'ulimit' to allow mysqld to use more memory or you can add more swap space
 SET SESSION debug='-d,vdf_fail_after_prerun';
-include/assert_error_log.inc [server: 1, pattern: postrun of function .postrun_error_probe. failed: forced postrun error 8]
+include/assert_grep.inc [forced postrun error 8 is logged once]
 DROP TABLE g;
 DROP TABLE t;
 UNINSTALL EXTENSION vdf_postrun_error;
