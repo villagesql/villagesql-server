@@ -72,3 +72,30 @@ UNINSTALL EXTENSION veb_on_deinit_throw;
 
 SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_on_deinit_throw';
 --source include/villagesql/decode_failure_log_end.inc
+
+# Test: throw within veb_file.cc Sql_cmd_install_extension
+# Extension name is the trigger
+--let $extension_name = throw_during_extension_install
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/veb_install_throw.cc
+--source include/villagesql/create_extension_sdk.inc
+
+--echo Attempt install extension:  throw_during_extension_install
+--error ER_STD_OUT_OF_RANGE_ERROR
+INSTALL EXTENSION throw_during_extension_install;
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_install';
+
+# Test: throw within veb_file.cc Sql_cmd_uninstall_extension
+# Extension name is the trigger
+--let $extension_name = throw_during_extension_uninstall
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/veb_install_throw.cc
+--source include/villagesql/create_extension_sdk.inc
+
+--echo Attempt install extension:  throw_during_extension_uninstall
+INSTALL EXTENSION throw_during_extension_uninstall;
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_uninstall';
+
+--error ER_STD_INVALID_ARGUMENT
+UNINSTALL EXTENSION throw_during_extension_uninstall;
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_uninstall';

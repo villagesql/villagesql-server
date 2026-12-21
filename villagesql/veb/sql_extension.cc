@@ -17,6 +17,7 @@
 #include "villagesql/veb/sql_extension.h"
 
 #include <cctype>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 
@@ -32,6 +33,7 @@
 #include "sql/current_thd.h"
 #include "sql/dd/cache/dictionary_client.h"
 #include "sql/debug_sync.h"
+#include "sql/sql_exception_handler.h"
 #include "sql/iterators/row_iterator.h"
 #include "sql/lock.h"
 #include "sql/mdl.h"
@@ -117,9 +119,20 @@ static bool check_extension_admin(THD *thd) {
 bool Sql_cmd_install_extension::execute(THD *thd) {
   // INSTALL EXTENSION and ALTER EXTENSION ... UPDATE VERSION both route
   // through here; a single privilege gate covers both.
-  if (check_extension_admin(thd)) return true;
-  if (m_update_version) return execute_update_version(thd);
-  return execute_install(thd);
+  try {
+#ifndef NDEBUG
+    std::string extension_name(m_name.str, m_name.length);
+    if (0 == extension_name.compare("throw_during_extension_install")) {
+      throw std::out_of_range("Sql_cmd_install_extension throw");
+    }
+#endif
+    if (check_extension_admin(thd)) return true;
+    if (m_update_version) return execute_update_version(thd);
+    return execute_install(thd);
+  } catch(...) {
+    handle_std_exception(__func__);
+    return true;
+  }
 }
 
 // Update an installed extension to a different version, recording the
@@ -956,111 +969,121 @@ bool remove_extension_from_victionary(
 }  // namespace villagesql
 
 bool Sql_cmd_uninstall_extension::execute(THD *thd) {
-  // Privilege gate before taking any locks: fail fast on an unprivileged user.
-  if (check_extension_admin(thd)) return true;
-
-  // We do not replicate the UNINSTALL EXTENSION statement
-  const Disable_binlog_guard binlog_guard(thd);
-
-  // Acquire global shared read lock to check and prevent installation in
-  // "read only mode". Acquire shared backup lock to synchronize with final
-  // phase of backup operation.
-  if (acquire_shared_global_read_lock(thd, thd->variables.lock_wait_timeout) ||
-      acquire_shared_backup_lock(thd, thd->variables.lock_wait_timeout))
-    return true;
-
   std::string extension_name(m_name.str, m_name.length);
-  std::string expected_version =
-      m_version.str ? to_string(m_version) : std::string();
+  try {
+#ifndef NDEBUG
+    if (0 == extension_name.compare("throw_during_extension_uninstall")) {
+      throw std::invalid_argument("Sql_cmd_uninstall_extension throw");
+    }
+#endif
+    // Privilege gate before taking any locks: fail fast on an unprivileged user.
+    if (check_extension_admin(thd)) return true;
 
-  // Acquire X MDL lock with statement duration on the normalized extension
-  // name to synchronize with following operations. All such operations must
-  // acquire IX lock on the extension name.
-  // 1. Concurrent install/uninstall operations with same extension name.
-  // 2. Concurrent DDL creating columns with types defined by the extension.
-  // 3. Concurrent statement running custom functions defined by the extension.
-  if (villagesql::Metadata_modifier::lock_extension_exclusive(
-          thd, extension_name, MDL_STATEMENT)) {
+    // We do not replicate the UNINSTALL EXTENSION statement
+    const Disable_binlog_guard binlog_guard(thd);
+
+    // Acquire global shared read lock to check and prevent installation in
+    // "read only mode". Acquire shared backup lock to synchronize with final
+    // phase of backup operation.
+    if (acquire_shared_global_read_lock(thd, thd->variables.lock_wait_timeout) ||
+        acquire_shared_backup_lock(thd, thd->variables.lock_wait_timeout))
+      return true;
+
+    std::string expected_version =
+        m_version.str ? to_string(m_version) : std::string();
+
+    // Acquire X MDL lock with statement duration on the normalized extension
+    // name to synchronize with following operations. All such operations must
+    // acquire IX lock on the extension name.
+    // 1. Concurrent install/uninstall operations with same extension name.
+    // 2. Concurrent DDL creating columns with types defined by the extension.
+    // 3. Concurrent statement running custom functions defined by the extension.
+    if (villagesql::Metadata_modifier::lock_extension_exclusive(
+            thd, extension_name, MDL_STATEMENT)) {
+      return true;
+    }
+    DEBUG_SYNC_C("uninstall_after_extension_lock");
+
+    // Start transaction
+    const Disable_autocommit_guard autocommit_guard(thd);
+    const dd::cache::Dictionary_client::Auto_releaser releaser(thd->dd_client());
+
+    LogVSQL(INFORMATION_LEVEL, "Uninstalling extension: '%s'",
+            extension_name.c_str());
+
+    // Open all required tables in one call:
+    // - extensions (WRITE) - to delete extension record
+    Table_ref extensions_table(villagesql::SchemaManager::VILLAGESQL_SCHEMA_NAME,
+                               villagesql::SchemaManager::EXTENSIONS_TABLE_NAME,
+                               TL_WRITE, MDL_SHARED_WRITE);
+
+    // Set the links for open_and_lock_tables
+    extensions_table.next_global = extensions_table.next_local = nullptr;
+
+    if (open_and_lock_tables(thd, &extensions_table, MYSQL_LOCK_IGNORE_TIMEOUT)) {
+      villagesql_error("Cannot open extension tables", MYF(0));
+      return end_transaction(thd, true);
+    }
+
+    // Get victionary client
+    auto &victionary = villagesql::VictionaryClient::instance();
+
+    // State tracking for three-phase operation:
+    // Phase 1 (under lock): lookups and mark operations
+    // Phase 2 (lock released): write to tables
+    // Phase 3 (lock still released): commit, then unload the .so only after
+    // the commit succeeds. If the commit fails and rolls back, the extension
+    // remains installed and its .so must stay loaded.
+
+    std::optional<villagesql::veb::ExtensionRegistration> to_unregister;
+    // Phase 1: Do all lookups and mark operations while holding lock
+    if (villagesql::remove_extension_from_victionary(
+            thd, victionary, extension_name, expected_version, to_unregister)) {
+      return end_transaction(thd, true);
+    }
+
+    // After the in-use and dependency checks, before the commit.
+    DEBUG_SYNC_C("uninstall_after_victionary_checks");
+
+    // Phase 2: write tables
+    if (DBUG_EVALUATE_IF("uninstall_fail_write", true, false) ||
+        victionary.write_all_uncommitted_entries(thd)) {
+      villagesql_error("Failed to delete extension '%s'", MYF(0),
+                       extension_name.c_str());
+      return end_transaction(thd, true);
+    }
+
+    DEBUG_SYNC_C("uninstall_extension_before_commit");
+
+    // Phase 3: perform the commit
+    if (end_transaction(thd, false)) {
+      return true;
+    }
+
+    bool err_flag{false};
+
+    if (to_unregister.has_value()) {
+      // The commit published a snapshot without the extension's entries, but a
+      // thread that began reading before it can still reach them, and they
+      // point into the library. Wait for those readers before unloading it.
+      victionary.wait_for_readers_of_older_snapshots();
+
+      err_flag = villagesql::veb::unload_vef_extension(
+          {.reason = villagesql::services::UnloadReason::kUninstall, .thd = thd},
+          *to_unregister);
+    }
+
+    if (!err_flag) {
+      LogVSQL(INFORMATION_LEVEL, "Extension '%s' uninstalled successfully",
+              extension_name.c_str());
+      my_ok(thd);
+    } else {
+      LogVSQL(ERROR_LEVEL, "Extension '%s' had error during uninstall",
+              extension_name.c_str());
+    }
+    return err_flag;
+  } catch(...) {
+    handle_std_exception(__func__);
     return true;
   }
-  DEBUG_SYNC_C("uninstall_after_extension_lock");
-
-  // Start transaction
-  const Disable_autocommit_guard autocommit_guard(thd);
-  const dd::cache::Dictionary_client::Auto_releaser releaser(thd->dd_client());
-
-  LogVSQL(INFORMATION_LEVEL, "Uninstalling extension: '%s'",
-          extension_name.c_str());
-
-  // Open all required tables in one call:
-  // - extensions (WRITE) - to delete extension record
-  Table_ref extensions_table(villagesql::SchemaManager::VILLAGESQL_SCHEMA_NAME,
-                             villagesql::SchemaManager::EXTENSIONS_TABLE_NAME,
-                             TL_WRITE, MDL_SHARED_WRITE);
-
-  // Set the links for open_and_lock_tables
-  extensions_table.next_global = extensions_table.next_local = nullptr;
-
-  if (open_and_lock_tables(thd, &extensions_table, MYSQL_LOCK_IGNORE_TIMEOUT)) {
-    villagesql_error("Cannot open extension tables", MYF(0));
-    return end_transaction(thd, true);
-  }
-
-  // Get victionary client
-  auto &victionary = villagesql::VictionaryClient::instance();
-
-  // State tracking for three-phase operation:
-  // Phase 1 (under lock): lookups and mark operations
-  // Phase 2 (lock released): write to tables
-  // Phase 3 (lock still released): commit, then unload the .so only after
-  // the commit succeeds. If the commit fails and rolls back, the extension
-  // remains installed and its .so must stay loaded.
-
-  std::optional<villagesql::veb::ExtensionRegistration> to_unregister;
-  // Phase 1: Do all lookups and mark operations while holding lock
-  if (villagesql::remove_extension_from_victionary(
-          thd, victionary, extension_name, expected_version, to_unregister)) {
-    return end_transaction(thd, true);
-  }
-
-  // After the in-use and dependency checks, before the commit.
-  DEBUG_SYNC_C("uninstall_after_victionary_checks");
-
-  // Phase 2: write tables
-  if (DBUG_EVALUATE_IF("uninstall_fail_write", true, false) ||
-      victionary.write_all_uncommitted_entries(thd)) {
-    villagesql_error("Failed to delete extension '%s'", MYF(0),
-                     extension_name.c_str());
-    return end_transaction(thd, true);
-  }
-
-  DEBUG_SYNC_C("uninstall_extension_before_commit");
-
-  // Phase 3: perform the commit
-  if (end_transaction(thd, false)) {
-    return true;
-  }
-
-  bool err_flag{false};
-
-  if (to_unregister.has_value()) {
-    // The commit published a snapshot without the extension's entries, but a
-    // thread that began reading before it can still reach them, and they
-    // point into the library. Wait for those readers before unloading it.
-    victionary.wait_for_readers_of_older_snapshots();
-
-    err_flag = villagesql::veb::unload_vef_extension(
-        {.reason = villagesql::services::UnloadReason::kUninstall, .thd = thd},
-        *to_unregister);
-  }
-
-  if (!err_flag) {
-    LogVSQL(INFORMATION_LEVEL, "Extension '%s' uninstalled successfully",
-            extension_name.c_str());
-    my_ok(thd);
-  } else {
-    LogVSQL(ERROR_LEVEL, "Extension '%s' had error during uninstall",
-            extension_name.c_str());
-  }
-  return err_flag;
 }

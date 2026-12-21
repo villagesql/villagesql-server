@@ -42,3 +42,23 @@ ERROR HY000: Error during on_deinit: VDF threw an exception (on_deinit throw)
 SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_on_deinit_throw';
 COUNT(*)
 0
+Creating extension throw_during_extension_install using SDK...
+Created throw_during_extension_install.veb
+Attempt install extension:  throw_during_extension_install
+INSTALL EXTENSION throw_during_extension_install;
+ERROR HY000: Out of range error: Sql_cmd_install_extension throw in function execute.
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_install';
+COUNT(*)
+0
+Creating extension throw_during_extension_uninstall using SDK...
+Created throw_during_extension_uninstall.veb
+Attempt install extension:  throw_during_extension_uninstall
+INSTALL EXTENSION throw_during_extension_uninstall;
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_uninstall';
+COUNT(*)
+1
+UNINSTALL EXTENSION throw_during_extension_uninstall;
+ERROR HY000: Invalid argument error: Sql_cmd_uninstall_extension throw in function execute.
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_uninstall';
+COUNT(*)
+1
