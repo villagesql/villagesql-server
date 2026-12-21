@@ -24,6 +24,11 @@ on:
         required: false
         type: boolean
         default: false
+      ext_lock:
+        description: 'Extension lock file for the bundled extensions: --release for villagesql/dev_server/release_lock.json, or a path (relative to the source tree). Blank uses bundled_extensions.txt.'
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       ref:
@@ -41,6 +46,11 @@ on:
         required: false
         type: boolean
         default: false
+      ext_lock:
+        description: 'Extension lock file: --release for the checked-in release_lock.json, or a path in the source tree. Blank uses bundled_extensions.txt.'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -51,10 +61,13 @@ jobs:
     runs-on: [self-hosted, linux-server, x86_64, server_build_worker, ubuntu_24]
     steps:
     - name: Report Parameters
+      env:
+        EXT_LOCK_INPUT: ${{ inputs.ext_lock }}
       run: |
         echo "Git Rev: ${{ inputs.ref }}"
         echo "Release Tag: ${{ inputs.release_tag }}"
         echo "Release Build: ${{ inputs.release_build }}"
+        echo "Extension Lock: ${EXT_LOCK_INPUT:-(bundled_extensions.txt)}"
 
   build:
     strategy:
@@ -79,6 +92,7 @@ jobs:
       os: ${{ matrix.os }}
       runner: ${{ toJSON(matrix.runner) }}
       bundled_extensions: true
+      ext_lock: ${{ inputs.ext_lock }}
       run_unit_tests: true
       run_integration_tests: true
       upload_sdk: true
