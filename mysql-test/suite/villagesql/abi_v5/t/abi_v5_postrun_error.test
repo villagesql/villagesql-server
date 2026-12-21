@@ -23,10 +23,13 @@ WHERE EXTENSION_NAME = 'abi_v5_postrun';
 CREATE TABLE t1 (v INT);
 INSERT INTO t1 VALUES (1), (2), (3);
 
---source include/save_error_log_position.inc
+--let $assert_file = $MYSQLTEST_VARDIR/log/mysqld.1.err
+call mtr.add_suppression("postrun of function .throwing_sum. failed");
 SELECT abi_v5_postrun.throwing_sum(v) AS total FROM t1;
---let $error_pattern = postrun of function .throwing_sum. failed: VDF threw an exception .state destructor threw.
---source include/assert_error_log.inc
+--let $assert_text = the postrun exception is logged once
+--let $assert_select = postrun of function .throwing_sum. failed: VDF threw an exception .state destructor threw.
+--let $assert_count = 1
+--source include/assert_grep.inc
 
 DROP TABLE t1;
 UNINSTALL EXTENSION abi_v5_postrun;

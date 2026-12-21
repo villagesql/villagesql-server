@@ -6,10 +6,10 @@ NEGOTIATED_PROTOCOL
 5
 CREATE TABLE t1 (v INT);
 INSERT INTO t1 VALUES (1), (2), (3);
-include/save_error_log_position.inc
+call mtr.add_suppression("postrun of function .throwing_sum. failed");
 SELECT abi_v5_postrun.throwing_sum(v) AS total FROM t1;
 total
 6
-include/assert_error_log.inc [server: 1, pattern: postrun of function .throwing_sum. failed: VDF threw an exception .state destructor threw.]
+include/assert_grep.inc [the postrun exception is logged once]
 DROP TABLE t1;
 UNINSTALL EXTENSION abi_v5_postrun;
