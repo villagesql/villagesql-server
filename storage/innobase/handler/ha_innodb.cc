@@ -14426,6 +14426,14 @@ bool create_table_info_t::innobase_table_flags() {
     zip_ssize = 0;
   }
 
+  // VillageSQL: custom column stores and custom indexes do not support
+  // compressed pages.
+  if (zip_ssize != 0 &&
+      (villagesql::innodb::Custom_column::check_compressed(m_form) ||
+       villagesql::innodb::Custom_index::check_compressed(m_form))) {
+    return false;
+  }
+
   if (is_temp) {
     m_flags2 |= DICT_TF2_TEMPORARY;
 
