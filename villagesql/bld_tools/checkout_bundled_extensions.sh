@@ -13,7 +13,17 @@
 #
 # The manifest is parsed by villagesql/bld_matrix/json_extensions.sh, which
 # reads villagesql/dev_server/bundled_extensions.txt from this script's own
-# source tree.
+# source tree, or the extension lock file named by EXT_LOCK.
+#
+# An entry with a sha (lock files) is fetched at exactly that commit. When the
+# entry also names a ref, the ref must still be a tag that names the sha; a
+# moved tag is an error. A ref that is not a tag is a branch, which is an error
+# with EXT_LOCK_RELEASE=1. An entry without a sha clones its branch or tag.
+# Extensions that share a repository share one clone.
+#
+# Env vars:
+#   EXT_LOCK         - extension lock file to use instead of the manifest
+#   EXT_LOCK_RELEASE - 1 to apply the release checks to EXT_LOCK
 
 set -euo pipefail
 
@@ -36,20 +46,66 @@ if [[ ! -d "$EXTENSION_CLONES_DIR" ]]; then
     die "Extension directory not found: $EXTENSION_CLONES_DIR (mkdir first)"
 fi
 
+# Print the commit a tag names, past any annotated tag object, or nothing when
+# the repository has no such tag.
+remote_tag_sha() {
+    local source="$1" tag="$2"
+    git ls-remote --tags "$source" "refs/tags/$tag" "refs/tags/$tag^{}" \
+        | awk -v t="refs/tags/$tag" '
+            $2 == t "^{}" { peeled = $1 }
+            $2 == t       { plain = $1 }
+            END           { print (peeled != "" ? peeled : plain) }'
+}
+
+# Check that an entry's ref may be used with its sha.
+check_ref() {
+    local source="$1" ref="$2" sha="$3" tag_sha
+    [[ -z "$ref" ]] && return 0
+    tag_sha="$(remote_tag_sha "$source" "$ref")"
+    if [[ -n "$tag_sha" ]]; then
+        if [[ "$tag_sha" != "$sha" ]]; then
+            log_error "Tag $ref of $source names $tag_sha, not $sha (moved tag)"
+            return 1
+        fi
+    elif [[ "${EXT_LOCK_RELEASE:-}" == "1" ]]; then
+        log_error "Ref $ref of $source is not a tag; a release needs tags"
+        return 1
+    fi
+}
+
+# Fetch one commit into a new clone and check it out. Fall back to a full
+# fetch for a source that refuses to serve a commit by hash.
+checkout_sha() {
+    local source="$1" sha="$2" dir="$3"
+    git init -q "$dir" || return 1
+    git -C "$dir" remote add origin "$source" || return 1
+    if ! git -C "$dir" fetch -q --depth=1 origin "$sha" 2>&1; then
+        log_warn "Fetching $sha alone failed; fetching all of $source"
+        git -C "$dir" fetch -q origin 2>&1 || return 1
+    fi
+    git -C "$dir" -c advice.detachedHead=false checkout -q "$sha" 2>&1
+}
+
 # One tab-separated row per manifest entry the filter keeps. Collected up front,
 # rather than piped into the loop, so a manifest error stops the script here.
+# An empty branch or sha prints as "-": read merges consecutive tabs, so an
+# empty field would shift the columns after it.
 ENTRIES="$("$SOURCE_DIR/villagesql/bld_matrix/json_extensions.sh" \
     | jq -r --arg f "$EXTENSION_FILTER" '
         .[]
         | select($f == "" or .extension == $f)
-        | [.extension, .url, .branch, .build, (.bundle | tostring)]
+        | [.extension, .url, (.branch | if . == "" then "-" else . end), .build,
+           (.bundle | tostring), (.sha | if . == "" then "-" else . end)]
         | @tsv')"
 
 CLONED=0
 FAILED=0
+CLONE_DIRS=""
 
-while IFS=$'\t' read -r EXTENSION SOURCE BRANCH BUILD_TOOL BUNDLE; do
+while IFS=$'\t' read -r EXTENSION SOURCE BRANCH BUILD_TOOL BUNDLE SHA; do
     [[ -z "$EXTENSION" ]] && continue
+    [[ "$BRANCH" == "-" ]] && BRANCH=""
+    [[ "$SHA" == "-" ]] && SHA=""
 
     # This script builds with cmake. Skip entries that use another build tool
     # such as cargo. The real issue is that we try to clone the rust-sdk
@@ -67,18 +123,33 @@ while IFS=$'\t' read -r EXTENSION SOURCE BRANCH BUILD_TOOL BUNDLE; do
         continue
     fi
 
-    log_step "Cloning $EXTENSION ($SOURCE @ $BRANCH)"
+    log_step "Cloning $EXTENSION ($SOURCE @ ${BRANCH:-$SHA})"
 
     # The clone is named for the repo, not the extension, since one repo can
     # hold several extensions. build_bundled_extensions.sh expects that name.
     CLONE_DIR="$EXTENSION_CLONES_DIR/${SOURCE##*/}"
 
+    # json_extensions.sh allows one commit per repository, so a repository
+    # cloned for an earlier entry already holds this one.
+    if [[ "$CLONE_DIRS" == *$'\n'"$CLONE_DIR"$'\n'* ]]; then
+        log_info "$EXTENSION shares the clone at $CLONE_DIR"
+        continue
+    fi
+
     # git clone accepts both remote URLs and local filesystem paths
-    if ! git clone --depth=1 --branch "$BRANCH" "$SOURCE" "$CLONE_DIR" 2>&1; then
+    if [[ -n "$SHA" ]]; then
+        if ! check_ref "$SOURCE" "$BRANCH" "$SHA" \
+                || ! checkout_sha "$SOURCE" "$SHA" "$CLONE_DIR"; then
+            log_error "Failed to check out $SOURCE at $SHA"
+            FAILED=$((FAILED + 1))
+            continue
+        fi
+    elif ! git clone --depth=1 --branch "$BRANCH" "$SOURCE" "$CLONE_DIR" 2>&1; then
         log_error "Failed to clone $SOURCE"
         FAILED=$((FAILED + 1))
         continue
     fi
+    CLONE_DIRS="${CLONE_DIRS:-$'\n'}$CLONE_DIR"$'\n'
 
     CLONED=$((CLONED + 1))
 done <<< "$ENTRIES"
