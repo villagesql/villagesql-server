@@ -158,6 +158,9 @@ static bool row_purge_reposition_pcur(
   ulint *offsets;
   ulint offsets_[REC_OFFS_NORMAL_SIZE];
   rec_offs_init(offsets_);
+  // VillageSQL: Copy of the row, for its extended column values.
+  mem_heap_t *ext_heap = nullptr;
+  const dtuple_t *ext_row = nullptr;
 
   index = node->table->first_index();
 
@@ -170,6 +173,17 @@ static bool row_purge_reposition_pcur(
   } else {
     fil_space_release(space);
   }
+
+  // VillageSQL: Stop purge before it latches the record of a table with
+  // extended storage.
+  DBUG_EXECUTE_IF("villagesql_purge_clust_before_check", {
+    if (node->table->has_extended_storage) {
+      const char act[] =
+          "now SIGNAL purge_clust_check WAIT_FOR purge_clust_check_go";
+      assert(opt_debug_sync_timeout > 0);
+      assert(!debug_sync_set_action(current_thd, STRING_WITH_LEN(act)));
+    }
+  });
 
   log_free_check();
   mtr_start(&mtr);
@@ -191,15 +205,15 @@ static bool row_purge_reposition_pcur(
 
   ut_ad(rec_get_deleted_flag(rec, rec_offs_comp(offsets)));
 
+  // VillageSQL: The extended column values are freed after the record is
+  // removed, from a copy of the row. The record stays latched from the check
+  // above to its removal, so an insert of the same primary key cannot reuse it.
   if (index->table->has_extended_storage) {
-    mtr_commit(&mtr);
-    using villagesql::innodb::Custom_column;
-    dberr_t err = Custom_column::purge_at_pcur(index->table, &node->pcur);
-    if (err != DB_SUCCESS) {
-      return false;
-    }
-    mtr_start(&mtr);
-    ut_a(node->pcur.restore_position(mode, &mtr, UT_LOCATION_HERE));
+    ext_heap = mem_heap_create(1024, UT_LOCATION_HERE);
+    // TODO(villagesql-performance): Optimize: We could exclude copying column
+    // data other than extended columns.
+    ext_row = row_build(ROW_COPY_DATA, index, rec, offsets, nullptr, nullptr,
+                        nullptr, nullptr, ext_heap);
   }
 
   if (mode == BTR_MODIFY_LEAF) {
@@ -243,6 +257,22 @@ func_exit:
     node->pcur.commit_specify_mtr(&mtr);
   } else {
     mtr_commit(&mtr);
+  }
+
+  // VillageSQL: Free the extended column values of the removed record.
+  if (ext_row != nullptr) {
+    if (success) {
+      DBUG_EXECUTE_IF("villagesql_purge_clust_before_free", {
+        const char act[] =
+            "now SIGNAL purge_clust_removed WAIT_FOR purge_clust_continue";
+        assert(opt_debug_sync_timeout > 0);
+        assert(!debug_sync_set_action(current_thd, STRING_WITH_LEN(act)));
+      });
+      using villagesql::innodb::Custom_column;
+      // Errors are logged. The values are then leaked.
+      std::ignore = Custom_column::purge_deleted(node->table, ext_row);
+    }
+    mem_heap_free(ext_heap);
   }
 
   return (success);
