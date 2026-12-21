@@ -65,6 +65,24 @@ namespace villagesql {
 class IndexContext;
 class IndexProfileDescriptor;
 
+// Whether the victionary can have custom columns, or custom indexes, for a
+// table: TABLE_SHARE::vsql_custom_columns and vsql_custom_indexes.
+// MaybeInjectCustomType and MaybeInjectCustomIndex each set theirs the first
+// time they look while the share is filled, so that a table without any costs
+// one victionary lookup, not one per column and per index. A share is filled
+// by one thread before any other can see it, and is rebuilt when the table's
+// definition changes, so the answer holds for the life of the share.
+//
+// UNCHECKED must stay 0: TABLE_SHARE value-initializes the members to it.
+enum class CustomMetadataCheck : uint8_t {
+  UNCHECKED = 0,
+  // The victionary has none for this table.
+  NONE = 1,
+  // It has some, or the session has uncommitted changes that may add some:
+  // look each column or index up.
+  MAYBE = 2,
+};
+
 // Check if Field should be marked as a custom type by checking the
 // VictionaryClient. If the Field is supposed to be a custom type, then fill the
 // internal TypeContext appropriately to refer to the type information and the
