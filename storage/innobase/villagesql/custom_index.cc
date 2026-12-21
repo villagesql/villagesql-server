@@ -824,6 +824,18 @@ void Custom_index::load_all(dict_table_t *table, const dd::Table *dd_table,
   }
 }
 
+bool Custom_index::check_compressed(const TABLE *table) {
+  for (uint k = 0; k < table->s->keys; k++) {
+    const KEY *key = &table->key_info[k];
+    if (key->custom_index_context == nullptr) continue;
+    villagesql_error(
+        "ROW_FORMAT=COMPRESSED is not supported for custom index '%s'.", MYF(0),
+        key->name);
+    return true;
+  }
+  return false;
+}
+
 dberr_t Custom_index::create(dict_index_t *index, trx_id_t trx_id) {
   ut_a(is_custom(index));
 

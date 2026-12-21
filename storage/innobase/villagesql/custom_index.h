@@ -37,6 +37,7 @@ struct dfield_t;
 struct dtuple_t;
 struct mem_block_info_t;
 typedef mem_block_info_t mem_heap_t;
+struct TABLE;
 struct TABLE_SHARE;
 struct row_prebuilt_t;
 struct purge_node_t;
@@ -143,6 +144,10 @@ class Custom_index {
   // Loads all custom indexes of a table.
   static void load_all(dict_table_t *table, const dd::Table *dd_table,
                        const TABLE_SHARE *ts);
+
+  // Reports an error and returns true if table has a custom index. Called for
+  // a table with compressed pages, which custom indexes do not support.
+  static bool check_compressed(const TABLE *table);
 
   // Returns true if index has Custom_index runtime state.
   static bool is_custom(const dict_index_t *index);
