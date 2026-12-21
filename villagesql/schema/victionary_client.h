@@ -45,6 +45,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -692,18 +693,20 @@ class SystemTableMap {
 
   // Adds entry, replacing the one with the same key. The node of a replaced
   // entry is re-keyed to view the new entry's key, since the old entry may be
-  // freed with it.
+  // freed with it. One search finds the position, and both inserts are hinted
+  // with it, so neither searches again.
   void put(std::shared_ptr<EntryType> entry) {
     const std::string_view key = entry->key().str();
-    auto it = m_committed.find(key);
-    if (it == m_committed.end()) {
-      m_committed.emplace(key, std::move(entry));
+    auto it = m_committed.lower_bound(key);
+    if (it == m_committed.end() || it->first != key) {
+      m_committed.emplace_hint(it, key, std::move(entry));
       return;
     }
+    auto hint = std::next(it);
     auto node = m_committed.extract(it);
     node.key() = key;
     node.mapped() = std::move(entry);
-    m_committed.insert(std::move(node));
+    m_committed.insert(hint, std::move(node));
   }
 
   // The session's uncommitted operations on this map. nullptr when there is
