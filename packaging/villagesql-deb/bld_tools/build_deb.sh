@@ -175,6 +175,15 @@ fi
 sed -i "s/^VSQL_PRE_RELEASE_VERSION=.*/VSQL_PRE_RELEASE_VERSION=${VSQL_PRE}/" \
     "$SERVER_STAGE/VSQL_VERSION"
 
+# The staged copy has no .git, so compute the VEF build ID here and leave it
+# where configure looks for it. It covers HEAD, even with --worktree. The
+# safe.directory setting matches $GIT above.
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$SOURCE_DIR" \
+    cmake -DSRC_DIR="$SOURCE_DIR" \
+    -P "$SOURCE_DIR/villagesql/cmake/vef_build_id.cmake" \
+    > "$SERVER_STAGE/VEF_BUILD_ID" || die "Cannot compute the VEF build ID"
+log_info "$(head -1 "$SERVER_STAGE/VEF_BUILD_ID")"
+
 # Fail fast on a staged tree missing build inputs. Without this, an over-broad
 # exclude surfaces as an unrelated-looking cmake error minutes into the build.
 # Keep this list in step with the one in build_rpm.sh.

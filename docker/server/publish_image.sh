@@ -104,8 +104,16 @@ main() {
         output="--load"
     fi
 
+    # The build context leaves out .git, so compute the VEF build ID here.
+    local build_id_lines vef_build_id vef_build_commit
+    build_id_lines="$(cmake -DSRC_DIR="$REPO_ROOT" \
+        -P "$REPO_ROOT/villagesql/cmake/vef_build_id.cmake")" ||
+        die "Cannot compute the VEF build ID"
+    vef_build_id="$(sed -n 's/^VEF_BUILD_ID=//p' <<<"$build_id_lines")"
+    vef_build_commit="$(sed -n 's/^VEF_BUILD_COMMIT=//p' <<<"$build_id_lines")"
+
     echo "--- Building $PLATFORM -> $image_tag ($output) ---"
-    echo "Build args : VSQL_PRE_RELEASE_VERSION='$VSQL_PRE_RELEASE_VERSION' VSQL_DEV_ABI=$VSQL_DEV_ABI"
+    echo "Build args : VSQL_PRE_RELEASE_VERSION='$VSQL_PRE_RELEASE_VERSION' VSQL_DEV_ABI=$VSQL_DEV_ABI VEF_BUILD_ID=$vef_build_id"
     [ "$DRY_RUN" -eq 1 ] && echo "(dry run: commands will be printed, not executed)"
 
     run docker buildx build \
@@ -113,6 +121,8 @@ main() {
         -f "$DOCKERFILE" \
         --build-arg "VSQL_PRE_RELEASE_VERSION=$VSQL_PRE_RELEASE_VERSION" \
         --build-arg "VSQL_DEV_ABI=$VSQL_DEV_ABI" \
+        --build-arg "VEF_BUILD_ID=$vef_build_id" \
+        --build-arg "VEF_BUILD_COMMIT=$vef_build_commit" \
         -t "$image_tag" \
         "$output" \
         "$REPO_ROOT"

@@ -1,0 +1,38 @@
+INSTALL PLUGIN clone SONAME 'CLONE_PLUGIN';
+INSTALL EXTENSION vsql_noop_test;
+INSTALL EXTENSION vsql_complex;
+SET GLOBAL debug = '+d,villagesql_clone_donor_other_build';
+INSTALL PLUGIN clone SONAME 'CLONE_PLUGIN';
+#
+# Case 1: the donor has a dev extension and another build ID -> clone
+#         fails before any data transfer.
+#
+SET GLOBAL clone_valid_donor_list = '127.0.0.1:DONOR_PORT';
+CLONE INSTANCE FROM root@127.0.0.1:DONOR_PORT IDENTIFIED BY '' DATA DIRECTORY = 'CLONE_DATADIR';
+ERROR HY000: VillageSQL: Extension 'vsql_noop_test' uses the unstable protocol and was built for the donor's server build, not this one: donor build 0000000000000000 (commit other), this server build BUILD_ID (commit COMMIT)
+#
+# Case 2: only the stable extension is left -> the build IDs still
+#         differ, and the clone completes.
+#
+UNINSTALL EXTENSION vsql_noop_test;
+SET GLOBAL clone_autotune_concurrency = OFF;
+SET GLOBAL clone_max_concurrency = 8;
+SET GLOBAL clone_valid_donor_list = 'HOST:PORT';
+CLONE INSTANCE FROM USER@HOST:PORT IDENTIFIED BY '' DATA DIRECTORY = 'CLONE_DATADIR';
+select ID, STATE, ERROR_NO from performance_schema.clone_status;
+ID	STATE	ERROR_NO
+1	Completed	0
+select ID, STAGE, STATE from performance_schema.clone_progress;
+ID	STAGE	STATE
+1	DROP DATA	Completed
+1	FILE COPY	Completed
+1	PAGE COPY	Completed
+1	REDO COPY	Completed
+1	FILE SYNC	Completed
+1	RESTART	Not Started
+1	RECOVERY	Not Started
+# Clone succeeded.
+UNINSTALL PLUGIN clone;
+SET GLOBAL debug = '-d,villagesql_clone_donor_other_build';
+UNINSTALL EXTENSION vsql_complex;
+UNINSTALL PLUGIN clone;

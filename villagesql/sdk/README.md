@@ -123,6 +123,11 @@ its diff as the reference for the full set of edit sites.
    extension would. Do **not** copy the dev `sdk_version.h.in` template into the
    snapshot.
 
+   Leave out the build ID too: `build_id.h.in`, `abi.json.in`, the `build_id.h`
+   include in `detail/vef_register.h`, and `VEF_GENERATE_BUILD_ID_SYMBOLS()` and
+   its uses. A stable extension exports no build ID (see
+   [API_ABI.md](API_ABI.md#dev-extensions-are-coupled-to-their-server-build)).
+
    The shipped SDK does not use that frozen value: when the SDK package is
    built, packaging overwrites `sdk_version.h` in both `include/` and
    `include-dev/` with one generated from the current release version (like

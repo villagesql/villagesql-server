@@ -6,8 +6,14 @@ Build a Docker image for the VillageSQL server locally, tagging it as
 dev-server:
 
 ```bash
-docker build -f docker/server/Dockerfile -t villagesql/server:dev-server .
+docker build -f docker/server/Dockerfile \
+  $(cmake -DSRC_DIR=. -P villagesql/cmake/vef_build_id.cmake | sed 's/^/--build-arg /') \
+  -t villagesql/server:dev-server .
 ```
+
+The build context leaves out `.git`, so the `cmake` line computes the VEF build
+ID on the checkout and passes it in. A dev extension loads only on a server with
+the build ID of the SDK that built it.
 
 The build compiles VillageSQL from source and bundles several extensions:
 - `vsql_complex` (in-tree example)
@@ -21,10 +27,13 @@ fast (~35 seconds) as long as source files outside `docker/` haven't changed.
 
 - `VSQL_DEV_ABI` — build extensions against the dev (unstable) ABI headers
   instead of the stable ABI. Default: `ON`. Set to `OFF` for release builds once
-  extensions support the stable ABI.
+  extensions support the stable ABI. For any value of `VSQL_DEV_ABI`, the build
+  needs the VEF build ID args, because the server always compiles one in.
 
 ```bash
-docker build -f docker/server/Dockerfile --build-arg VSQL_DEV_ABI=OFF -t villagesql/server:dev-server .
+docker build -f docker/server/Dockerfile --build-arg VSQL_DEV_ABI=OFF \
+  $(cmake -DSRC_DIR=. -P villagesql/cmake/vef_build_id.cmake | sed 's/^/--build-arg /') \
+  -t villagesql/server:dev-server .
 ```
 
 ## Running
@@ -119,7 +128,8 @@ VSQL_PRE_RELEASE_VERSION="" VSQL_DEV_ABI=OFF \
 ```
 
 Defaults are an empty `VSQL_PRE_RELEASE_VERSION` (a release build) and
-`VSQL_DEV_ABI=ON`.
+`VSQL_DEV_ABI=ON`. `publish_image.sh` also computes the VEF build ID from the
+checkout and passes it as `VEF_BUILD_ID` and `VEF_BUILD_COMMIT`.
 
 ## Building Additional Extensions
 

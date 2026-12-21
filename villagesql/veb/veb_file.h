@@ -143,7 +143,9 @@ const int CLONE_EXTENSION_PAYLOAD_FORMAT = 1;
 //   - format: CLONE_EXTENSION_PAYLOAD_FORMAT (envelope structure version)
 //   - server_version: donor VillageSQL build version (GetBuildVersion())
 //   - schema_version: donor villagesql.* schema version
-//   - extensions: array of {name, version, veb_sha256}
+//   - build_id, build_commit: donor VEF build ID and its commit
+//   - extensions: array of {name, version, veb_sha256, protocol}, where
+//     protocol is the one the extension registered, omitted if unknown
 // Returns the empty string when nothing is installed. Taken under the
 // victionary read guard.
 std::string serialize_installed_extensions();
@@ -151,7 +153,9 @@ std::string serialize_installed_extensions();
 // Validate that every extension described by a payload produced by
 // serialize_installed_extensions() is available on THIS server, applying the
 // same existence/version/sha256 bar as load_installed_extensions() at startup
-// (so "validation passes" <=> "startup will succeed"). Used by the clone
+// (so "validation passes" <=> "startup will succeed"). A dev extension also
+// needs the donor's build ID to equal this server's, because startup checks
+// the extension's build ID against the server's. Used by the clone
 // recipient during the handshake, before any data is transferred.
 //
 // Returns false on success (all extensions available). On the first failure
