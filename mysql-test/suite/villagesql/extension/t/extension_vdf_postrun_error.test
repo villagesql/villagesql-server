@@ -11,30 +11,39 @@
 
 INSTALL EXTENSION vdf_postrun_error;
 
---source include/save_error_log_position.inc
+--let $assert_file = $MYSQLTEST_VARDIR/log/mysqld.1.err
+call mtr.add_suppression("postrun of function .* failed");
 
 --echo # SELECT
 SELECT vdf_postrun_error.postrun_error_probe(1) AS v;
---let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 1
---source include/assert_error_log.inc
+--let $assert_text = forced postrun error 1 is logged once
+--let $assert_select = postrun of function .postrun_error_probe. failed: forced postrun error 1
+--let $assert_count = 1
+--source include/assert_grep.inc
 
 --echo # A postrun that throws
 SELECT vdf_postrun_error.postrun_throw_probe(2) AS v;
---let $error_pattern = postrun of function .postrun_throw_probe. failed: VDF threw an exception .postrun threw.
---source include/assert_error_log.inc
+--let $assert_text = the postrun exception is logged once
+--let $assert_select = postrun of function .postrun_throw_probe. failed: VDF threw an exception .postrun threw.
+--let $assert_count = 1
+--source include/assert_grep.inc
 
 --echo # A prerun that throws fails the statement, and nothing is logged
 --error ER_CANT_INITIALIZE_UDF
 SELECT vdf_postrun_error.prerun_throw_probe(3) AS v;
---let $error_pattern = NONE
---source include/assert_error_log.inc
+--let $assert_text = after the throwing prerun: still 2 postrun errors in the log
+--let $assert_select = postrun of function .* failed
+--let $assert_count = 2
+--source include/assert_grep.inc
 
 --echo # INSERT: the row is stored
 CREATE TABLE t (a INT);
 INSERT INTO t VALUES (vdf_postrun_error.postrun_error_probe(4));
 SELECT a FROM t;
---let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 2
---source include/assert_error_log.inc
+--let $assert_text = forced postrun error 2 is logged once
+--let $assert_select = postrun of function .postrun_error_probe. failed: forced postrun error 2
+--let $assert_count = 1
+--source include/assert_grep.inc
 
 --echo # Prepared statement: one message per EXECUTE
 PREPARE s FROM 'SELECT vdf_postrun_error.postrun_error_probe(?) AS v';
@@ -43,10 +52,14 @@ EXECUTE s USING @x;
 SET @x = 6;
 EXECUTE s USING @x;
 DEALLOCATE PREPARE s;
-let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 3
-  postrun of function .postrun_error_probe. failed: forced postrun error 4
-;
---source include/assert_error_log.inc
+--let $assert_text = forced postrun error 3 is logged once
+--let $assert_select = postrun of function .postrun_error_probe. failed: forced postrun error 3
+--let $assert_count = 1
+--source include/assert_grep.inc
+--let $assert_text = forced postrun error 4 is logged once
+--let $assert_select = postrun of function .postrun_error_probe. failed: forced postrun error 4
+--let $assert_count = 1
+--source include/assert_grep.inc
 
 --echo # Stored function
 DELIMITER |;
@@ -57,27 +70,37 @@ END|
 DELIMITER ;|
 SELECT f(7) AS v;
 DROP FUNCTION f;
---let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 5
---source include/assert_error_log.inc
+--let $assert_text = forced postrun error 5 is logged once
+--let $assert_select = postrun of function .postrun_error_probe. failed: forced postrun error 5
+--let $assert_count = 1
+--source include/assert_grep.inc
 
 --echo # Generated column: postrun runs when the table is closed
 CREATE TABLE g (a INT, b INT AS (vdf_postrun_error.postrun_error_probe(a)) STORED);
---let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 6
---source include/assert_error_log.inc
+--let $assert_text = forced postrun error 6 is logged once
+--let $assert_select = postrun of function .postrun_error_probe. failed: forced postrun error 6
+--let $assert_count = 1
+--source include/assert_grep.inc
 INSERT INTO g (a) VALUES (8);
---let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 7
---source include/assert_error_log.inc
+--let $assert_text = forced postrun error 7 is logged once
+--let $assert_select = postrun of function .postrun_error_probe. failed: forced postrun error 7
+--let $assert_count = 1
+--source include/assert_grep.inc
 SELECT a, b FROM g;
---let $error_pattern = NONE
---source include/assert_error_log.inc
+--let $assert_text = after reading g: still 8 postrun errors in the log
+--let $assert_select = postrun of function .* failed
+--let $assert_count = 8
+--source include/assert_grep.inc
 
 --echo # A step after prerun fails: the statement fails with its own error
 SET SESSION debug='+d,vdf_fail_after_prerun';
 --error ER_OUT_OF_RESOURCES
 SELECT vdf_postrun_error.postrun_error_probe(9) AS v;
 SET SESSION debug='-d,vdf_fail_after_prerun';
---let $error_pattern = postrun of function .postrun_error_probe. failed: forced postrun error 8
---source include/assert_error_log.inc
+--let $assert_text = forced postrun error 8 is logged once
+--let $assert_select = postrun of function .postrun_error_probe. failed: forced postrun error 8
+--let $assert_count = 1
+--source include/assert_grep.inc
 
 DROP TABLE g;
 DROP TABLE t;

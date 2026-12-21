@@ -47,10 +47,13 @@ SELECT vsql_exceptions_test.exception_constr(bad_data) FROM exceptions_ints;
 #
 # Postrun runs after the statement's outcome is decided, so the exception
 # does not fail the statement. The server writes it to the error log.
---source include/save_error_log_position.inc
+--let $assert_file = $MYSQLTEST_VARDIR/log/mysqld.1.err
+call mtr.add_suppression("postrun of function .exception_destructr. failed");
 SELECT vsql_exceptions_test.exception_destructr(bad_data) FROM exceptions_ints;
---let $error_pattern = postrun of function .exception_destructr. failed: VDF threw an exception
---source include/assert_error_log.inc
+--let $assert_text = the destructor exception is logged once
+--let $assert_select = postrun of function .exception_destructr. failed: VDF threw an exception
+--let $assert_count = 1
+--source include/assert_grep.inc
 
 DROP TABLE exceptions_ints;
 
