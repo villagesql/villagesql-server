@@ -1,0 +1,74 @@
+# Test aggregate VDF registration validation
+# Verifies that extensions with mismatched clear/accumulate callbacks are rejected.
+
+# Setup VEB directory for testing
+--let $veb_dir = $MYSQLTEST_VARDIR/veb
+--exec mkdir -p $veb_dir
+
+call mtr.add_suppression("Failed to load VEF extension");
+call mtr.add_suppression("had error during uninstall");
+
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--let $restart_parameters = restart: --veb-dir=$veb_dir
+--source include/restart_mysqld.inc
+--source include/villagesql/decode_failure_log_init.inc
+
+# Test: throw during extension register is caught
+--let $extension_name = veb_register_throw
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/veb_register_throw.cc
+--source include/villagesql/create_extension_sdk.inc
+
+--echo Attempt install extension:  veb_register_throw
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION veb_register_throw;
+--source include/villagesql/decode_failure_log_print.inc
+
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_register_throw';
+
+# Test: throw during extension unregister is caught
+--let $extension_name = veb_unregister_throw
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/veb_unregister_throw.cc
+--source include/villagesql/create_extension_sdk.inc
+
+--echo Attempt install extension:  veb_unregister_throw
+INSTALL EXTENSION veb_unregister_throw;
+
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_unregister_throw';
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+UNINSTALL EXTENSION veb_unregister_throw;
+--source include/villagesql/decode_failure_log_print.inc
+
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_unregister_throw';
+
+# Test: throw during extension on_init is caught
+--let $extension_name = veb_on_init_throw
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/veb_on_init_throw.cc
+--source include/villagesql/create_extension_sdk.inc
+
+--echo Attempt install extension:  veb_on_init_throw
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION veb_on_init_throw;
+--source include/villagesql/decode_failure_log_print.inc
+
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_on_init_throw';
+
+# Test: throw during extension deinit is caught
+--let $extension_name = veb_on_deinit_throw
+--let $extension_version = 1.0.0
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/veb_on_deinit_throw.cc
+--source include/villagesql/create_extension_sdk.inc
+
+--echo Attempt install extension:  veb_on_deinit_throw
+INSTALL EXTENSION veb_on_deinit_throw;
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_on_deinit_throw';
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+UNINSTALL EXTENSION veb_on_deinit_throw;
+--source include/villagesql/decode_failure_log_print.inc
+
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'veb_on_deinit_throw';
+--source include/villagesql/decode_failure_log_end.inc

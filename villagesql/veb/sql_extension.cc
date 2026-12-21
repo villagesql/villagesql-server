@@ -29,6 +29,7 @@
 #include "mysqld_error.h"
 #include "scope_guard.h"
 #include "sql/auth/auth_acls.h"
+#include "sql/current_thd.h"
 #include "sql/dd/cache/dictionary_client.h"
 #include "sql/debug_sync.h"
 #include "sql/iterators/row_iterator.h"
@@ -543,12 +544,18 @@ bool Sql_cmd_install_extension::execute_install(THD *thd) {
 
   unload_guard.release();
 
-  LogVSQL(INFORMATION_LEVEL,
-          "Extension '%s' (version %s) installed successfully",
-          extension_name.c_str(), version.c_str());
-
-  my_ok(thd);
-  return false;
+  bool err_flag{false};
+  if (!current_thd || !current_thd->is_error()) {
+    LogVSQL(INFORMATION_LEVEL,
+            "Extension '%s' (version %s) installed successfully",
+            extension_name.c_str(), version.c_str());
+    my_ok(thd);
+  } else {
+    LogVSQL(ERROR_LEVEL, "Extension '%s' had error during install",
+            extension_name.c_str());
+    err_flag = true;
+  }
+  return err_flag;
 }
 
 namespace {
@@ -1036,19 +1043,26 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
     return true;
   }
 
+  bool err_flag{false};
+
   if (to_unregister.has_value()) {
     // The commit published a snapshot without the extension's entries, but a
     // thread that began reading before it can still reach them, and they
     // point into the library. Wait for those readers before unloading it.
     victionary.wait_for_readers_of_older_snapshots();
 
-    villagesql::veb::unload_vef_extension(
+    err_flag = villagesql::veb::unload_vef_extension(
         {.reason = villagesql::services::UnloadReason::kUninstall, .thd = thd},
         *to_unregister);
   }
 
-  LogVSQL(INFORMATION_LEVEL, "Extension '%s' uninstalled successfully",
-          extension_name.c_str());
-  my_ok(thd);
-  return false;
+  if (!err_flag) {
+    LogVSQL(INFORMATION_LEVEL, "Extension '%s' uninstalled successfully",
+            extension_name.c_str());
+    my_ok(thd);
+  } else {
+    LogVSQL(ERROR_LEVEL, "Extension '%s' had error during uninstall",
+            extension_name.c_str());
+  }
+  return err_flag;
 }

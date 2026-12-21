@@ -184,7 +184,8 @@ bool load_vef_extension(const villagesql::services::PopulateContext &ctx,
 // cannot release something the server still references, the .so is left
 // loaded until restart (see depopulate_capabilities()).
 // After this call, the ExtensionRegistration should not be used.
-void unload_vef_extension(const villagesql::services::DepopulateContext &ctx,
+// Returns false on success, true on error.
+bool unload_vef_extension(const villagesql::services::DepopulateContext &ctx,
                           const ExtensionRegistration &registration);
 
 // Call the extension's own load / unload hooks (the builder's on_init() and
@@ -199,8 +200,9 @@ void unload_vef_extension(const villagesql::services::DepopulateContext &ctx,
 //
 // The pair is symmetric: the unload hook runs only for a registration that
 // reached the load hook, and each call runs at most once per load.
-void run_extension_on_init(const vef_registration_t *reg);
-void run_extension_on_deinit(const vef_registration_t *reg);
+// Returns false on success, true on error.
+bool run_extension_on_init(const vef_registration_t *reg);
+bool run_extension_on_deinit(const vef_registration_t *reg);
 
 // Open the .so and call vef_register: dlopen, look up the entry-point
 // symbols, invoke vef_register, validate the returned protocol. Does NOT
@@ -260,7 +262,8 @@ bool check_vef_registration(const vef_registration_t *registration,
 // capability depopulate. Pair with open_vef_extension. Calling this on a
 // registration obtained from the full load_vef_extension would leak
 // capability state.
-void close_vef_extension(const ExtensionRegistration &registration);
+// Returns false on success, true on error.
+bool close_vef_extension(const ExtensionRegistration &registration);
 
 // Get the path to the .so file for an extension
 // Uses the convention:
