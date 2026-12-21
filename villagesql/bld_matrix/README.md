@@ -9,7 +9,7 @@ span lines. Pipe through `jq .` to read it.
 
 | File                 | Prints                                                       |
 | -------------------- | ------------------------------------------------------------ |
-| `json_extensions.sh` | The bundled-extension manifest, parsed into an array of objects. |
+| `json_extensions.sh` | The bundled extensions, from the manifest or the lock file named by `EXT_LOCK`, as an array of objects. |
 | `json_platforms.sh`  | The platforms built and tested on, as an array of objects.     |
 | `json_version.sh`    | The VSQL_VERSION file, parsed into a single object.            |
 | `json_docker.sh`     | The Docker images published, as an array of objects.           |
@@ -45,6 +45,10 @@ MATRIX="$PWD/villagesql/bld_matrix"
 
 # A manifest from somewhere else.
 EXTENSIONS_FILE=/tmp/exts.txt "$MATRIX/json_extensions.sh"
+
+# The extensions pinned by the release lock file, with the release checks.
+EXT_LOCK=villagesql/dev_server/release_lock.json EXT_LOCK_RELEASE=1 \
+    "$MATRIX/json_extensions.sh" | jq .
 
 # The version, then the semver string built from its fields.
 "$MATRIX/json_version.sh" | jq .
