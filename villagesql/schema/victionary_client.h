@@ -49,6 +49,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -328,9 +329,7 @@ class SystemTableMap {
 
   // Adds an entry to the committed entries, replacing one with the same key.
   // For the writer, on its own copy of the map.
-  void insert(const std::string &key_str, std::shared_ptr<EntryType> entry) {
-    m_committed[key_str] = std::move(entry);
-  }
+  void insert(std::shared_ptr<EntryType> entry) { put(std::move(entry)); }
 
   bool has_uncommitted(VictionarySessionRef session) const {
     const UncommittedList *list = uncommitted_list(session);
@@ -427,10 +426,11 @@ class SystemTableMap {
         case OperationType::UPDATE: {
           // For INSERT and UPDATE, add/replace entry in committed map
           assert(op.entry);
-          const std::string key = op.entry->key().str();
-          m_committed[key] = std::move(op.entry);
+          // The entry stays alive in the map, and with it the key it views.
+          const std::string_view key = op.entry->key().str();
+          put(std::move(op.entry));
           // For UPDATE with key change, also remove old key
-          const std::string old_key = op.key.str();
+          const std::string &old_key = op.key.str();
           if (op.op_type == OperationType::UPDATE && !old_key.empty() &&
               old_key != key) {
             m_committed.erase(old_key);
@@ -562,7 +562,9 @@ class SystemTableMap {
 
     // Walk staged ops in order; the most recent op per key wins. A nullptr
     // entry means the key is hidden (DELETE, or the old key of a rename).
-    std::map<std::string, const EntryType *> staged;
+    // The keys view the entries and keys of the session's operations and of
+    // this map, which outlive this call.
+    std::map<std::string_view, const EntryType *> staged;
     for (const PendingOperation<EntryType> &op : *list) {
       if (op.op_type == OperationType::UPDATE) {
         const std::string &old_key = op.key.str();
@@ -572,7 +574,7 @@ class SystemTableMap {
       if (in_range(k)) staged[k] = op.entry.get();
     }
 
-    std::map<std::string, const EntryType *> merged;
+    std::map<std::string_view, const EntryType *> merged;
     for (auto it = m_committed.lower_bound(prefix_str);
          it != m_committed.end() && it->first < upper; ++it) {
       merged[it->first] = it->second.get();
@@ -621,8 +623,10 @@ class SystemTableMap {
 
     // Walk uncommitted ops in order; the most recent op per key wins.
     // Records both the op type and the entry pointer (nullptr for delete).
-    std::unordered_map<std::string, OperationType> op_by_key;
-    std::unordered_map<std::string, const EntryType *> entry_by_key;
+    // The keys view the entries and keys of the session's operations, which
+    // outlive this call.
+    std::unordered_map<std::string_view, OperationType> op_by_key;
+    std::unordered_map<std::string_view, const EntryType *> entry_by_key;
     for (const PendingOperation<EntryType> &op : *list) {
       const std::string &k = op.entry ? op.entry->key().str() : op.key.str();
       op_by_key[k] = op.op_type;
@@ -678,10 +682,29 @@ class SystemTableMap {
 
  private:
   using EntryKeyType = typename EntryType::key_type;
-  using CommittedMap = std::map<std::string, std::shared_ptr<EntryType>>;
+  // Each key views the key string inside its own entry, so neither building
+  // nor copying the map copies key strings. That holds because an entry does
+  // not change once it is in the map, and is only replaced through put().
+  using CommittedMap = std::map<std::string_view, std::shared_ptr<EntryType>>;
   using UncommittedList = VictionarySession::UncommittedList<EntryType>;
 
   CommittedMap m_committed;
+
+  // Adds entry, replacing the one with the same key. The node of a replaced
+  // entry is re-keyed to view the new entry's key, since the old entry may be
+  // freed with it.
+  void put(std::shared_ptr<EntryType> entry) {
+    const std::string_view key = entry->key().str();
+    auto it = m_committed.find(key);
+    if (it == m_committed.end()) {
+      m_committed.emplace(key, std::move(entry));
+      return;
+    }
+    auto node = m_committed.extract(it);
+    node.key() = key;
+    node.mapped() = std::move(entry);
+    m_committed.insert(std::move(node));
+  }
 
   // The session's uncommitted operations on this map. nullptr when there is
   // no session or it has never marked a change; the list can also be empty.
