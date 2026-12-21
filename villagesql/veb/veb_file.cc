@@ -2310,7 +2310,7 @@ bool unload_vef_extension(const villagesql::services::DepopulateContext &ctx,
               "Keeping '%s' loaded until restart: some of its capabilities "
               "could not be released",
               registration.so_path.c_str());
-      return true;
+      return false;  // preserve old expectation
     }
   }
 
