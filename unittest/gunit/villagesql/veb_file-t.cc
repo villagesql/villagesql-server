@@ -582,8 +582,6 @@ TEST(CheckExtensionVersionTest, RejectsSixtyFiveCharacters) {
   EXPECT_NE(error.find("exceeds maximum length"), std::string::npos);
 }
 
-// None of these may become a path component that leaves veb_dir or names a
-// hidden or special directory.
 // The length is in bytes, but the characters are checked first, so a long
 // non-ASCII version gets the right reason.
 TEST(CheckExtensionVersionTest, RejectsLongNonAsciiAsInvalidCharacter) {
@@ -594,6 +592,8 @@ TEST(CheckExtensionVersionTest, RejectsLongNonAsciiAsInvalidCharacter) {
   EXPECT_NE(error.find("invalid character"), std::string::npos) << error;
 }
 
+// None of these may become a path component that leaves veb_dir or names a
+// hidden or special directory.
 TEST(CheckExtensionVersionTest, RejectsPathLikeVersions) {
   std::string error;
   for (const char *version : {".", "..", "../x", "x/..", "1.0/../x", "1.0\\x",
