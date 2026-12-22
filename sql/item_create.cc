@@ -87,6 +87,7 @@
 #include "sql_string.h"
 #include "tztime.h"  // convert_time_zone_displacement
 #include "villagesql/system_views/custom_column_type.h"
+#include "villagesql/system_views/custom_index_property.h"
 
 /**
   @addtogroup GROUP_PARSER

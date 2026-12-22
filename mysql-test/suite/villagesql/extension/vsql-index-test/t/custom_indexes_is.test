@@ -3,13 +3,13 @@
 # CUSTOM_INDEX_COLUMNS
 # EXTENSION_INDEX_TYPES
 # EXTENSION_INDEX_PROFILES
+# EXTENSION_INDEX_PROFILE_FUNCTIONS
 #
 # TODO(villagesql-indexing): Remove have_debug.inc and the debug flag below once
 # custom index execution is fully implemented and the guard in
 # PT_custom_index_type::do_contextualize() is removed.
 --source include/have_debug.inc
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 INSTALL EXTENSION vsql_ext_index_test;
 SET SESSION debug='+d,villagesql_custom_index_proceed';
@@ -37,14 +37,18 @@ CREATE TABLE t2 (
 );
 
 --echo # --- CUSTOM_INDEXES: one row per custom index, across both extensions ---
---replace_column 8 # 9 #
+# Both test index types declare HAS_COLUMN_REF and REF_LOOKUP, so every index
+# here has a mapping index. Its location varies between runs, so only its
+# presence is shown. custom_indexes_is_no_mapping covers an index without one.
 SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME,
        INDEX_TYPE_EXTENSION_NAME, INDEX_TYPE_NAME,
        INDEX_TYPE_PARAMETERS, STORAGE_REF,
-       MAPPING_INDEX_SPACE, MAPPING_INDEX_PAGE_NO
+       MAPPING_INDEX_SPACE IS NOT NULL AS has_mapping_space,
+       MAPPING_INDEX_ROOT_PAGE IS NOT NULL AS has_mapping_root
 FROM INFORMATION_SCHEMA.CUSTOM_INDEXES
 WHERE TABLE_SCHEMA = 'test'
 ORDER BY TABLE_NAME, INDEX_NAME;
+
 
 --echo # --- CUSTOM_INDEX_COLUMNS: one row per key column, reached via INDEX_ID ---
 # idx_multi spans (d, e) and so yields two rows.
@@ -112,7 +116,7 @@ ORDER BY PROFILE_EXTENSION_NAME, PROFILE_NAME;
 --echo # --- EXTENSION_INDEX_PROFILE_FUNCTIONS: SQL functions each profile ---
 --echo #     registers --
 SELECT * FROM INFORMATION_SCHEMA.EXTENSION_INDEX_PROFILE_FUNCTIONS
-ORDER BY PROFILE_EXTENSION_NAME, PROFILE_NAME, FUNCTION_NAME;
+ORDER BY PROFILE_EXTENSION_NAME, PROFILE_NAME, FUNCTION_ID;
 
 --echo # --- Reaching from an index to the SQL functions it exposes ---
 # Chains CUSTOM_INDEX_COLUMNS -> EXTENSION_INDEX_PROFILE_FUNCTIONS so a
@@ -235,6 +239,3 @@ SELECT COUNT(*) AS profiles_after_uninstall
 FROM INFORMATION_SCHEMA.EXTENSION_INDEX_PROFILES;
 SELECT COUNT(*) AS profile_functions_after_uninstall
 FROM INFORMATION_SCHEMA.EXTENSION_INDEX_PROFILE_FUNCTIONS;
-
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 SET SESSION debug='+d,villagesql_custom_index_proceed';
 CREATE DATABASE MixedDb;
@@ -49,5 +48,3 @@ MixedDb	mixedtab	MixedIdx2
 DROP DATABASE MixedDb;
 SET SESSION debug='-d,villagesql_custom_index_proceed';
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

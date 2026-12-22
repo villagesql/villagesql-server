@@ -74,10 +74,10 @@ int fill_extension_index_profiles(THD *thd, Table_ref *tables, Item *) {
 
   villagesql::VictionaryClient &vclient =
       villagesql::VictionaryClient::instance();
-  auto lock = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
 
   for (const villagesql::IndexProfileDescriptor *desc :
-       vclient.index_profile_descriptors().get_all_committed()) {
+       guard.index_profile_descriptors().get_all_committed()) {
     restore_record(table, s->default_values);
 
     store_str(table->field[FIELD_PROFILE_EXTENSION_NAME],

@@ -1,0 +1,35 @@
+Creating extension no_mapping_index using SDK...
+Created no_mapping_index.veb
+INSTALL EXTENSION no_mapping_index;
+SET SESSION debug='+d,villagesql_custom_index_proceed';
+# --- The index type declares only HAS_ROW_REF ---
+SELECT INDEX_TYPE_NAME, HAS_COLUMN_REF, HAS_ROW_REF, SUPPORTS_REF_LOOKUP
+FROM INFORMATION_SCHEMA.EXTENSION_INDEX_TYPES
+WHERE INDEX_TYPE_EXTENSION_NAME = 'no_mapping_index';
+INDEX_TYPE_NAME	HAS_COLUMN_REF	HAS_ROW_REF	SUPPORTS_REF_LOOKUP
+NO_MAPPING_INDEX	NO	YES	NO
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v no_mapping_type,
+INDEX idx_v (v) USING EXTENDED(no_mapping_index)
+);
+# --- Both mapping index columns are NULL ---
+SELECT TABLE_NAME, INDEX_NAME, INDEX_TYPE_NAME, STORAGE_REF,
+MAPPING_INDEX_SPACE, MAPPING_INDEX_ROOT_PAGE
+FROM INFORMATION_SCHEMA.CUSTOM_INDEXES
+WHERE TABLE_SCHEMA = 'test';
+TABLE_NAME	INDEX_NAME	INDEX_TYPE_NAME	STORAGE_REF	MAPPING_INDEX_SPACE	MAPPING_INDEX_ROOT_PAGE
+t	idx_v	no_mapping_index	0	NULL	NULL
+# --- DML on the index runs without a mapping index ---
+INSERT INTO t VALUES (1, 'a'), (2, 'b');
+DELETE FROM t WHERE id = 1;
+SELECT id FROM t ORDER BY id;
+id
+2
+DROP TABLE t;
+SELECT COUNT(*) AS rows_after_drop FROM INFORMATION_SCHEMA.CUSTOM_INDEXES
+WHERE TABLE_SCHEMA = 'test';
+rows_after_drop
+0
+SET SESSION debug='-d,villagesql_custom_index_proceed';
+UNINSTALL EXTENSION no_mapping_index;

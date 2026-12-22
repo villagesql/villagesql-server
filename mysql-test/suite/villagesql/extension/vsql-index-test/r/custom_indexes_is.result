@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 INSTALL EXTENSION vsql_ext_index_test;
 SET SESSION debug='+d,villagesql_custom_index_proceed';
@@ -26,15 +25,16 @@ INDEX idx_plain2  (plain)
 SELECT TABLE_SCHEMA, TABLE_NAME, INDEX_NAME,
 INDEX_TYPE_EXTENSION_NAME, INDEX_TYPE_NAME,
 INDEX_TYPE_PARAMETERS, STORAGE_REF,
-MAPPING_INDEX_SPACE, MAPPING_INDEX_PAGE_NO
+MAPPING_INDEX_SPACE IS NOT NULL AS has_mapping_space,
+MAPPING_INDEX_ROOT_PAGE IS NOT NULL AS has_mapping_root
 FROM INFORMATION_SCHEMA.CUSTOM_INDEXES
 WHERE TABLE_SCHEMA = 'test'
 ORDER BY TABLE_NAME, INDEX_NAME;
-TABLE_SCHEMA	TABLE_NAME	INDEX_NAME	INDEX_TYPE_EXTENSION_NAME	INDEX_TYPE_NAME	INDEX_TYPE_PARAMETERS	STORAGE_REF	MAPPING_INDEX_SPACE	MAPPING_INDEX_PAGE_NO
-test	t	idx_ext	vsql_index_test	dummy_index_hnsw	{"M": "16", "ef_construction": "200"}	0	#	#
-test	t	idx_multi	vsql_index_test	dummy_index_hnsw	{}	0	#	#
-test	t2	idx_t2_ext	vsql_ext_index_test	ext_index	{}	0	#	#
-test	t2	idx_t2_hnsw	vsql_index_test	dummy_index_hnsw	{}	0	#	#
+TABLE_SCHEMA	TABLE_NAME	INDEX_NAME	INDEX_TYPE_EXTENSION_NAME	INDEX_TYPE_NAME	INDEX_TYPE_PARAMETERS	STORAGE_REF	has_mapping_space	has_mapping_root
+test	t	idx_ext	vsql_index_test	dummy_index_hnsw	{"M": "16", "ef_construction": "200"}	0	1	1
+test	t	idx_multi	vsql_index_test	dummy_index_hnsw	{}	0	1	1
+test	t2	idx_t2_ext	vsql_ext_index_test	ext_index	{}	0	1	1
+test	t2	idx_t2_hnsw	vsql_index_test	dummy_index_hnsw	{}	0	1	1
 # --- CUSTOM_INDEX_COLUMNS: one row per key column, reached via INDEX_ID ---
 SELECT i.TABLE_SCHEMA, i.TABLE_NAME, i.INDEX_NAME, i.INDEX_TYPE_NAME,
 c.SEQ_IN_INDEX, c.COLUMN_NAME,
@@ -112,12 +112,12 @@ vsql_index_test	dummy_profile_hnsw_none	vsql_index_test	dummy_type_vector	vsql_i
 # --- EXTENSION_INDEX_PROFILE_FUNCTIONS: SQL functions each profile ---
 #     registers --
 SELECT * FROM INFORMATION_SCHEMA.EXTENSION_INDEX_PROFILE_FUNCTIONS
-ORDER BY PROFILE_EXTENSION_NAME, PROFILE_NAME, FUNCTION_NAME;
-PROFILE_EXTENSION_NAME	PROFILE_NAME	FUNCTION_NAME
-vsql_ext_index_test	ext_index_default	ext_index_fn
-vsql_index_test	dummy_profile_hnsw_desc	dummy_l2_distance
-vsql_index_test	dummy_profile_hnsw_l2	dummy_l2_distance
-vsql_index_test	dummy_profile_hnsw_none	dummy_l2_distance
+ORDER BY PROFILE_EXTENSION_NAME, PROFILE_NAME, FUNCTION_ID;
+PROFILE_EXTENSION_NAME	PROFILE_NAME	FUNCTION_ID	FUNCTION_NAME
+vsql_ext_index_test	ext_index_default	1	ext_index_fn
+vsql_index_test	dummy_profile_hnsw_desc	1	dummy_l2_distance
+vsql_index_test	dummy_profile_hnsw_l2	1	dummy_l2_distance
+vsql_index_test	dummy_profile_hnsw_none	1	dummy_l2_distance
 # --- Reaching from an index to the SQL functions it exposes ---
 SELECT i.INDEX_NAME, c.COLUMN_NAME, c.PROFILE_NAME, pf.FUNCTION_NAME
 FROM INFORMATION_SCHEMA.CUSTOM_INDEXES i
@@ -283,5 +283,3 @@ SELECT COUNT(*) AS profile_functions_after_uninstall
 FROM INFORMATION_SCHEMA.EXTENSION_INDEX_PROFILE_FUNCTIONS;
 profile_functions_after_uninstall
 0
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -354,7 +354,7 @@ CREATE OR REPLACE DEFINER=`mysql.infoschema`@`localhost` VIEW information_schema
   vci.index_type_parameters AS INDEX_TYPE_PARAMETERS,
   INTERNAL_GET_CUSTOM_INDEX_PROPERTY(idx.se_private_data, 'village_store') AS STORAGE_REF,
   INTERNAL_GET_CUSTOM_INDEX_PROPERTY(idx.se_private_data, 'space_id') AS MAPPING_INDEX_SPACE,
-  INTERNAL_GET_CUSTOM_INDEX_PROPERTY(idx.se_private_data, 'root') AS MAPPING_INDEX_PAGE_NO FROM 
+  INTERNAL_GET_CUSTOM_INDEX_PROPERTY(idx.se_private_data, 'root') AS MAPPING_INDEX_ROOT_PAGE FROM 
   villagesql.custom_indexes vci
   JOIN mysql.schemata sch ON vci.db_name=CONVERT(sch.name USING utf8mb4) COLLATE utf8mb4_bin
   JOIN mysql.tables tbl ON tbl.schema_id = sch.id AND vci.table_name=CONVERT(tbl.name USING utf8mb4) COLLATE utf8mb4_bin
@@ -374,7 +374,7 @@ INSERT INTO I_S_check_table(t) VALUES ("CREATE OR REPLACE DEFINER=`mysql.infosch
   vci.index_type_parameters AS INDEX_TYPE_PARAMETERS,
   INTERNAL_GET_CUSTOM_INDEX_PROPERTY(idx.se_private_data, 'village_store') AS STORAGE_REF,
   INTERNAL_GET_CUSTOM_INDEX_PROPERTY(idx.se_private_data, 'space_id') AS MAPPING_INDEX_SPACE,
-  INTERNAL_GET_CUSTOM_INDEX_PROPERTY(idx.se_private_data, 'root') AS MAPPING_INDEX_PAGE_NO FROM 
+  INTERNAL_GET_CUSTOM_INDEX_PROPERTY(idx.se_private_data, 'root') AS MAPPING_INDEX_ROOT_PAGE FROM 
   villagesql.custom_indexes vci
   JOIN mysql.schemata sch ON vci.db_name=CONVERT(sch.name USING utf8mb4) COLLATE utf8mb4_bin
   JOIN mysql.tables tbl ON tbl.schema_id = sch.id AND vci.table_name=CONVERT(tbl.name USING utf8mb4) COLLATE utf8mb4_bin

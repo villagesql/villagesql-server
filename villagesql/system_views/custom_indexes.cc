@@ -50,25 +50,15 @@ Custom_indexes::Custom_indexes() {
   m_target_def.add_field(FIELD_INDEX_TYPE_PARAMETERS, "INDEX_TYPE_PARAMETERS",
                          "vci.index_type_parameters");
 
-  //   village_store -> STORAGE_REF: opaque uint64 the extension writes at
-  //     storage-allocation time. Zero means "no storage allocated yet";
-  //     non-zero is the extension-encoded reference.
-  //
-  //   space_id, root -> MAPPING_INDEX_SPACE, MAPPING_INDEX_PAGE_NO:
-  //     the InnoDB tablespace and stub root page InnoDB wrote at index
-  //     creation. Every custom index goes through InnoDB's DDL path, so
-  //     both are populated on every row. An extension built on InnoDB
-  //     storage reads from there;
-  //
-  // STORAGE_REF is written by the extension and is independent of the
-  // mapping pair, which InnoDB writes.
+  // STORAGE_REF: opaque uint64 reference to custom index storage.
   m_target_def.add_field(FIELD_STORAGE_REF, "STORAGE_REF",
                          "INTERNAL_GET_CUSTOM_INDEX_PROPERTY("
                          "idx.se_private_data, 'village_store')");
   m_target_def.add_field(FIELD_MAPPING_INDEX_SPACE, "MAPPING_INDEX_SPACE",
                          "INTERNAL_GET_CUSTOM_INDEX_PROPERTY("
                          "idx.se_private_data, 'space_id')");
-  m_target_def.add_field(FIELD_MAPPING_INDEX_PAGE_NO, "MAPPING_INDEX_PAGE_NO",
+  m_target_def.add_field(FIELD_MAPPING_INDEX_ROOT_PAGE,
+                         "MAPPING_INDEX_ROOT_PAGE",
                          "INTERNAL_GET_CUSTOM_INDEX_PROPERTY("
                          "idx.se_private_data, 'root')");
 
