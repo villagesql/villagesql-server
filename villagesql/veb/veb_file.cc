@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "my_config.h"
+#include "my_dbug.h"
 #include "my_dir.h"
 #include "my_sharedlib.h"
 #include "my_sys.h"
@@ -2034,6 +2035,14 @@ bool check_vef_registration(const vef_registration_t *registration,
   return false;
 }
 
+#ifndef NDEBUG
+namespace {
+// A ping slot tagged as no sub-struct, for the villagesql_slot_ping_bad_tag
+// debug hook in open_vef_extension().
+const vef_ping_service_t kMistaggedPing{{VEF_SLOT_TAG_NONE}, nullptr};
+}  // namespace
+#endif
+
 bool open_vef_extension(const std::string &so_path, vef_protocol_t max_protocol,
                         ExtensionRegistration &registration,
                         std::string &error_message) {
@@ -2083,6 +2092,13 @@ bool open_vef_extension(const std::string &so_path, vef_protocol_t max_protocol,
       .vef_version = {VSQL_MAJOR_VERSION, VSQL_MINOR_VERSION,
                       VSQL_PATCH_VERSION, nullptr},
       .ping = villagesql::services::ping_service()};
+
+  // Tests of the SDK's slot checks: a server that does not fill a slot, and a
+  // slot that points at the wrong sub-struct.
+  DBUG_EXECUTE_IF("villagesql_slot_ping_null",
+                  { register_arg.ping = nullptr; });
+  DBUG_EXECUTE_IF("villagesql_slot_ping_bad_tag",
+                  { register_arg.ping = &kMistaggedPing; });
 
   vef_registration_t *reg = vef_register(&register_arg);
   if (reg == nullptr) {

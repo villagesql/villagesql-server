@@ -22,6 +22,9 @@
 // uses exact sizes, so a new field must be recorded there.  See
 // abi_layout_check.h.
 
+#include <cstddef>
+#include <utility>
+
 #include <gtest/gtest.h>
 
 #include "villagesql/sdk/include/villagesql/abi/preview/ping.h"
@@ -40,6 +43,18 @@
 #undef ABI_EXACT_SIZES
 #define ABI_EXACT_SIZES 1
 #include "unittest/gunit/villagesql/abi_dev_layout.inc"
+
+// Every slot tag from VEF_SLOT_TAG_NONE to VEF_SLOT_TAG_LAST must be listed
+// with ABI_SLOT_TAG, so a renumbered tag is caught. Adding a tag moves
+// VEF_SLOT_TAG_LAST, and this fails until the new tag is listed.
+template <size_t... I>
+constexpr bool abi_all_slot_tags_listed(std::index_sequence<I...>) {
+  return (abi_slot_tag_listed<I> && ...);
+}
+static_assert(
+    abi_all_slot_tags_listed(std::make_index_sequence<VEF_SLOT_TAG_LAST + 1>{}),
+    "a slot tag is not listed: add ABI_SLOT_TAG for it to the "
+    "layout list of the protocol that adds it");
 
 namespace {
 

@@ -141,9 +141,9 @@ its diff as the reference for the full set of edit sites.
    `villagesql/veb/veb_file.cc`, which the parity check compares against) and
    the `reg.protocol` / `desc.protocol` the dev SDK registers
    (`detail/vef_register.h`) both use it. In the new `stable_sdk/v{M+1}`
-   snapshot, `VEF_PROTOCOL_CURRENT` is `VEF_PROTOCOL_{M+1}`. Also point
-   `VEF_PROTOCOL_UNRELEASED` at `VEF_PROTOCOL_{M+2}`, so the entries checked
-   with it stay dev.
+   snapshot, `VEF_PROTOCOL_CURRENT` is `VEF_PROTOCOL_{M+1}`.
+   `VEF_PROTOCOL_UNRELEASED` is defined as `VEF_PROTOCOL_CURRENT`, so the
+   entries checked with it move to `M+2` and stay dev.
 
    Then retarget every remaining use of `VEF_PROTOCOL_M` outside `stable_sdk/`
    and the enum to `VEF_PROTOCOL_{M+1}`. These name the version a feature was

@@ -241,16 +241,17 @@ typedef enum : unsigned int {
 #define VEF_PROTOCOL_CURRENT VEF_PROTOCOL_6
 
 // The protocol of an entry that is still in development at the next release.
-// It is always the current dev protocol, so the protocol roll carries such an
-// entry into the next dev protocol instead of releasing it. Write
-// `protocol >= VEF_PROTOCOL_UNRELEASED` for an unfinished entry, and the
+// It is the current dev protocol, so when the roll bumps VEF_PROTOCOL_CURRENT,
+// such an entry moves to the next dev protocol instead of being released. The
+// roll also leaves every entry checked with it out of the stable snapshot.
+// Write `protocol >= VEF_PROTOCOL_UNRELEASED` for an unfinished entry, and the
 // specific dev protocol (`protocol >= VEF_PROTOCOL_6`) for a ready one. Both
 // checks are equal on a dev build. They differ only at the roll.
 //
 // This relies on there being one dev protocol at a time: a roll retires the
 // old dev protocol, so any two binaries that load together at a dev protocol
 // were built with the same value here.
-#define VEF_PROTOCOL_UNRELEASED VEF_PROTOCOL_6
+#define VEF_PROTOCOL_UNRELEASED VEF_PROTOCOL_CURRENT
 
 // =============================================================================
 // PRACTICAL LIMITS
@@ -362,6 +363,10 @@ typedef struct {
 typedef enum : uint32_t {
   VEF_SLOT_TAG_NONE = 0,
   VEF_SLOT_TAG_PING_SERVICE = 1,
+
+  // The highest tag. Move it when adding one. The dev ABI check then requires
+  // the new tag to be listed in a layout list.
+  VEF_SLOT_TAG_LAST = VEF_SLOT_TAG_PING_SERVICE,
 } vef_slot_tag_t;
 
 // The protocol that added each feature's slots, or VEF_PROTOCOL_UNRELEASED

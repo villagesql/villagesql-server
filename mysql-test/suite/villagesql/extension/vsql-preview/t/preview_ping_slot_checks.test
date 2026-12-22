@@ -1,0 +1,30 @@
+# The SDK checks each service slot an extension requires before using it. A
+# debug hook makes the server hand vsql_preview_ping_test a bad ping slot, and
+# INSTALL EXTENSION must fail with the SDK's error:
+#   - a null slot, as from a server that does not provide the service
+#   - a slot whose tag names another sub-struct, as from a server built with a
+#     different dev layout
+# The SDK's third check, a server offering a protocol older than the slot's,
+# is not reachable here: the extension's minimum protocol is checked first.
+
+--source include/have_debug.inc
+
+call mtr.add_suppression("is not provided by this server");
+call mtr.add_suppression("the server's service has tag");
+
+--echo # A null ping slot
+SET GLOBAL debug = '+d,villagesql_slot_ping_null';
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION vsql_preview_ping_test;
+SET GLOBAL debug = '-d,villagesql_slot_ping_null';
+
+--echo # A ping slot with the wrong tag
+SET GLOBAL debug = '+d,villagesql_slot_ping_bad_tag';
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION vsql_preview_ping_test;
+SET GLOBAL debug = '-d,villagesql_slot_ping_bad_tag';
+
+--echo # Neither left anything behind, so the extension installs and works
+INSTALL EXTENSION vsql_preview_ping_test;
+SELECT vsql_preview_ping_test.ping() > 0 AS pinged;
+UNINSTALL EXTENSION vsql_preview_ping_test;

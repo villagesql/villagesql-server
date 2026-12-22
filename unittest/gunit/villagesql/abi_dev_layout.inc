@@ -53,8 +53,8 @@ ABI_SIZE(vef_registration_t, 120);
 // so its size is fixed.
 ABI_SIZE_FIXED(vef_slot_header_t, 4);
 ABI_FIELD(vef_slot_header_t, tag, 0);
-ABI_VALUE(VEF_SLOT_TAG_NONE, 0);
-ABI_VALUE(VEF_SLOT_TAG_PING_SERVICE, 1);
+ABI_SLOT_TAG(VEF_SLOT_TAG_NONE, 0);
+ABI_SLOT_TAG(VEF_SLOT_TAG_PING_SERVICE, 1);
 
 // Slot sub-structs, from the feature headers.
 ABI_SIZE(vef_ping_service_t, 16);
