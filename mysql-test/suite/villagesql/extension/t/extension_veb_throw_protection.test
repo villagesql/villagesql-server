@@ -1,5 +1,5 @@
-# Test aggregate VDF registration validation
-# Verifies that extensions with mismatched clear/accumulate callbacks are rejected.
+# Validate throw protection for register, unregister, on_init, and on_dinit
+# Also test throw protection for regiser/unregister execute() API calls
 
 # Setup VEB directory for testing
 --let $veb_dir = $MYSQLTEST_VARDIR/veb
@@ -97,5 +97,9 @@ INSTALL EXTENSION throw_during_extension_uninstall;
 SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_uninstall';
 
 --error ER_STD_INVALID_ARGUMENT
+UNINSTALL EXTENSION throw_during_extension_uninstall;
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_uninstall';
+
+--echo Second time succeeds, allowing proper cleanup
 UNINSTALL EXTENSION throw_during_extension_uninstall;
 SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_uninstall';

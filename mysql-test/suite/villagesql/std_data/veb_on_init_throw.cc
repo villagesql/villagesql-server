@@ -16,8 +16,7 @@
 
 // Test try/catch protection within veb_file.cc
 //
-// Uses VEF_GENERATE_REGISTRATION to insert throw within register
-// and unregister related functions
+// Uses VEF_GENERATE_REGISTRATION to insert throw within on_init function
 
 #include <villagesql/vsql.h>
 #include <stdexcept>

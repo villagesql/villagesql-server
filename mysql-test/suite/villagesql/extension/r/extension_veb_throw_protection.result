@@ -62,3 +62,8 @@ ERROR HY000: Invalid argument error: Sql_cmd_uninstall_extension throw in functi
 SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_uninstall';
 COUNT(*)
 1
+Second time succeeds, allowing proper cleanup
+UNINSTALL EXTENSION throw_during_extension_uninstall;
+SELECT COUNT(*) FROM INFORMATION_SCHEMA.EXTENSIONS WHERE EXTENSION_NAME = 'throw_during_extension_uninstall';
+COUNT(*)
+0

@@ -972,7 +972,10 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
   std::string extension_name(m_name.str, m_name.length);
   try {
 #ifndef NDEBUG
-    if (0 == extension_name.compare("throw_during_extension_uninstall")) {
+    static bool thrown{false};
+    if (!thrown &&
+        0 == extension_name.compare("throw_during_extension_uninstall")) {
+      thrown = true;
       throw std::invalid_argument("Sql_cmd_uninstall_extension throw");
     }
 #endif
