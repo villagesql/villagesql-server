@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 
 #include <villagesql/detail/capability_traits.h>
@@ -112,8 +113,10 @@ struct ExtensionBuilder {
     auto new_caps =
         std::tuple_cat(required_capabilities_, std::make_tuple(&cap));
     return ExtensionBuilder<FuncTuple, TypeTuple, decltype(new_caps), InitFn,
-                            DeinitFn>{funcs_, types_, new_caps,
-                                      require_atleast_min(VEF_PROTOCOL_3)};
+                            DeinitFn>{
+        funcs_, types_, new_caps,
+        require_atleast_min(::vsql::detail::capability_min_protocol<
+                            std::remove_cv_t<Capability>>())};
   }
 
   // Registers a function to run once at extension load (every server startup

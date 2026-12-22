@@ -1,0 +1,7 @@
+{
+  "name": "vsql_preview_ping_v5_test",
+  "version": "0.0.1",
+  "description": "VillageSQL test extension for the preview capability registry, built against the v5 SDK snapshot",
+  "author": "VillageSQL Community",
+  "license": "GPL-2.0"
+}

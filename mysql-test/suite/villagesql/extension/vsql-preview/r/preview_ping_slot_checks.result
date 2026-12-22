@@ -1,0 +1,18 @@
+call mtr.add_suppression("is not provided by this server");
+call mtr.add_suppression("the server's service has tag");
+# A null ping slot
+SET GLOBAL debug = '+d,villagesql_slot_ping_null';
+INSTALL EXTENSION vsql_preview_ping_test;
+ERROR HY000: Failed to load VEF extension 'vsql_preview_ping_test': vef_register returned an error: capability 'vsql::preview_ping::PingCapability' is not provided by this server
+SET GLOBAL debug = '-d,villagesql_slot_ping_null';
+# A ping slot with the wrong tag
+SET GLOBAL debug = '+d,villagesql_slot_ping_bad_tag';
+INSTALL EXTENSION vsql_preview_ping_test;
+ERROR HY000: Failed to load VEF extension 'vsql_preview_ping_test': vef_register returned an error: capability 'vsql::preview_ping::PingCapability': the server's service has tag 0, expected 1. The extension may have been built against a different dev layout
+SET GLOBAL debug = '-d,villagesql_slot_ping_bad_tag';
+# Neither left anything behind, so the extension installs and works
+INSTALL EXTENSION vsql_preview_ping_test;
+SELECT vsql_preview_ping_test.ping() > 0 AS pinged;
+pinged
+1
+UNINSTALL EXTENSION vsql_preview_ping_test;

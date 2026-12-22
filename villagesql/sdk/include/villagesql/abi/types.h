@@ -240,6 +240,19 @@ typedef enum : unsigned int {
 // value of the version that added it.
 #define VEF_PROTOCOL_CURRENT VEF_PROTOCOL_6
 
+// The protocol of an entry that is still in development at the next release.
+// It is the current dev protocol, so when the roll bumps VEF_PROTOCOL_CURRENT,
+// such an entry moves to the next dev protocol instead of being released. The
+// roll also leaves every entry checked with it out of the stable snapshot.
+// Write `protocol >= VEF_PROTOCOL_UNRELEASED` for an unfinished entry, and the
+// specific dev protocol (`protocol >= VEF_PROTOCOL_6`) for a ready one. Both
+// checks are equal on a dev build. They differ only at the roll.
+//
+// This relies on there being one dev protocol at a time: a roll retires the
+// old dev protocol, so any two binaries that load together at a dev protocol
+// were built with the same value here.
+#define VEF_PROTOCOL_UNRELEASED VEF_PROTOCOL_CURRENT
+
 // =============================================================================
 // PRACTICAL LIMITS
 // =============================================================================
@@ -315,12 +328,73 @@ typedef struct {
   // We foresee adding logger or distributed trace information in this context
 } vef_context_t;
 
+// =============================================================================
+// SLOTS
+// =============================================================================
+//
+// A slot is one pointer field, appended to vef_register_arg_t or
+// vef_registration_t like any other entry and guarded by a protocol check. It
+// points to a feature's sub-struct, which starts with vef_slot_header_t.
+//
+// - A service slot is in vef_register_arg_t. The server fills it with the
+//   feature's vtable, and the SDK hands that vtable to the extension's wrapper
+//   at the end of a successful vef_register().
+// - A request slot is in vef_registration_t. The extension fills it with what
+//   it asks the server to act on at load (for example the variables it
+//   declares), and the server undoes that at unload. nullptr means the
+//   extension did not ask.
+//
+// Slots follow the same protocol rule as every other field. The slot field is
+// read only when the parent struct's protocol is at least the feature's slot
+// protocol. The sub-struct is built together with its parent, so it has the
+// parent's layout: a field appended to it later carries its own
+// `protocol >= ...` comment, and is read only when the parent's protocol
+// (vef_registration_t.protocol for a request, vef_register_arg_t.protocol for a
+// service) is at least that.
+//
+// The header adds only a tag, which identifies the target of the pointer. A
+// protocol number cannot do that, and a dev change can rewire a slot.
+
+// Identifies a sub-struct. Each sub-struct type has its own value, assigned
+// once and never reused. A dev extension built with a different SDK can
+// disagree with the server about which sub-struct a slot points to, and a
+// wiring bug can point a slot at the wrong one. Either then fails the check
+// instead of being misread.
+typedef enum : uint32_t {
+  VEF_SLOT_TAG_NONE = 0,
+  VEF_SLOT_TAG_PING_SERVICE = 1,
+
+  // The highest tag. Move it when adding one. The dev ABI check then requires
+  // the new tag to be listed in a layout list.
+  VEF_SLOT_TAG_LAST = VEF_SLOT_TAG_PING_SERVICE,
+} vef_slot_tag_t;
+
+// The protocol that added each feature's slots, or VEF_PROTOCOL_UNRELEASED
+// while the feature is unreleased. Promoting a feature changes only its line
+// here. Its slot fields and the minimum protocol to use them follow it, so this
+// list shows where every slot feature landed.
+#define VEF_PING_SLOT_PROTOCOL VEF_PROTOCOL_UNRELEASED
+
+// First member of every sub-struct a slot points to.
+typedef struct {
+  vef_slot_tag_t tag;
+} vef_slot_header_t;
+
+// Sub-structs are defined in their feature headers.
+struct vef_ping_service_t;
+
 typedef struct {
   // protocol >= VEF_PROTOCOL_1
   vef_protocol_t protocol;
 
   vef_version_t mysql_version;
   vef_version_t vef_version;
+
+  // Service slots. The server fills each one it supports. The memory they point
+  // to is owned by the server and lives until the extension is unloaded.
+
+  // protocol >= VEF_PING_SLOT_PROTOCOL
+  const struct vef_ping_service_t *ping;
 } vef_register_arg_t;
 
 typedef struct {
