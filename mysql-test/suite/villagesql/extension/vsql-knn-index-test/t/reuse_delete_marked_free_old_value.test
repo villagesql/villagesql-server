@@ -1,0 +1,96 @@
+# KNN-44: an insert that reuses a delete-marked record must make purge free the
+# old column store value (vsql_knn_index_test, KVECTOR, no index).
+#
+# A transaction deletes a row and inserts the same primary key again. The insert
+# reuses the delete-marked clustered record
+# (row_ins_clust_index_entry_by_modify). The update it builds must be flagged as
+# changing an extended column. If it is not, the undo record has no
+# TRX_UNDO_UPD_EXTERN, purge skips it, and the old value is never freed: each
+# round leaks one column store page.
+#
+# Two batches of rounds run with purge stopped, and purge runs after each. The
+# first batch grows the tablespace. The second batch must reuse the pages that
+# purge freed after the first, so the tablespace must not grow again.
+#
+# The test runs twice. In the first run a round is one transaction, which hits
+# the bug. The second run is the control: a round is two transactions, DELETE
+# and then INSERT. Purge parses the first record of an undo log whatever its
+# flags, so the control must not grow the tablespace even without the fix.
+#
+# The test reaches the case only if the column store reuses freed pages.
+
+--source include/have_debug.inc
+
+--let $rounds = 500
+
+INSTALL EXTENSION vsql_knn_index_test;
+
+--let $control = 0
+while ($control < 2) {
+  --echo #
+  --echo # Delete and insert in one transaction: 0, in two transactions: 1. Now $control
+  --echo #
+  CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+  INSERT INTO t VALUES (1, '[1,0,0,0]');
+  --source include/villagesql/wait_innodb_history_purged.inc
+
+  --echo # Batch 1: $rounds rounds of DELETE and INSERT of the same key, purge stopped
+  SET GLOBAL innodb_purge_stop_now = ON;
+  --disable_query_log
+  --let $i = 0
+  while ($i < $rounds) {
+    if ($control) {
+      DELETE FROM t WHERE id = 1;
+      INSERT INTO t VALUES (1, '[2,0,0,0]');
+    }
+    if (!$control) {
+      START TRANSACTION;
+      DELETE FROM t WHERE id = 1;
+      INSERT INTO t VALUES (1, '[2,0,0,0]');
+      COMMIT;
+    }
+    --inc $i
+  }
+  --enable_query_log
+
+  --echo # Purge frees the old values
+  SET GLOBAL innodb_purge_run_now = ON;
+  --source include/villagesql/wait_innodb_history_purged.inc
+  --let $size1 = `SELECT FILE_SIZE DIV @@innodb_page_size FROM information_schema.INNODB_TABLESPACES WHERE NAME = 'test/t'`
+
+  --echo # Batch 2: the same, which must reuse the freed pages
+  SET GLOBAL innodb_purge_stop_now = ON;
+  --disable_query_log
+  --let $i = 0
+  while ($i < $rounds) {
+    if ($control) {
+      DELETE FROM t WHERE id = 1;
+      INSERT INTO t VALUES (1, '[1,0,0,0]');
+    }
+    if (!$control) {
+      START TRANSACTION;
+      DELETE FROM t WHERE id = 1;
+      INSERT INTO t VALUES (1, '[1,0,0,0]');
+      COMMIT;
+    }
+    --inc $i
+  }
+  --enable_query_log
+
+  SET GLOBAL innodb_purge_run_now = ON;
+  --source include/villagesql/wait_innodb_history_purged.inc
+  --let $size2 = `SELECT FILE_SIZE DIV @@innodb_page_size FROM information_schema.INNODB_TABLESPACES WHERE NAME = 'test/t'`
+
+  --echo # no_growth is 1 if the tablespace did not grow in batch 2
+  --disable_query_log
+  --eval SELECT $size2 <= $size1 AS no_growth
+  --enable_query_log
+
+  SELECT COUNT(*) AS n FROM t;
+  CHECK TABLE t;
+
+  DROP TABLE t;
+  --inc $control
+}
+
+UNINSTALL EXTENSION vsql_knn_index_test;

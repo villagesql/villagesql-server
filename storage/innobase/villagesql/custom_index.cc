@@ -43,6 +43,7 @@
 #include "storage/innobase/include/dict0mem.h"
 #include "storage/innobase/include/ha_prototypes.h"
 #include "storage/innobase/include/lock0lock.h"
+#include "storage/innobase/include/log0buf.h"
 #include "storage/innobase/include/log0chkp.h"
 #include "storage/innobase/include/mach0data.h"
 #include "storage/innobase/include/mem0mem.h"
@@ -1092,6 +1093,12 @@ dberr_t Custom_index::insert(dict_index_t *index, trx_id_t trx_id,
     return DB_VILLAGESQL_ERROR;
   }
 
+  // Crash with the extension entry durable but no mapping B-tree record.
+  DBUG_EXECUTE_IF("villagesql_crash_after_custom_index_insert", {
+    log_buffer_flush_to_disk();
+    DBUG_SUICIDE();
+  });
+
   // TODO(villagesql-indexing): Make the custom index insert and mapping B-tree
   // insert atomic. A crash between them would leave a stale entry in the
   // custom index.
@@ -1361,7 +1368,12 @@ static void lookup_key_ref(dict_index_t *index, const dtuple_t *entry,
         break;
       }
     }
-    if (*found) *key_ref = read_key_ref(index, rec, offsets);
+    // Only an index with an entry reference stores it in the mapping record.
+    if (*found) {
+      *key_ref = Custom_index::needs_mapping_key(index)
+                     ? read_key_ref(index, rec, offsets)
+                     : Custom_index::EMPTY_KEY_REF;
+    }
     if (heap != nullptr) mem_heap_free(heap);
   }
   pcur.close();
@@ -1467,7 +1479,7 @@ dberr_t Custom_index::purge(dict_index_t *index, purge_node_t *node,
   }
 
   KeyRef key_ref = EMPTY_KEY_REF;
-  if (needs_mapping_key(index)) {
+  if (index->has_mapping_btree()) {
     // No matching mapping record means the entry was already purged, or the
     // record belongs to another entry. Either way the mapping B-tree record
     // must not be purged. No page latch of the mapping B-tree is held after
@@ -1562,7 +1574,7 @@ dberr_t Custom_index::rollback(dict_index_t *index, trx_id_t trx_id,
   }
 
   KeyRef key_ref = EMPTY_KEY_REF;
-  if (needs_mapping_key(index)) {
+  if (index->has_mapping_btree()) {
     bool found = false;
     bool delete_marked = false;
     lookup_key_ref(index, entry, &key_ref, &found, &delete_marked);

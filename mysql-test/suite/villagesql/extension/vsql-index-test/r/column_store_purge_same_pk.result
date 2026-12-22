@@ -2,6 +2,7 @@ INSTALL EXTENSION vsql_storage_test;
 #
 # Insert committed: 0, rolled back: 1. Now 0
 #
+SET @base = vsql_storage_test.stored_int_live_values();
 CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
 ENGINE=InnoDB;
 INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
@@ -40,10 +41,15 @@ id	n
 CHECK TABLE t1;
 Table	Op	Msg_type	Msg_text
 test.t1	check	status	OK
+# The column store holds one value per row
+SELECT vsql_storage_test.stored_int_live_values() - @base AS live_values;
+live_values
+3
 DROP TABLE t1;
 #
 # Insert committed: 0, rolled back: 1. Now 1
 #
+SET @base = vsql_storage_test.stored_int_live_values();
 CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
 ENGINE=InnoDB;
 INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
@@ -79,11 +85,16 @@ id	n
 CHECK TABLE t1;
 Table	Op	Msg_type	Msg_text
 test.t1	check	status	OK
+# The column store holds one value per row
+SELECT vsql_storage_test.stored_int_live_values() - @base AS live_values;
+live_values
+2
 DROP TABLE t1;
 #
 # Rollback of an insert that reused a delete marked record. Purge removes
 # the record before the rollback frees its values.
 #
+SET @base = vsql_storage_test.stored_int_live_values();
 CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
 ENGINE=InnoDB;
 INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
@@ -123,5 +134,9 @@ id	n
 CHECK TABLE t1;
 Table	Op	Msg_type	Msg_text
 test.t1	check	status	OK
+# The column store holds one value per row
+SELECT vsql_storage_test.stored_int_live_values() - @base AS live_values;
+live_values
+2
 DROP TABLE t1;
 UNINSTALL EXTENSION vsql_storage_test;

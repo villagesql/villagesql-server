@@ -1,0 +1,43 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR
+);
+INSERT INTO t (id, v) VALUES
+(1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[3,0,0,0]'), (4, '[4,0,0,0]'),
+(5, '[5,0,0,0]'), (7, '[7,0,0,0]'), (8, '[8,0,0,0]'), (9, '[9,0,0,0]'),
+(10, '[10,0,0,0]');
+# con_insert: park the insert of row 6 before its column store write
+SET DEBUG_SYNC = 'villagesql_ins_clust_before_column_insert SIGNAL written WAIT_FOR go';
+INSERT INTO t (id, v) VALUES (6, '[6,0,0,0]');
+SET DEBUG_SYNC = 'now WAIT_FOR written';
+# Scan the table at READ UNCOMMITTED
+SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+SELECT id, KVECTOR::to_string(v) FROM t;
+id	KVECTOR::to_string(v)
+1	[1,0,0,0]
+2	[2,0,0,0]
+3	[3,0,0,0]
+4	[4,0,0,0]
+5	[5,0,0,0]
+7	[7,0,0,0]
+8	[8,0,0,0]
+9	[9,0,0,0]
+10	[10,0,0,0]
+SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+SET DEBUG_SYNC = 'now SIGNAL go';
+SET DEBUG_SYNC = 'RESET';
+SELECT id FROM t ORDER BY id;
+id
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;

@@ -16,6 +16,7 @@ while ($rollback < 2) {
   --echo #
   --echo # Insert committed: 0, rolled back: 1. Now $rollback
   --echo #
+  SET @base = vsql_storage_test.stored_int_live_values();
   CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
     ENGINE=InnoDB;
   INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
@@ -53,6 +54,10 @@ while ($rollback < 2) {
   SELECT id, n FROM t1 ORDER BY id;
   CHECK TABLE t1;
 
+  --echo # The column store holds one value per row
+  --source include/wait_innodb_all_purged.inc
+  SELECT vsql_storage_test.stored_int_live_values() - @base AS live_values;
+
   DROP TABLE t1;
   --inc $rollback
 }
@@ -61,6 +66,7 @@ while ($rollback < 2) {
 --echo # Rollback of an insert that reused a delete marked record. Purge removes
 --echo # the record before the rollback frees its values.
 --echo #
+SET @base = vsql_storage_test.stored_int_live_values();
 CREATE TABLE t1 (id INT PRIMARY KEY, g INT, n STORED_INT, KEY k_g (g))
   ENGINE=InnoDB;
 INSERT INTO t1 VALUES (1, 10, '111'), (2, 20, '222'), (3, 30, '333');
@@ -106,6 +112,10 @@ SELECT id, g FROM t1 FORCE INDEX (k_g) ORDER BY g;
 UPDATE t1 SET n = '999';
 SELECT id, n FROM t1 ORDER BY id;
 CHECK TABLE t1;
+
+--echo # The column store holds one value per row
+--source include/wait_innodb_all_purged.inc
+SELECT vsql_storage_test.stored_int_live_values() - @base AS live_values;
 
 DROP TABLE t1;
 

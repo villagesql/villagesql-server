@@ -880,6 +880,8 @@ upd_t *row_upd_build_difference_binary(dict_index_t *index,
     ut_ad(rec_offs_validate(rec, index, offsets));
   }
 
+  update->update_extended = false;
+
   for (i = 0; i < n_fld; i++) {
     data = rec_get_nth_field_instant(rec, offsets, i, index, &len);
 
@@ -911,6 +913,11 @@ upd_t *row_upd_build_difference_binary(dict_index_t *index,
       }
 #endif
       upd_field_set_field_no(upd_field, i, index);
+
+      // VillageSQL: Flag an update of a column stored by an extension.
+      if (index->get_field(i)->col->stored_by_extn()) {
+        update->update_extended = true;
+      }
 
       n_diff++;
     }

@@ -1,0 +1,90 @@
+# restart
+INSTALL EXTENSION vsql_knn_index_test;
+#
+# Index type kvec_l2
+#
+SET GLOBAL innodb_monitor_enable = 'purge_del_mark_records';
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+CREATE INDEX idx_v ON t (v ) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[3,0,0,0]'), (4, '[4,0,0,0]'), (5, '[5,0,0,0]'), (6, '[6,0,0,0]'), (7, '[7,0,0,0]'), (8, '[8,0,0,0]');
+# Delete row 4 and let purge process the delete
+DELETE FROM t WHERE id = 4;
+SET GLOBAL innodb_purge_run_now = ON;
+# Stop purge, and insert row 9 which reuses the freed column page
+SET GLOBAL innodb_purge_stop_now = ON;
+INSERT INTO t VALUES (9, '[9,0,0,0]');
+# Kill before the undo log of the delete is truncated
+# Kill and restart
+# After the restart
+SELECT COUNT(*) AS n FROM t;
+n
+8
+SELECT id FROM t ORDER BY id;
+id
+1
+2
+3
+5
+6
+7
+8
+9
+# Purged again
+SELECT id FROM t ORDER BY id;
+id
+1
+2
+3
+5
+6
+7
+8
+9
+DROP TABLE t;
+#
+# Index type kvec_l2_ref
+#
+SET GLOBAL innodb_monitor_enable = 'purge_del_mark_records';
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+CREATE INDEX idx_v ON t (v kvec_profile_l2_ref) USING EXTENDED(vsql_knn_index_test.kvec_l2_ref);
+INSERT INTO t VALUES (1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[3,0,0,0]'), (4, '[4,0,0,0]'), (5, '[5,0,0,0]'), (6, '[6,0,0,0]'), (7, '[7,0,0,0]'), (8, '[8,0,0,0]');
+# Delete row 4 and let purge process the delete
+DELETE FROM t WHERE id = 4;
+SET GLOBAL innodb_purge_run_now = ON;
+# Stop purge, and insert row 9 which reuses the freed column page
+SET GLOBAL innodb_purge_stop_now = ON;
+INSERT INTO t VALUES (9, '[9,0,0,0]');
+# Kill before the undo log of the delete is truncated
+# Kill and restart
+# After the restart
+SELECT COUNT(*) AS n FROM t;
+n
+8
+SELECT id FROM t ORDER BY id;
+id
+1
+2
+3
+5
+6
+7
+8
+9
+# Purged again
+SELECT id FROM t ORDER BY id;
+id
+1
+2
+3
+5
+6
+7
+8
+9
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
+SET GLOBAL innodb_monitor_disable = 'purge_del_mark_records';
+SET GLOBAL innodb_monitor_reset = 'purge_del_mark_records';
+SET GLOBAL innodb_monitor_enable = default;
+SET GLOBAL innodb_monitor_disable = default;
+SET GLOBAL innodb_monitor_reset = default;
