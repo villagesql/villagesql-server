@@ -181,7 +181,6 @@ typedef bool (*vef_type_storage_unload_func_t)(vef_storage_ctx_t *storage,
 //   mctx         - Mini-transaction context
 //   trx_ref      - Transaction performing the insert
 //   col_data     - Column data to store
-//   rowid_prefix - Row identifier prefix
 //   col_ref      - Output: reference to the newly inserted column entry
 //   error_msg    - Output: error description on failure
 //   error_msg_len - length of error message buffer
@@ -189,8 +188,7 @@ typedef bool (*vef_type_storage_unload_func_t)(vef_storage_ctx_t *storage,
 typedef bool (*vef_type_storage_insert_func_t)(
     vef_storage_ctx_t *storage, vef_storage_mtr_ref_t mctx,
     vef_storage_trx_ref_t trx_ref, vef_storage_col_data_t col_data,
-    vef_storage_col_data_t rowid_prefix, vef_storage_col_ref_t *col_ref,
-    char *error_msg, uint32_t error_msg_len);
+    vef_storage_col_ref_t *col_ref, char *error_msg, uint32_t error_msg_len);
 
 // Fetch column data reference pointer acquiring appropriate latch.
 // Parameters:
@@ -198,7 +196,6 @@ typedef bool (*vef_type_storage_insert_func_t)(
 //   mctx           - Mini-transaction context
 //   col_ref        - Reference to the column entry to fetch
 //   col_data       - Output: fetched column data
-//   rowid_prefix   - Output: row identifier prefix
 //   trx_ref        - Output: transaction that last wrote this entry
 //   delete_trx_ref - Output: transaction that marked the entry as deleted, or
 //                    0 if the entry is not marked for deletion
@@ -208,9 +205,8 @@ typedef bool (*vef_type_storage_insert_func_t)(
 typedef bool (*vef_type_storage_select_func_t)(
     vef_storage_ctx_t *storage, vef_storage_mtr_ref_t mctx,
     vef_storage_col_ref_t col_ref, vef_storage_col_data_t *col_data,
-    vef_storage_col_data_t *rowid_prefix, vef_storage_trx_ref_t *trx_ref,
-    vef_storage_trx_ref_t *delete_trx_ref, char *error_msg,
-    uint32_t error_msg_len);
+    vef_storage_trx_ref_t *trx_ref, vef_storage_trx_ref_t *delete_trx_ref,
+    char *error_msg, uint32_t error_msg_len);
 
 // Mark or unmark column as deleted by the transaction.
 // Parameters:

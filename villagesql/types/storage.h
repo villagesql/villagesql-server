@@ -81,21 +81,19 @@ class StorageInterface {
 
   bool insert(vef_storage_ctx_t *storage, vef_storage_mtr_ref_t mctx,
               vef_storage_trx_ref_t trx_ref, vef_storage_col_data_t col_data,
-              vef_storage_col_data_t rowid_prefix,
               vef_storage_col_ref_t *col_ref, char *error_msg,
               uint32_t error_msg_len) const {
-    return insert_(storage, mctx, trx_ref, col_data, rowid_prefix, col_ref,
-                   error_msg, error_msg_len);
+    return insert_(storage, mctx, trx_ref, col_data, col_ref, error_msg,
+                   error_msg_len);
   }
 
   bool select(vef_storage_ctx_t *storage, vef_storage_mtr_ref_t mctx,
               vef_storage_col_ref_t col_ref, vef_storage_col_data_t *col_data,
-              vef_storage_col_data_t *rowid_prefix,
               vef_storage_trx_ref_t *trx_ref,
               vef_storage_trx_ref_t *delete_trx_ref, char *error_msg,
               uint32_t error_msg_len) const {
-    return select_(storage, mctx, col_ref, col_data, rowid_prefix, trx_ref,
-                   delete_trx_ref, error_msg, error_msg_len);
+    return select_(storage, mctx, col_ref, col_data, trx_ref, delete_trx_ref,
+                   error_msg, error_msg_len);
   }
 
   bool mark_delete(vef_storage_ctx_t *storage, vef_storage_mtr_ref_t mctx,
