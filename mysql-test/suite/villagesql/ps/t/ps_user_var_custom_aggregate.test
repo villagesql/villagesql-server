@@ -1,0 +1,29 @@
+# MIN, MAX, FIRST_VALUE, LAST_VALUE and NTH_VALUE of a user variable that holds
+# a custom type value keep the custom type in a prepared statement, at each
+# execution, also when the variable's value changes between executions.
+
+--source include/villagesql/install_complex_extension.inc
+
+CREATE TABLE t (id INT PRIMARY KEY);
+INSERT INTO t VALUES (1), (2);
+
+SET @v = vsql_complex.COMPLEX::from_string('(1,2)');
+PREPARE s_var FROM 'SELECT @v AS v';
+PREPARE s_min FROM 'SELECT MIN(@v) AS lo, MAX(@v) AS hi FROM t';
+PREPARE s_win FROM 'SELECT id, FIRST_VALUE(@v) OVER w AS f, LAST_VALUE(@v) OVER w AS l, NTH_VALUE(@v, 1) OVER w AS n FROM t WINDOW w AS (ORDER BY id) ORDER BY id';
+EXECUTE s_var;
+EXECUTE s_min;
+EXECUTE s_win;
+
+--echo # Another value of the same type.
+SET @v = vsql_complex.COMPLEX::from_string('(3,4)');
+EXECUTE s_var;
+EXECUTE s_min;
+EXECUTE s_win;
+
+DEALLOCATE PREPARE s_var;
+DEALLOCATE PREPARE s_min;
+DEALLOCATE PREPARE s_win;
+DROP TABLE t;
+SET @v = NULL;
+--source include/villagesql/uninstall_complex_extension.inc
