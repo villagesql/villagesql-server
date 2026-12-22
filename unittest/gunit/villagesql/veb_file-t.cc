@@ -14,7 +14,8 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 
-// Unit tests for check_vef_registration().
+// Unit tests for check_vef_registration(), check_extension_name() and
+// check_extension_version().
 //
 // open_vef_extension() itself needs a real .so, but the checks it runs on the
 // registration that vef_register returns are pure, so they are exercised here
@@ -29,6 +30,8 @@
 
 namespace villagesql_unittest {
 
+using villagesql::veb::check_extension_name;
+using villagesql::veb::check_extension_version;
 using villagesql::veb::check_vef_registration;
 
 static void stub_vdf(vef_context_t *, vef_vdf_args_t *, vef_vdf_result_t *) {}
@@ -550,6 +553,87 @@ TEST_F(CheckVefRegistrationTest, NullRegistrationIsError) {
   std::string error;
   EXPECT_TRUE(check_vef_registration(nullptr, error));
   EXPECT_FALSE(error.empty());
+}
+
+// Versions are free-form apart from the characters they may use, so common
+// schemes other than semver are accepted.
+TEST(CheckExtensionVersionTest, AcceptsCommonVersionSchemes) {
+  std::string error;
+  for (const char *version : {"1", "0.0.2", "1.2.0-rc.1+abc123", "v1.2",
+                              "2026.12.22", "1.2-3-gabc", "1_0", "A1"}) {
+    EXPECT_FALSE(check_extension_version(version, error)) << version;
+  }
+}
+
+TEST(CheckExtensionVersionTest, AcceptsSixtyFourCharacters) {
+  std::string error;
+  EXPECT_FALSE(check_extension_version(std::string(64, '1'), error));
+}
+
+TEST(CheckExtensionVersionTest, RejectsEmpty) {
+  std::string error;
+  EXPECT_TRUE(check_extension_version("", error));
+  EXPECT_EQ(error, "Extension version cannot be empty");
+}
+
+TEST(CheckExtensionVersionTest, RejectsSixtyFiveCharacters) {
+  std::string error;
+  EXPECT_TRUE(check_extension_version(std::string(65, '1'), error));
+  EXPECT_NE(error.find("exceeds maximum length"), std::string::npos);
+}
+
+// The length is in bytes, but the characters are checked first, so a long
+// non-ASCII version gets the right reason.
+TEST(CheckExtensionVersionTest, RejectsLongNonAsciiAsInvalidCharacter) {
+  std::string version;
+  for (int i = 0; i < 40; ++i) version += "\xc3\xa9";
+  std::string error;
+  EXPECT_TRUE(check_extension_version(version, error));
+  EXPECT_NE(error.find("invalid character"), std::string::npos) << error;
+}
+
+// None of these may become a path component that leaves veb_dir or names a
+// hidden or special directory.
+TEST(CheckExtensionVersionTest, RejectsPathLikeVersions) {
+  std::string error;
+  for (const char *version : {".", "..", "../x", "x/..", "1.0/../x", "1.0\\x",
+                              ".1", "1.", "-1", "1-", "+1", "1+", "_1", "1_"}) {
+    EXPECT_TRUE(check_extension_version(version, error)) << version;
+  }
+}
+
+TEST(CheckExtensionVersionTest, RejectsCharactersOutsideTheSet) {
+  std::string error;
+  for (const char *version :
+       {"1.0 beta", "1:0", "1*", "1?0", "1\"0", "1<0", "1|0", "1\t0",
+        "1\xc3\xa9"
+        "0"}) {
+    EXPECT_TRUE(check_extension_version(version, error)) << version;
+  }
+}
+
+TEST(CheckExtensionVersionTest, RejectsEmbeddedNul) {
+  std::string error;
+  EXPECT_TRUE(check_extension_version(std::string("1\0"
+                                                  "0",
+                                                  3),
+                                      error));
+}
+
+TEST(CheckExtensionNameTest, AcceptsValidNames) {
+  std::string error;
+  for (const char *name : {"a", "vsql_simple", "vsql-cube", "A1"}) {
+    EXPECT_FALSE(check_extension_name(name, error)) << name;
+  }
+}
+
+TEST(CheckExtensionNameTest, RejectsInvalidNames) {
+  std::string error;
+  for (const char *name :
+       {"", "1abc", "_abc", "abc_", "abc-", "a.b", "a/b", "../a", "a b"}) {
+    EXPECT_TRUE(check_extension_name(name, error)) << name;
+  }
+  EXPECT_TRUE(check_extension_name(std::string(65, 'a'), error));
 }
 
 }  // namespace villagesql_unittest

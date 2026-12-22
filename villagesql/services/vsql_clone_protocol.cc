@@ -56,9 +56,11 @@ DEFINE_METHOD(void, mysql_vsql_clone_free_payload, (unsigned char *payload)) {
 DEFINE_METHOD(int, mysql_vsql_clone_validate_extensions,
               (THD * thd, const unsigned char *payload, size_t length,
                char *err_buf, size_t err_buf_len)) {
+  // The check raises nothing in the diagnostics area, so it needs no THD.
+  (void)thd;
   const std::string data(reinterpret_cast<const char *>(payload), length);
   std::string error_message;
-  if (villagesql::veb::validate_cloned_extensions(thd, data, &error_message)) {
+  if (villagesql::veb::validate_cloned_extensions(data, &error_message)) {
     if (err_buf != nullptr && err_buf_len > 0) {
       snprintf(err_buf, err_buf_len, "%s", error_message.c_str());
     }

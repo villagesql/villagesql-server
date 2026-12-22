@@ -33,43 +33,77 @@ struct DepopulateContext;
 namespace villagesql {
 namespace veb {
 
-// Get full path to a file/directory within veb_dir
-// e.g., get_veb_path("foo.veb") → "/usr/local/mysql/lib/veb/foo.veb"
-// Returns empty string on error
-std::string get_veb_path(const std::string &filename);
+// Check that an extension name is valid: 1 to 64 characters from letters,
+// digits, '_' and '-', starting with a letter and ending with a letter or
+// digit. Returns false if valid; otherwise returns true and writes the reason
+// to error_message.
+bool check_extension_name(std::string_view name, std::string &error_message);
 
-// Resolve the VEB filename version selector for an extension.
-//
-// Returns false on success. On success, version is:
-//   empty       -> use {name}.veb
-//   non-empty   -> use {name}-{version}.veb
-//
-// If multiple versioned VEBs are present and no unversioned VEB is present,
-// returns true and reports that INSTALL EXTENSION ... VERSION is required.
-bool find_veb_version(const std::string &name, std::string &version);
+// Check that an extension version can be used in a VEB file or directory name:
+// 1 to 64 characters from letters, digits, '.', '_', '+' and '-', starting and
+// ending with a letter or digit. This rules out "/", "." and "..", so a version
+// cannot point outside veb_dir. Versions are otherwise free-form; semver is not
+// required. Returns false if valid; otherwise returns true and writes the
+// reason to error_message.
+bool check_extension_version(std::string_view version,
+                             std::string &error_message);
 
-// True if {name}.veb (veb_version empty) or {name}-{veb_version}.veb exists.
-bool veb_file_exists(const std::string &name, const std::string &veb_version);
+// A .veb file found in veb_dir for one extension, with its manifest checked.
+struct ResolvedVeb {
+  // Full path to the .veb file.
+  std::string path;
+  // The path relative to veb_dir, for messages.
+  std::string display_name;
+  // The version from the manifest.
+  std::string version;
+};
+
+enum class VebResolveStatus { kFound, kNotFound, kError };
+
+// Find the .veb file for an extension in veb_dir and check its manifest. This
+// is the one place that maps an extension name and version to a file; INSTALL,
+// ALTER EXTENSION, startup, applying a queued update at restart, and clone
+// validation all use it.
+//
+// With a version, uses {name}-{version}.veb if it exists, else {name}.veb if
+// its manifest has that version. A version that fails check_extension_version
+// is never used to build a path, so only {name}.veb is tried for it; callers
+// that take a version from SQL reject such versions before calling this.
+//
+// With an empty version, uses {name}.veb if it exists, else the only
+// {name}-{version}.veb. More than one versioned file is an error, because the
+// caller must name the version.
+//
+// The manifest's name must equal `name`, and the manifest's version must equal
+// the version in the filename or the one requested.
+//
+// Returns kFound and fills resolved on success. Returns kNotFound if no file
+// matches, and kError for anything else (an unreadable file or manifest, a
+// mismatch, an ambiguous lookup, an invalid name); both write the reason to
+// error_message. Does not raise errors in the diagnostics area; the caller
+// decides how to report them.
+VebResolveStatus resolve_veb(const std::string &name,
+                             const std::string &version, ResolvedVeb &resolved,
+                             std::string &error_message);
+
+// Check that the .veb file for an installed extension is still in veb_dir with
+// the given version and sha256, without loading it. This is the bar that
+// startup requires. Returns false if it matches; otherwise returns true and
+// writes the reason to error_message.
+bool extension_matches_on_disk(const std::string &name,
+                               const std::string &expected_version,
+                               const std::string &expected_sha256,
+                               std::string &error_message);
 
 // Calculate SHA256 hash of a file, return as 64-character hex string
 // Uses SHA_EVP256() from MySQL's sha2.h
 // Returns false on success, true on error
 bool calculate_file_sha256(const std::string &filepath, std::string &hash_hex);
 
-// Load manifest.json from a VEB file and extract the "version" field.
-// `version` is in/out:
-//   empty input    -> opens {name}.veb and writes the manifest version
-//   non-empty input -> opens {name}-{version}.veb and asserts the manifest
-//                      version matches; on mismatch returns true with a
-//                      diagnostic error.
-// Opens the tar archive using libarchive and parses manifest.json using
-// RapidJSON. Returns false on success, true on error.
-bool load_veb_manifest(const std::string &name, std::string &version);
-
 // Expand VEB archive to directory:
 //   {datadir}/.veb_expansion_cache/{name}/{sha256}/
 //
-// Opens {name}.veb when veb_version is empty, else {name}-{veb_version}.veb.
+// Opens the file that resolve_veb() found.
 //
 // Directory structure created:
 //   .veb_expansion_cache/
@@ -94,8 +128,7 @@ bool load_veb_manifest(const std::string &name, std::string &version);
 // against the package. open_vef_extension() is given only a path, so it cannot
 // tell a bad package from a damaged cache; it asserts on this guarantee
 // instead.
-bool expand_veb_to_directory(const std::string &name,
-                             const std::string &veb_version,
+bool expand_veb_to_directory(const std::string &name, const ResolvedVeb &veb,
                              std::string &expanded_path,
                              std::string &sha256_hash);
 
@@ -123,11 +156,10 @@ std::string serialize_installed_extensions();
 //
 // Returns false on success (all extensions available). On the first failure
 // returns true and, if error_message is non-null, writes a human-readable
-// diagnostic to it. Any diagnostic-area error raised by the underlying VEB
-// helpers is suppressed so the caller can surface a single error of its own;
-// the reason is still reported via error_message. `thd` is used only for that
-// suppression. An empty payload is valid and returns false.
-bool validate_cloned_extensions(THD *thd, const std::string &payload,
+// diagnostic to it. Raises nothing in the diagnostics area, so the caller can
+// surface a single error of its own. An empty payload is valid and returns
+// false.
+bool validate_cloned_extensions(const std::string &payload,
                                 std::string *error_message);
 
 // Load all installed extensions from villagesql.extensions table

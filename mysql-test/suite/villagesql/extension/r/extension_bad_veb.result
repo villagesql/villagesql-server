@@ -117,7 +117,7 @@ INSTALL EXTENSION _expanded;
 ERROR HY000: Extension name '_expanded' must start with a letter
 # Name too long (>64 characters)
 INSTALL EXTENSION this_is_a_very_long_extension_name_that_exceeds_sixty_four_characters_limit;
-ERROR HY000: Extension name 'this_is_a_very_long_extension_name_that_exceeds_sixty_four_characters_limit' exceeds maximum length of 64 characters
+ERROR HY000: Extension name 'this_is_a_very_long_extension_name_that_exceeds_sixty_four_chara...' exceeds maximum length of 64 characters
 # Valid names with hyphens and underscores should work
 Creating extension test_underscore using SDK...
 Created test_underscore.veb
@@ -143,6 +143,9 @@ Created wrong_name.veb with contents:
   manifest.json
 INSTALL EXTENSION `wrong_name`;
 ERROR HY000: Manifest name 'wrong' does not match VEB basename 'wrong_name'
+# manifest.json with invalid UTF-8
+INSTALL EXTENSION bad_utf8;
+ERROR HY000: Failed to parse manifest.json in 'bad_utf8.veb': Invalid encoding in string. at offset 36
 #
 # CASE SENSITIVITY (normalization should make these conflict)
 #
