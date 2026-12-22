@@ -1,0 +1,27 @@
+# A queued update is recorded and applied at restart when the target
+# version's VEB is {name}.veb rather than {name}-{version}.veb, as when a
+# release ships the new version under the plain name.
+
+--let $veb_dir = `SELECT @@veb_dir`
+
+INSTALL EXTENSION update_test VERSION '1.0.0';
+CREATE TABLE t (id INT PRIMARY KEY, val update_test.COUNTER);
+INSERT INTO t VALUES (1, '10');
+
+# Keep the target only under the plain name.
+--move_file $veb_dir/update_test-2.0.0.veb $veb_dir/update_test.veb
+
+ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
+SELECT extension_name, extension_version, pending_version, pending_last_error
+  FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+
+--source include/restart_mysqld.inc
+
+# The update was applied from update_test.veb.
+SELECT extension_name, extension_version, pending_version, pending_last_error
+  FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+SELECT id, val FROM t ORDER BY id;
+
+DROP TABLE t;
+UNINSTALL EXTENSION update_test;
+--move_file $veb_dir/update_test.veb $veb_dir/update_test-2.0.0.veb

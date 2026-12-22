@@ -1,0 +1,35 @@
+# A version that could point outside veb_dir
+INSTALL EXTENSION vsql_simple VERSION '../../vsql_simple';
+ERROR HY000: Extension version '../../vsql_simple' must start and end with a letter or digit
+INSTALL EXTENSION vsql_simple VERSION '1.0/../../x';
+ERROR HY000: Extension version '1.0/../../x' contains an invalid character (only letters, digits, '.', '_', '+' and '-' allowed)
+INSTALL EXTENSION vsql_simple VERSION '..';
+ERROR HY000: Extension version '..' must start and end with a letter or digit
+# A character outside the allowed set
+INSTALL EXTENSION vsql_simple VERSION '1.0 beta';
+ERROR HY000: Extension version '1.0 beta' contains an invalid character (only letters, digits, '.', '_', '+' and '-' allowed)
+# Longer than 64 characters
+INSTALL EXTENSION vsql_simple VERSION 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+ERROR HY000: Extension version 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...' exceeds maximum length of 64 characters
+# Not semver but allowed, so the lookup runs and finds no such file
+INSTALL EXTENSION vsql_simple VERSION '2026.12.22-rc_1+build.7';
+ERROR HY000: VEB file not found: vsql_simple-2026.12.22-rc_1+build.7.veb (vsql_simple.veb has version '0.0.2')
+SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS;
+EXTENSION_NAME	EXTENSION_VERSION
+# ALTER EXTENSION checks the target version the same way
+INSTALL EXTENSION vsql_simple;
+ALTER EXTENSION vsql_simple VERSION '../x' AT RESTART;
+ERROR HY000: Extension version '../x' must start and end with a letter or digit
+SELECT extension_name, extension_version, pending_version
+FROM INFORMATION_SCHEMA.EXTENSIONS;
+EXTENSION_NAME	EXTENSION_VERSION	PENDING_VERSION
+vsql_simple	0.0.2	NULL
+UNINSTALL EXTENSION vsql_simple;
+# INSTALL without VERSION checks the version in the manifest
+Creating test extension: bad_manifest_version.veb
+Created bad_manifest_version.veb with contents:
+  manifest.json
+INSTALL EXTENSION bad_manifest_version;
+ERROR HY000: Cannot install extension 'bad_manifest_version' from 'bad_manifest_version.veb': Extension version '../x' must start and end with a letter or digit
+SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS;
+EXTENSION_NAME	EXTENSION_VERSION

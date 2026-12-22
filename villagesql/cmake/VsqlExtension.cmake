@@ -107,10 +107,10 @@ endfunction()
 #                                         fixture registers at VEF_PROTOCOL_3
 #   VERSION <ver> - when supplied, the staged output filename is
 #                   <VEB_NAME>-<VERSION>.veb (matching what the server's
-#                   find_veb_version() looks for). The .so inside the .veb
-#                   keeps the plain name. CMake target names are suffixed
-#                   with -<VERSION> so multiple versions of the same
-#                   VEB_NAME can coexist.
+#                   resolve_veb() looks for). The .so inside the .veb keeps
+#                   the plain name. CMake target names are suffixed with
+#                   -<VERSION> so multiple versions of the same VEB_NAME can
+#                   coexist.
 #   MYSQL_HEADERS - flag; when present, MySQL's source include (service
 #                   definitions, e.g. <mysql/components/services/*.h>) and its
 #                   build-tree generated include (e.g. mysqld_error.h) are
