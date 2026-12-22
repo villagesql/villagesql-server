@@ -18,9 +18,11 @@
 #
 # The manifest is parsed by villagesql/bld_matrix/json_extensions.sh, which
 # reads villagesql/dev_server/bundled_extensions.txt from this script's own
-# source tree.
+# source tree, or the extension lock file named by EXT_LOCK. A lock entry's
+# abi_status picks its ABI.
 #
 # Env vars:
+#   EXT_LOCK           - extension lock file to use instead of the manifest
 #   CMAKE_EXTRA_FLAGS  - additional per-extension cmake flags appended verbatim
 #   VSQL_VALGRIND      - set non-empty when the VEBs will be run under valgrind,
 #                        so an extension can drop instructions memcheck cannot

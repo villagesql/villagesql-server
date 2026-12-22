@@ -1,0 +1,123 @@
+[
+  {
+    "repo": "https://github.com/villagesql/vsql-ai",
+    "ref": "0.0.10",
+    "sha": "8da9a599e005f0e7b8e512a13b92815853b74fd3",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_ai",
+    "version": "0.0.10",
+    "build_model": "cmake",
+    "abi_status": "dev"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-boolean",
+    "ref": "0.0.3",
+    "sha": "ce2b3ce98037e5a328961e78ed8b10d9e03d2d1d",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_boolean",
+    "version": "0.0.3",
+    "build_model": "cmake",
+    "abi_status": "stable"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-crypto",
+    "ref": "0.0.9",
+    "sha": "3278b8e2670ac1262c2e3da3f13579a8140359bb",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_crypto",
+    "version": "0.0.9",
+    "build_model": "cmake",
+    "abi_status": "stable"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-cube",
+    "ref": "0.0.9",
+    "sha": "53eaa66d6a5967db9bb0926b6dd84a13a5539674",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_cube",
+    "version": "0.0.9",
+    "build_model": "cmake",
+    "abi_status": "stable"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-fuzzystrmatch",
+    "ref": "0.0.3",
+    "sha": "38325deb164f6a1733d31defae3345c4cc7757f1",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_fuzzystrmatch",
+    "version": "0.0.3",
+    "build_model": "cmake",
+    "abi_status": "stable"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-http",
+    "ref": "0.0.5",
+    "sha": "363311d857e5f9d3eea3616233aa187f8bb151e5",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_http",
+    "version": "0.0.5",
+    "build_model": "cmake",
+    "abi_status": "stable"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-network-address",
+    "ref": "0.0.9",
+    "sha": "12388f40624ce01eebb4d571de875d0ec6641625",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_network_address",
+    "version": "0.0.9",
+    "build_model": "cmake",
+    "abi_status": "stable"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-oauth2",
+    "ref": "0.0.6",
+    "sha": "419fd1bf8af609dfbade9e2389ca81cbec9ea5b8",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_oauth2",
+    "version": "0.0.6",
+    "build_model": "cmake",
+    "abi_status": "dev"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rest",
+    "ref": "0.0.12",
+    "sha": "fa1ebc046af6d44f280a71a248a6a8ac71bb72ef",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_rest",
+    "version": "0.0.12",
+    "build_model": "cmake",
+    "abi_status": "dev"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-trgm",
+    "ref": "0.0.5",
+    "sha": "030fb2af4d13b57438a1fbd780de16cd2845912f",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_trgm",
+    "version": "0.0.5",
+    "build_model": "cmake",
+    "abi_status": "stable"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-uuid",
+    "ref": "0.0.10",
+    "sha": "8b18b156fd8e360fcf3beb0c0b7df74fee66a2a1",
+    "path": ".",
+    "channel": "core",
+    "name": "vsql_uuid",
+    "version": "0.0.10",
+    "build_model": "cmake",
+    "abi_status": "stable"
+  }
+]

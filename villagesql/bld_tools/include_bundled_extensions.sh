@@ -8,7 +8,11 @@
 #
 # The manifest is parsed by villagesql/bld_matrix/json_extensions.sh, which
 # reads villagesql/dev_server/bundled_extensions.txt from this script's own
-# source tree.
+# source tree, or the extension lock file named by EXT_LOCK. Each extension's
+# .veb is <name>.veb, from the entry's name.
+#
+# Env vars:
+#   EXT_LOCK - extension lock file to use instead of the manifest
 
 set -euo pipefail
 DST_DIR="${1:?Usage: $0 <dst_dir> <veb_src_dir>}"
@@ -26,9 +30,9 @@ fi
 # One tab-separated row per manifest entry. Collected up front, rather than
 # piped into the loop, so a manifest error stops the script here.
 ENTRIES="$("$SOURCE_DIR/villagesql/bld_matrix/json_extensions.sh" \
-    | jq -r '.[] | [.extension, (.bundle | tostring)] | @tsv')"
+    | jq -r '.[] | [.extension, (.bundle | tostring), .name] | @tsv')"
 
-while IFS=$'\t' read -r EXTENSION BUNDLE; do
+while IFS=$'\t' read -r EXTENSION BUNDLE NAME; do
     [[ -z "$EXTENSION" ]] && continue
 
     if [[ "$BUNDLE" == "false" ]]; then
@@ -36,8 +40,7 @@ while IFS=$'\t' read -r EXTENSION BUNDLE; do
         continue
     fi
 
-    # Convert all dashes to underscores
-    EXT_FILE="${EXTENSION//-/_}.veb"
+    EXT_FILE="$NAME.veb"
     EXT_SRC_VEB="$VEB_SRC_DIR/$EXT_FILE"
     if [[ ! -f "$EXT_SRC_VEB" ]]; then
         die "Expected extension $EXTENSION not found at $EXT_SRC_VEB"

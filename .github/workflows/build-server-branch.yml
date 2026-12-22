@@ -17,7 +17,8 @@ run-name: >-
 # <github.workspace>
 # - source: clone of villagesql-server
 # - build:  cmake compilation sandbox
-# - exts:   sandbox for bundled extensions
+# - exts:   sandbox for bundled extensions, listed by bundled_extensions.txt
+#           or by the ext_lock input's extension lock file
 #   - sources: clones of each bundled extension
 #   - builds:  sandboxes for extension builds
 
@@ -54,6 +55,11 @@ on:
         required: false
         type: boolean
         default: true
+      ext_lock:
+        description: 'Extension lock file for the bundled extensions: --release for villagesql/dev_server/release_lock.json, or a path (relative to the source tree). Blank uses bundled_extensions.txt.'
+        required: false
+        type: string
+        default: ''
       run_unit_tests:
         description: 'Run the server unit/MTR tests after building.'
         required: false
@@ -115,6 +121,11 @@ on:
         required: false
         type: boolean
         default: true
+      ext_lock:
+        description: 'Extension lock file: --release for the checked-in release_lock.json, or a path in the source tree. Blank uses bundled_extensions.txt.'
+        required: false
+        type: string
+        default: ''
       run_unit_tests:
         description: 'Run the server unit/MTR tests after building.'
         required: false
@@ -159,6 +170,8 @@ jobs:
 
     steps:
       - name: Report Parameters
+        env:
+          EXT_LOCK_INPUT: ${{ inputs.ext_lock }}
         run: |
           echo "Git Rev: ${{ inputs.ref }}"
           echo "Platform: ${{ inputs.platform }}"
@@ -169,6 +182,7 @@ jobs:
           echo "Run Unit Tests: $RUN_UNIT_TESTS (${{ inputs.run_unit_tests }})"
           echo "Run Integration Tests: $RUN_INTEGRATION_TESTS (${{ inputs.run_integration_tests }})"
           echo "Bundle Extension: $BUILD_BUNDLED_EXTENSIONS (${{ inputs.bundled_extensions }})"
+          echo "Extension Lock: ${EXT_LOCK_INPUT:-(bundled_extensions.txt)}"
           echo "Upload SDK: $UPLOAD_SDK (${{ inputs.upload_sdk }})"
 
       - name: Checkout
@@ -182,6 +196,29 @@ jobs:
         run: |
           echo "Git SHA1: $(git -C source rev-parse ${{ inputs.ref }})"
           echo "Git Commit: $(git -C source log -n1 --oneline)"
+
+      # Every later extension script, and packaging, reads EXT_LOCK. A release
+      # build also applies the release checks: full commit hashes and tags.
+      - name: Resolve extension lock file
+        if: env.BUILD_BUNDLED_EXTENSIONS == '1' && inputs.ext_lock != ''
+        env:
+          EXT_LOCK_INPUT: ${{ inputs.ext_lock }}
+          RELEASE_BUILD: ${{ inputs.release_build }}
+        run: |
+          case "$EXT_LOCK_INPUT" in
+            --release) LOCK="$SOURCE_DIR/villagesql/dev_server/release_lock.json" ;;
+            /*)        LOCK="$EXT_LOCK_INPUT" ;;
+            *)         LOCK="$SOURCE_DIR/$EXT_LOCK_INPUT" ;;
+          esac
+          if [[ ! -f "$LOCK" ]]; then
+            echo "::error::Extension lock file not found: $LOCK"
+            exit 1
+          fi
+          echo "EXT_LOCK=$LOCK" >> "$GITHUB_ENV"
+          if [[ "$RELEASE_BUILD" == "true" ]]; then
+            echo "EXT_LOCK_RELEASE=1" >> "$GITHUB_ENV"
+          fi
+          echo "Extension lock file: $LOCK (release checks: $RELEASE_BUILD)"
 
       - name: Setup VillageSQL build environment
         uses: ./source/.github/actions/setup-villagesql-build

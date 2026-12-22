@@ -112,6 +112,21 @@ mkdir -p "$EXTS_DIR"
 BUILD_BUNDLED_EXTENSIONS=1 "$TOOLS/package_dev_server.sh"
 ```
 
+The extensions come from `villagesql/dev_server/bundled_extensions.txt`
+unless `EXT_LOCK` names an extension lock file. Then every step uses the lock
+file's extensions, and checkout fetches each at its pinned commit. Set
+`EXT_LOCK_RELEASE=1` for a release build, which requires full commit hashes
+and tags:
+
+```bash
+export EXT_LOCK="$SOURCE_DIR/villagesql/dev_server/release_lock.json"
+export EXT_LOCK_RELEASE=1
+```
+
+Export them before the extension steps above; packaging reads `EXT_LOCK` too.
+The `build-server-branch.yml` and `release-server-branch.yml` workflows set
+both from their `ext_lock` input.
+
 Extensions have their own build dependencies, installed by
 `scripts/setup_linux_ext_deps.sh` or `scripts/setup_macos_ext_deps.sh`.
 

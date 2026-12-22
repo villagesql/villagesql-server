@@ -14,6 +14,8 @@
 #   OUTPUT_DIR  Where the final tarball is written (default: $PWD)
 #   BUILD_BUNDLED_EXTENSIONS
 #               "1" to fold bundled extension VEBs into the package
+#   EXT_LOCK    Extension lock file naming the bundled extensions, in place
+#               of villagesql/dev_server/bundled_extensions.txt
 
 set -e
 
@@ -51,7 +53,7 @@ log_info "Package includes:"
 log_info "  - Server and client binaries"
 log_info "  - Example VEB files (vsql_simple, vsql_complex)"
 if [[ "${BUILD_BUNDLED_EXTENSIONS:-0}" == "1" ]]; then
-    log_info "  - Bundled extensions (from villagesql/dev_server/bundled_extensions.txt)"
+    log_info "  - Bundled extensions (from ${EXT_LOCK:-villagesql/dev_server/bundled_extensions.txt})"
 fi
 log_info "  - mysql-test framework (binaries only, no test/result files)"
 log_info "  - Support files and SQL scripts"
