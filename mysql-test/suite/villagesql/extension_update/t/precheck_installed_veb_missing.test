@@ -1,0 +1,25 @@
+# ALTER EXTENSION ... AT RESTART warns when the installed version's VEB can no
+# longer be loaded, as when the target replaced it under the plain name.
+# Startup has nothing to fall back to if it then rejects the update.
+
+--let $veb_dir = `SELECT @@veb_dir`
+
+INSTALL EXTENSION update_test VERSION '1.0.0';
+
+--move_file $veb_dir/update_test-1.0.0.veb $MYSQLTEST_VARDIR/tmp/update_test-1.0.0.veb
+--move_file $veb_dir/update_test-2.0.0.veb $veb_dir/update_test.veb
+
+ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
+SELECT extension_name, extension_version, pending_version
+  FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+
+# Clear the pending update and restore the files.
+ALTER EXTENSION update_test VERSION '1.0.0' AT RESTART;
+--move_file $veb_dir/update_test.veb $veb_dir/update_test-2.0.0.veb
+--move_file $MYSQLTEST_VARDIR/tmp/update_test-1.0.0.veb $veb_dir/update_test-1.0.0.veb
+
+# No warning while the installed version's VEB is in place.
+ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
+ALTER EXTENSION update_test VERSION '1.0.0' AT RESTART;
+
+UNINSTALL EXTENSION update_test;

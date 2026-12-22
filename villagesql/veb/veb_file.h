@@ -36,17 +36,17 @@ namespace veb {
 // Check that an extension name is valid: 1 to 64 characters from letters,
 // digits, '_' and '-', starting with a letter and ending with a letter or
 // digit. Returns false if valid; otherwise returns true and writes the reason
-// to *error_message.
-bool check_extension_name(std::string_view name, std::string *error_message);
+// to error_message.
+bool check_extension_name(std::string_view name, std::string &error_message);
 
 // Check that an extension version can be used in a VEB file or directory name:
 // 1 to 64 characters from letters, digits, '.', '_', '+' and '-', starting and
 // ending with a letter or digit. This rules out "/", "." and "..", so a version
 // cannot point outside veb_dir. Versions are otherwise free-form; semver is not
 // required. Returns false if valid; otherwise returns true and writes the
-// reason to *error_message.
+// reason to error_message.
 bool check_extension_version(std::string_view version,
-                             std::string *error_message);
+                             std::string &error_message);
 
 // A .veb file found in veb_dir for one extension, with its manifest checked.
 struct ResolvedVeb {
@@ -77,14 +77,23 @@ enum class VebResolveStatus { kFound, kNotFound, kError };
 // The manifest's name must equal `name`, and the manifest's version must equal
 // the version in the filename or the one requested.
 //
-// Returns kFound and fills *resolved on success. Returns kNotFound if no file
+// Returns kFound and fills resolved on success. Returns kNotFound if no file
 // matches, and kError for anything else (an unreadable file or manifest, a
 // mismatch, an ambiguous lookup, an invalid name); both write the reason to
-// *error_message. Does not raise errors in the diagnostics area; the caller
+// error_message. Does not raise errors in the diagnostics area; the caller
 // decides how to report them.
 VebResolveStatus resolve_veb(const std::string &name,
-                             const std::string &version, ResolvedVeb *resolved,
-                             std::string *error_message);
+                             const std::string &version, ResolvedVeb &resolved,
+                             std::string &error_message);
+
+// Check that the .veb file for an installed extension is still in veb_dir with
+// the given version and sha256, without loading it. This is the bar that
+// startup requires. Returns false if it matches; otherwise returns true and
+// writes the reason to error_message.
+bool extension_matches_on_disk(const std::string &name,
+                               const std::string &expected_version,
+                               const std::string &expected_sha256,
+                               std::string &error_message);
 
 // Calculate SHA256 hash of a file, return as 64-character hex string
 // Uses SHA_EVP256() from MySQL's sha2.h

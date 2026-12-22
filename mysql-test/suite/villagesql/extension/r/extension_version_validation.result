@@ -1,6 +1,6 @@
 # A version that could point outside veb_dir
 INSTALL EXTENSION vsql_simple VERSION '../../vsql_simple';
-ERROR HY000: Extension version '../../vsql_simple' must start and end with a letter or digit
+ERROR HY000: Extension version '../../vsql_simple' contains an invalid character (only letters, digits, '.', '_', '+' and '-' allowed)
 INSTALL EXTENSION vsql_simple VERSION '1.0/../../x';
 ERROR HY000: Extension version '1.0/../../x' contains an invalid character (only letters, digits, '.', '_', '+' and '-' allowed)
 INSTALL EXTENSION vsql_simple VERSION '..';
@@ -19,7 +19,7 @@ EXTENSION_NAME	EXTENSION_VERSION
 # ALTER EXTENSION checks the target version the same way
 INSTALL EXTENSION vsql_simple;
 ALTER EXTENSION vsql_simple VERSION '../x' AT RESTART;
-ERROR HY000: Extension version '../x' must start and end with a letter or digit
+ERROR HY000: Extension version '../x' contains an invalid character (only letters, digits, '.', '_', '+' and '-' allowed)
 SELECT extension_name, extension_version, pending_version
 FROM INFORMATION_SCHEMA.EXTENSIONS;
 EXTENSION_NAME	EXTENSION_VERSION	PENDING_VERSION
@@ -30,6 +30,6 @@ Creating test extension: bad_manifest_version.veb
 Created bad_manifest_version.veb with contents:
   manifest.json
 INSTALL EXTENSION bad_manifest_version;
-ERROR HY000: Cannot install extension 'bad_manifest_version' from 'bad_manifest_version.veb': Extension version '../x' must start and end with a letter or digit
+ERROR HY000: Cannot install extension 'bad_manifest_version' from 'bad_manifest_version.veb': Extension version '../x' contains an invalid character (only letters, digits, '.', '_', '+' and '-' allowed)
 SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS;
 EXTENSION_NAME	EXTENSION_VERSION

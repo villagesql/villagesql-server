@@ -71,7 +71,7 @@ bool validate_extension_name(const std::string &extension_name);
 bool validate_extension_version(const std::string &version);
 bool resolve_install_veb(const std::string &extension_name,
                          const LEX_CSTRING &m_version,
-                         villagesql::veb::ResolvedVeb *veb);
+                         villagesql::veb::ResolvedVeb &veb);
 bool load_veb_and_so(THD *thd, const std::string &extension_name,
                      const villagesql::veb::ResolvedVeb &veb,
                      villagesql::veb::ExtensionRegistration &registration,
@@ -183,6 +183,7 @@ bool Sql_cmd_install_extension::execute_update_version(THD *thd) {
   // Look up the currently installed version and any pending action through
   // a read guard, which ends before end_transaction.
   std::string current_version;
+  std::string current_sha256;
   bool already_has_pending = false;
   {
     auto guard = victionary.get_read_guard();
@@ -193,6 +194,7 @@ bool Sql_cmd_install_extension::execute_update_version(THD *thd) {
                        extension_name.c_str());
     } else {
       current_version = existing->extension_version;
+      current_sha256 = existing->veb_sha256;
       already_has_pending = existing->has_pending_action();
     }
   }
@@ -325,6 +327,22 @@ bool Sql_cmd_install_extension::execute_update_version(THD *thd) {
     return end_transaction(thd, true);
   }
 
+  // The target may have replaced the installed version's VEB, for example
+  // when both are named {name}.veb. Startup then has nothing to fall back to
+  // if it rejects the update, so warn now.
+  // TODO(villagesql-production): Fall back to the installed version's .so in
+  // the expansion cache instead.
+  std::string installed_error;
+  if (villagesql::veb::extension_matches_on_disk(
+          extension_name, current_version, current_sha256, installed_error)) {
+    push_warning_printf(
+        thd, Sql_condition::SL_WARNING, ER_VILLAGESQL_GENERIC_ERROR,
+        "Installed version '%s' of extension '%s' cannot be loaded if this "
+        "update is rejected at restart: %s",
+        current_version.c_str(), extension_name.c_str(),
+        installed_error.c_str());
+  }
+
   // Pre-checks passed. Open villagesql.extensions for writing before
   // marking and committing the pending action.
   Table_ref ext_table(villagesql::SchemaManager::VILLAGESQL_SCHEMA_NAME,
@@ -431,7 +449,7 @@ bool Sql_cmd_install_extension::execute_install(THD *thd) {
   }
 
   villagesql::veb::ResolvedVeb veb;
-  if (resolve_install_veb(extension_name, m_version, &veb))
+  if (resolve_install_veb(extension_name, m_version, veb))
     return end_transaction(thd, true);
   const std::string &version = veb.version;
 
@@ -561,7 +579,7 @@ namespace {
 // Returns true on error, false on success.
 bool validate_extension_name(const std::string &extension_name) {
   std::string error_message;
-  if (villagesql::veb::check_extension_name(extension_name, &error_message)) {
+  if (villagesql::veb::check_extension_name(extension_name, error_message)) {
     villagesql_error("%s", MYF(0), error_message.c_str());
     return true;
   }
@@ -573,7 +591,7 @@ bool validate_extension_name(const std::string &extension_name) {
 // Returns true on error, false on success.
 bool validate_extension_version(const std::string &version) {
   std::string error_message;
-  if (villagesql::veb::check_extension_version(version, &error_message)) {
+  if (villagesql::veb::check_extension_version(version, error_message)) {
     villagesql_error("%s", MYF(0), error_message.c_str());
     return true;
   }
@@ -581,13 +599,13 @@ bool validate_extension_version(const std::string &version) {
 }
 
 // Find the VEB for INSTALL EXTENSION. m_version is the VERSION clause; when it
-// is omitted, resolve_veb() picks the file. On success *veb holds the file and
+// is omitted, resolve_veb() picks the file. On success veb holds the file and
 // its manifest version. The manifest version is what gets stored, so it must
 // pass the same check as a VERSION clause.
 // Returns true on error (thd error set), false on success.
 bool resolve_install_veb(const std::string &extension_name,
                          const LEX_CSTRING &m_version,
-                         villagesql::veb::ResolvedVeb *veb) {
+                         villagesql::veb::ResolvedVeb &veb) {
   std::string requested_version;
   if (m_version.str != nullptr && m_version.length > 0) {
     requested_version.assign(m_version.str, m_version.length);
@@ -596,15 +614,15 @@ bool resolve_install_veb(const std::string &extension_name,
 
   std::string error_message;
   if (villagesql::veb::resolve_veb(extension_name, requested_version, veb,
-                                   &error_message) !=
+                                   error_message) !=
       villagesql::veb::VebResolveStatus::kFound) {
     villagesql_error("%s", MYF(0), error_message.c_str());
     return true;
   }
 
-  if (villagesql::veb::check_extension_version(veb->version, &error_message)) {
+  if (villagesql::veb::check_extension_version(veb.version, error_message)) {
     villagesql_error("Cannot install extension '%s' from '%s': %s", MYF(0),
-                     extension_name.c_str(), veb->display_name.c_str(),
+                     extension_name.c_str(), veb.display_name.c_str(),
                      error_message.c_str());
     return true;
   }

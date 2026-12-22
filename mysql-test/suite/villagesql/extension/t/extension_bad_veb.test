@@ -206,6 +206,17 @@ INSTALL EXTENSION `empty_name`;
 --error ER_VILLAGESQL_GENERIC_ERROR
 INSTALL EXTENSION `wrong_name`;
 
+--echo # manifest.json with invalid UTF-8
+--perl
+use strict;
+use Archive::Tar;
+my $tar = Archive::Tar->new();
+$tar->add_data('manifest.json', "{\"name\": \"bad_utf8\", \"version\": \"1.0\xe9\"}");
+$tar->write("$ENV{'MYSQLTEST_VARDIR'}/veb/bad_utf8.veb");
+EOF
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION bad_utf8;
+
 --echo #
 --echo # CASE SENSITIVITY (normalization should make these conflict)
 --echo #

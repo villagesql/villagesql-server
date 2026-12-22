@@ -252,7 +252,7 @@ bool ResolveTargetSoPath(const std::string &extension_name,
                          std::string *resolved_sha, std::string *so_path,
                          std::string *error_message) {
   ResolvedVeb veb;
-  if (resolve_veb(extension_name, target_version, &veb, error_message) !=
+  if (resolve_veb(extension_name, target_version, veb, *error_message) !=
       VebResolveStatus::kFound) {
     return true;
   }
@@ -317,30 +317,30 @@ static bool is_ascii_alnum(char c) {
   return is_ascii_alpha(c) || (c >= '0' && c <= '9');
 }
 
-bool check_extension_name(std::string_view name, std::string *error_message) {
+bool check_extension_name(std::string_view name, std::string &error_message) {
   // Clone takes the name from the donor, so it can hold any byte. Cut it
   // before quoting it.
   const std::string name_str = truncate_for_message(name, 64);
   if (name.empty()) {
-    *error_message = "Extension name cannot be empty";
+    error_message = "Extension name cannot be empty";
     return true;
   }
 
   if (name.length() > 64) {
-    *error_message = format_message(
+    error_message = format_message(
         "Extension name '%s' exceeds maximum length of 64 characters",
         name_str.c_str());
     return true;
   }
 
   if (!is_ascii_alpha(name.front())) {
-    *error_message = format_message(
+    error_message = format_message(
         "Extension name '%s' must start with a letter", name_str.c_str());
     return true;
   }
 
   if (!is_ascii_alnum(name.back())) {
-    *error_message =
+    error_message =
         format_message("Extension name '%s' must end with a letter or digit",
                        name_str.c_str());
     return true;
@@ -350,12 +350,12 @@ bool check_extension_name(std::string_view name, std::string *error_message) {
     if (!is_ascii_alnum(c) && c != '_' && c != '-') {
       // Quote the character only when it is printable ASCII.
       if (c >= ' ' && c <= '~') {
-        *error_message = format_message(
+        error_message = format_message(
             "Extension name '%s' contains invalid character '%c' "
             "(only letters, digits, underscore, and hyphen allowed)",
             name_str.c_str(), c);
       } else {
-        *error_message = format_message(
+        error_message = format_message(
             "Extension name '%s' contains an invalid character "
             "(only letters, digits, underscore, and hyphen allowed)",
             name_str.c_str());
@@ -367,37 +367,39 @@ bool check_extension_name(std::string_view name, std::string *error_message) {
 }
 
 bool check_extension_version(std::string_view version,
-                             std::string *error_message) {
+                             std::string &error_message) {
   // An invalid version can hold any byte, so cut it before quoting it.
   const std::string shown = truncate_for_message(version, 64);
   if (version.empty()) {
-    *error_message = "Extension version cannot be empty";
+    error_message = "Extension version cannot be empty";
     return true;
   }
 
-  // 64 is the width of villagesql.extensions.extension_version.
-  if (version.length() > 64) {
-    *error_message = format_message(
-        "Extension version '%s' exceeds maximum length of 64 characters",
-        shown.c_str());
-    return true;
-  }
-
-  if (!is_ascii_alnum(version.front()) || !is_ascii_alnum(version.back())) {
-    *error_message = format_message(
-        "Extension version '%s' must start and end with a letter or digit",
-        shown.c_str());
-    return true;
-  }
-
+  // Check the characters first. Once they are all ASCII, the length in bytes
+  // below is also the length in characters.
   for (char c : version) {
     if (!is_ascii_alnum(c) && c != '.' && c != '_' && c != '+' && c != '-') {
-      *error_message = format_message(
+      error_message = format_message(
           "Extension version '%s' contains an invalid character (only "
           "letters, digits, '.', '_', '+' and '-' allowed)",
           shown.c_str());
       return true;
     }
+  }
+
+  if (!is_ascii_alnum(version.front()) || !is_ascii_alnum(version.back())) {
+    error_message = format_message(
+        "Extension version '%s' must start and end with a letter or digit",
+        shown.c_str());
+    return true;
+  }
+
+  // 64 is the width of villagesql.extensions.extension_version.
+  if (version.length() > 64) {
+    error_message = format_message(
+        "Extension version '%s' exceeds maximum length of 64 characters",
+        shown.c_str());
+    return true;
   }
   return false;
 }
@@ -428,26 +430,26 @@ static std::string make_veb_filename(const std::string &name,
   return name + "-" + version + ".veb";
 }
 
-// Fills *veb with the path and display name of a file in veb_dir. Returns
-// false if the file exists.
-static bool locate_veb_file(const std::string &filename, ResolvedVeb *veb) {
+// Fills veb with the path and display name of a file in veb_dir. Returns false
+// if the file exists.
+static bool locate_veb_file(const std::string &filename, ResolvedVeb &veb) {
   std::string path = get_veb_path(filename);
   if (path.empty()) return true;
 
   MY_STAT file_stat;
   if (my_stat(path.c_str(), &file_stat, MYF(0)) == nullptr) return true;
 
-  veb->path = std::move(path);
-  veb->display_name = filename;
+  veb.path = std::move(path);
+  veb.display_name = filename;
   return false;
 }
 
 // Scan veb_dir for the files of an extension when no version was given. Sets
-// *version to empty for {name}.veb, or to the version of the only
+// version to empty for {name}.veb, or to the version of the only
 // {name}-{version}.veb.
 static VebResolveStatus find_veb_version(const std::string &name,
-                                         std::string *version,
-                                         std::string *error_message) {
+                                         std::string &version,
+                                         std::string &error_message) {
   std::string veb_dir(opt_veb_dir);
   std::string prefix = name + "-";
   std::string suffix = ".veb";
@@ -456,7 +458,7 @@ static VebResolveStatus find_veb_version(const std::string &name,
   std::error_code ec;
   std::filesystem::directory_iterator it(veb_dir, ec);
   if (ec) {
-    *error_message =
+    error_message =
         format_message("Cannot open VEB directory '%s'", veb_dir.c_str());
     return VebResolveStatus::kError;
   }
@@ -479,12 +481,12 @@ static VebResolveStatus find_veb_version(const std::string &name,
   }
 
   if (found_unversioned) {
-    version->clear();
+    version.clear();
     return VebResolveStatus::kFound;
   }
 
   if (found_versions.size() > 1) {
-    *error_message = format_message(
+    error_message = format_message(
         "Multiple versions of extension '%s' found in '%s'; specify a version "
         "with INSTALL EXTENSION %s VERSION 'x.y.z'",
         name.c_str(), veb_dir.c_str(), name.c_str());
@@ -492,12 +494,11 @@ static VebResolveStatus find_veb_version(const std::string &name,
   }
 
   if (found_versions.size() == 1) {
-    *version = found_versions[0];
+    version = found_versions[0];
     return VebResolveStatus::kFound;
   }
 
-  *error_message =
-      format_message("VEB file not found: %s", unversioned.c_str());
+  error_message = format_message("VEB file not found: %s", unversioned.c_str());
   return VebResolveStatus::kNotFound;
 }
 
@@ -532,18 +533,18 @@ bool calculate_file_sha256(const std::string &filepath, std::string &hash_hex) {
 // Read manifest.json from a .veb file and return its "name" and "version".
 // Opens the tar archive using libarchive and parses manifest.json using
 // RapidJSON. Returns false on success; otherwise returns true and writes the
-// reason to *error_message.
+// reason to error_message.
 static bool read_veb_manifest(const ResolvedVeb &veb,
-                              std::string *manifest_name,
-                              std::string *manifest_version,
-                              std::string *error_message) {
+                              std::string &manifest_name,
+                              std::string &manifest_version,
+                              std::string &error_message) {
   const char *veb_filename = veb.display_name.c_str();
   LogVSQL(INFORMATION_LEVEL, "Loading VEB manifest from '%s'", veb_filename);
 
   // Open archive for reading
   ArchiveReader a(archive_read_new(), &archive_read_free);
   if (!a) {
-    *error_message = "Failed to initialize archive reader";
+    error_message = "Failed to initialize archive reader";
     return true;
   }
 
@@ -552,9 +553,8 @@ static bool read_veb_manifest(const ResolvedVeb &veb,
 
   int r = archive_read_open_filename(a.get(), veb.path.c_str(), 10240);
   if (r != ARCHIVE_OK) {
-    *error_message =
-        format_message("Cannot open VEB file '%s': %s", veb_filename,
-                       archive_error_string(a.get()));
+    error_message = format_message("Cannot open VEB file '%s': %s",
+                                   veb_filename, archive_error_string(a.get()));
     return true;
   }
 
@@ -579,9 +579,9 @@ static bool read_veb_manifest(const ResolvedVeb &veb,
         format_archive_file_path(error_path, sizeof(error_path),
                                  "manifest.json", veb_filename);
         if (bytes_read < 0) {
-          *error_message = format_message("Failed to read %s", error_path);
+          error_message = format_message("Failed to read %s", error_path);
         } else {
-          *error_message = format_message("Incomplete read of %s", error_path);
+          error_message = format_message("Incomplete read of %s", error_path);
         }
         return true;
       }
@@ -591,17 +591,20 @@ static bool read_veb_manifest(const ResolvedVeb &veb,
   }
 
   if (!manifest_found) {
-    *error_message = format_message("manifest.json not found in VEB file '%s'",
-                                    veb_filename);
+    error_message = format_message("manifest.json not found in VEB file '%s'",
+                                   veb_filename);
     return true;
   }
 
   // Parse JSON manifest
+  // Reject invalid UTF-8, since the name and version end up in messages and
+  // system tables.
   rapidjson::Document manifest;
-  manifest.Parse(manifest_content.c_str());
+  manifest.Parse<rapidjson::kParseValidateEncodingFlag>(
+      manifest_content.c_str());
 
   if (manifest.HasParseError()) {
-    *error_message = format_message(
+    error_message = format_message(
         "Failed to parse manifest.json in '%s': %s at offset %zu", veb_filename,
         rapidjson::GetParseError_En(manifest.GetParseError()),
         manifest.GetErrorOffset());
@@ -610,38 +613,38 @@ static bool read_veb_manifest(const ResolvedVeb &veb,
 
   // Extract version field
   if (!manifest.IsObject() || !manifest.HasMember("version")) {
-    *error_message = format_message(
+    error_message = format_message(
         "manifest.json in '%s' missing 'version' field", veb_filename);
     return true;
   }
 
   const rapidjson::Value &version_value = manifest["version"];
   if (!version_value.IsString()) {
-    *error_message = "'version' field in manifest.json must be a string";
+    error_message = "'version' field in manifest.json must be a string";
     return true;
   }
 
   // Validate name field
   if (!manifest.HasMember("name")) {
-    *error_message = format_message(
-        "manifest.json in '%s' missing 'name' field", veb_filename);
+    error_message = format_message("manifest.json in '%s' missing 'name' field",
+                                   veb_filename);
     return true;
   }
 
   const rapidjson::Value &name_value = manifest["name"];
   if (!name_value.IsString()) {
-    *error_message = "'name' field in manifest.json must be a string";
+    error_message = "'name' field in manifest.json must be a string";
     return true;
   }
 
-  *manifest_name = name_value.GetString();
-  *manifest_version = version_value.GetString();
+  manifest_name = name_value.GetString();
+  manifest_version = version_value.GetString();
   return false;
 }
 
 VebResolveStatus resolve_veb(const std::string &name,
-                             const std::string &version, ResolvedVeb *resolved,
-                             std::string *error_message) {
+                             const std::string &version, ResolvedVeb &resolved,
+                             std::string &error_message) {
   // The name becomes part of a path. Callers that take it from SQL have
   // already checked it, but clone takes it from the donor.
   if (check_extension_name(name, error_message)) {
@@ -653,7 +656,19 @@ VebResolveStatus resolve_veb(const std::string &name,
   // A version that is not safe in a path is never used to build one.
   std::string unused;
   const bool version_is_safe =
-      !version.empty() && !check_extension_version(version, &unused);
+      !version.empty() && !check_extension_version(version, unused);
+
+  // Says why only {name}.veb is tried for an unsafe version, such as one
+  // stored before versions were checked.
+  const std::string unsafe_version_note =
+      version.empty() || version_is_safe
+          ? ""
+          : format_message(
+                "VEB file not found for extension '%s' version '%s': the "
+                "version is no longer allowed in a VEB file name, so the file "
+                "must be named %s",
+                name.c_str(), truncate_for_message(version, 64).c_str(),
+                make_veb_filename(name, "").c_str());
 
   // The version the file must have. Empty when no version was requested and
   // the file is {name}.veb, in which case any manifest version is accepted.
@@ -666,11 +681,11 @@ VebResolveStatus resolve_veb(const std::string &name,
   if (version.empty()) {
     std::string found_version;
     VebResolveStatus status =
-        find_veb_version(name, &found_version, error_message);
+        find_veb_version(name, found_version, error_message);
     if (status != VebResolveStatus::kFound) return status;
-    if (locate_veb_file(make_veb_filename(name, found_version), &veb)) {
+    if (locate_veb_file(make_veb_filename(name, found_version), veb)) {
       // The file was removed after the directory scan.
-      *error_message =
+      error_message =
           format_message("VEB file not found: %s",
                          make_veb_filename(name, found_version).c_str());
       return VebResolveStatus::kNotFound;
@@ -680,47 +695,46 @@ VebResolveStatus resolve_veb(const std::string &name,
   } else {
     // Prefer {name}-{version}.veb, then fall back to {name}.veb.
     if (version_is_safe &&
-        !locate_veb_file(make_veb_filename(name, version), &veb)) {
+        !locate_veb_file(make_veb_filename(name, version), veb)) {
       version_in_filename = true;
-    } else if (locate_veb_file(make_veb_filename(name, ""), &veb)) {
-      *error_message =
+    } else if (locate_veb_file(make_veb_filename(name, ""), veb)) {
+      error_message =
           version_is_safe
               ? format_message("VEB file not found: %s",
                                make_veb_filename(name, version).c_str())
-              : format_message(
-                    "VEB file not found for extension '%s' "
-                    "version '%s'",
-                    name.c_str(), truncate_for_message(version, 64).c_str());
+              : unsafe_version_note;
       return VebResolveStatus::kNotFound;
     }
   }
 
   std::string manifest_name;
   std::string manifest_version;
-  if (read_veb_manifest(veb, &manifest_name, &manifest_version,
-                        error_message)) {
+  if (read_veb_manifest(veb, manifest_name, manifest_version, error_message)) {
     return VebResolveStatus::kError;
   }
 
+  // The manifest can hold anything, so cut its values before quoting them.
+  const std::string shown_manifest_version =
+      truncate_for_message(manifest_version, 64);
+
   if (!expected_version.empty() && manifest_version != expected_version) {
     if (version_in_filename) {
-      *error_message = format_message(
+      error_message = format_message(
           "Version mismatch in '%s': filename says '%s' but manifest says '%s'",
           veb.display_name.c_str(), expected_version.c_str(),
-          manifest_version.c_str());
+          shown_manifest_version.c_str());
       return VebResolveStatus::kError;
     }
     // {name}.veb holds some other version, so the requested one is missing.
-    *error_message =
+    error_message =
         version_is_safe
             ? format_message("VEB file not found: %s (%s has version '%s')",
                              make_veb_filename(name, version).c_str(),
-                             veb.display_name.c_str(), manifest_version.c_str())
-            : format_message(
-                  "VEB file not found for extension '%s' version '%s' (%s has "
-                  "version '%s')",
-                  name.c_str(), truncate_for_message(version, 64).c_str(),
-                  veb.display_name.c_str(), manifest_version.c_str());
+                             veb.display_name.c_str(),
+                             shown_manifest_version.c_str())
+            : format_message("%s, which has version '%s'",
+                             unsafe_version_note.c_str(),
+                             shown_manifest_version.c_str());
     return VebResolveStatus::kNotFound;
   }
 
@@ -728,16 +742,16 @@ VebResolveStatus resolve_veb(const std::string &name,
   // filename to differ from manifest name.
   // Validate manifest name matches expected extension name (VEB basename)
   if (manifest_name != name) {
-    *error_message =
-        format_message("Manifest name '%s' does not match VEB basename '%s'",
-                       manifest_name.c_str(), name.c_str());
+    error_message = format_message(
+        "Manifest name '%s' does not match VEB basename '%s'",
+        truncate_for_message(manifest_name, 64).c_str(), name.c_str());
     return VebResolveStatus::kError;
   }
 
   veb.version = std::move(manifest_version);
   LogVSQL(INFORMATION_LEVEL, "Extension '%s' has version '%s' in '%s'",
           name.c_str(), veb.version.c_str(), veb.display_name.c_str());
-  *resolved = std::move(veb);
+  resolved = std::move(veb);
   return VebResolveStatus::kFound;
 }
 
@@ -1116,37 +1130,28 @@ bool expand_veb_to_directory(const std::string &name, const ResolvedVeb &veb,
   return false;  // Success
 }
 
-// Validate that the .veb bundle for a single extension is present and matches
-// the given metadata, without loading (dlopen'ing) it: the same
-// existence/version/sha256 bar load_installed_extensions() requires at startup.
-// Returns false when it matches; true on mismatch/error with a diagnostic in
-// *error_message.
-static bool extension_matches_on_disk(const std::string &name,
-                                      const std::string &expected_version,
-                                      const std::string &expected_sha256,
-                                      std::string *error_message) {
-  auto fail = [&](std::string msg) {
-    if (error_message != nullptr) *error_message = std::move(msg);
-    return true;
-  };
-
+bool extension_matches_on_disk(const std::string &name,
+                               const std::string &expected_version,
+                               const std::string &expected_sha256,
+                               std::string &error_message) {
   ResolvedVeb veb;
-  std::string resolve_error;
-  if (resolve_veb(name, expected_version, &veb, &resolve_error) !=
+  if (resolve_veb(name, expected_version, veb, error_message) !=
       VebResolveStatus::kFound) {
-    return fail(std::move(resolve_error));
+    return true;
   }
 
   std::string actual_sha256;
   if (calculate_file_sha256(veb.path, actual_sha256)) {
-    return fail(format_message("Failed to compute SHA256 for extension '%s'",
-                               name.c_str()));
+    error_message = format_message(
+        "Failed to compute SHA256 for extension '%s'", name.c_str());
+    return true;
   }
   if (actual_sha256 != expected_sha256) {
-    return fail(format_message(
+    error_message = format_message(
         "Extension '%s' VEB file has changed: expected SHA256 '%s', current "
         "VEB has '%s'",
-        name.c_str(), expected_sha256.c_str(), actual_sha256.c_str()));
+        name.c_str(), expected_sha256.c_str(), actual_sha256.c_str());
+    return true;
   }
   return false;
 }
@@ -1238,10 +1243,11 @@ bool validate_cloned_extensions(const std::string &payload,
         !item["veb_sha256"].IsString()) {
       return fail("Malformed clone extension payload");
     }
-    if (extension_matches_on_disk(
-            item["name"].GetString(), item["version"].GetString(),
-            item["veb_sha256"].GetString(), error_message)) {
-      return true;
+    std::string mismatch;
+    if (extension_matches_on_disk(item["name"].GetString(),
+                                  item["version"].GetString(),
+                                  item["veb_sha256"].GetString(), mismatch)) {
+      return fail(mismatch);
     }
   }
   return false;
@@ -1265,7 +1271,7 @@ static bool load_one_extension(const VictionaryWriteGuard &guard, THD *thd,
   // Find the VEB for the installed version and check its manifest.
   ResolvedVeb veb;
   std::string resolve_error;
-  if (resolve_veb(extension_name, expected_version, &veb, &resolve_error) !=
+  if (resolve_veb(extension_name, expected_version, veb, resolve_error) !=
       VebResolveStatus::kFound) {
     LogVSQL(ERROR_LEVEL, "Cannot load extension '%s' version '%s': %s",
             extension_name.c_str(), expected_version.c_str(),

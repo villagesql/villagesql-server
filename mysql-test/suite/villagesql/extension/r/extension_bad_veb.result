@@ -143,6 +143,9 @@ Created wrong_name.veb with contents:
   manifest.json
 INSTALL EXTENSION `wrong_name`;
 ERROR HY000: Manifest name 'wrong' does not match VEB basename 'wrong_name'
+# manifest.json with invalid UTF-8
+INSTALL EXTENSION bad_utf8;
+ERROR HY000: Failed to parse manifest.json in 'bad_utf8.veb': Invalid encoding in string. at offset 36
 #
 # CASE SENSITIVITY (normalization should make these conflict)
 #
