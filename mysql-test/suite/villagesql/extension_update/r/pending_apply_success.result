@@ -24,7 +24,6 @@ SELECT extension_name, extension_version, pending_version, pending_last_error
 FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
 EXTENSION_NAME	EXTENSION_VERSION	PENDING_VERSION	PENDING_LAST_ERROR
 update_test	1.0.0	2.0.0	NULL
-# still 1.0.0: update is only pending until restart
 SELECT JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_name')) = r.EXTENSION_NAME
 AS name_matches,
 JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_version')) = e.EXTENSION_VERSION
@@ -39,7 +38,6 @@ SELECT extension_name, extension_version, pending_version, pending_last_error
 FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
 EXTENSION_NAME	EXTENSION_VERSION	PENDING_VERSION	PENDING_LAST_ERROR
 update_test	2.0.0	NULL	NULL
-# now 2.0.0: pending update applied at restart
 SELECT JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_name')) = r.EXTENSION_NAME
 AS name_matches,
 JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_version')) = e.EXTENSION_VERSION

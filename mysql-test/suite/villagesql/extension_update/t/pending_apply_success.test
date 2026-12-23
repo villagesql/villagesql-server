@@ -44,7 +44,7 @@ ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
 SELECT extension_name, extension_version, pending_version, pending_last_error
   FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
 
---echo # still 1.0.0: update is only pending until restart
+# Registration JSON still reports 1.0.0 until the restart.
 SELECT JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_name')) = r.EXTENSION_NAME
          AS name_matches,
        JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_version')) = e.EXTENSION_VERSION
@@ -59,7 +59,7 @@ WHERE r.EXTENSION_NAME = 'update_test';
 SELECT extension_name, extension_version, pending_version, pending_last_error
   FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
 
---echo # now 2.0.0: pending update applied at restart
+# Registration JSON now reports 2.0.0.
 SELECT JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_name')) = r.EXTENSION_NAME
          AS name_matches,
        JSON_UNQUOTE(JSON_EXTRACT(r.REGISTRATION_JSON, '$.extension_version')) = e.EXTENSION_VERSION

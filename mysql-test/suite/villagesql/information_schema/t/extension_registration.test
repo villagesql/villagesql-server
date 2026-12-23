@@ -2,7 +2,7 @@
 # Verifies the table exists, shows no rows when no extensions are installed,
 # and shows correct metadata after install/uninstall.
 
-# sdk_version is build-time; normalize to avoid churn.
+# sdk_version and extension_version are build-time; normalize to avoid churn.
 
 --echo # No extensions installed - table should be empty
 SELECT * FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION;
@@ -16,7 +16,7 @@ SELECT * FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION;
 INSTALL EXTENSION foo;
 --source include/villagesql/install_complex_extension.inc
 
---replace_regex /"sdk_version":"[^"]*"/"sdk_version":"SDK_VERSION"/
+--replace_regex /"sdk_version":"[^"]*"/"sdk_version":"SDK_VERSION"/ /"extension_version":"[^"]*"/"extension_version":"EXT_VERSION"/
 SELECT * FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION ORDER BY EXTENSION_NAME;
 
 --echo # name/version in JSON must match the persisted identity, not be empty
