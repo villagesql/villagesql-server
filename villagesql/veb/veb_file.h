@@ -65,17 +65,24 @@ enum class VebResolveStatus { kFound, kNotFound, kError };
 // ALTER EXTENSION, startup, applying a queued update at restart, and clone
 // validation all use it.
 //
-// With a version, uses {name}-{version}.veb if it exists, else {name}.veb if
-// its manifest has that version. A version that fails check_extension_version
-// is never used to build a path, so only {name}.veb is tried for it; callers
-// that take a version from SQL reject such versions before calling this.
+// Files are looked up in this order. The last two layouts are deprecated.
+//   1. {name}/{version}/{name}.veb
+//   2. {name}-{version}.veb
+//   3. {name}.veb
 //
-// With an empty version, uses {name}.veb if it exists, else the only
-// {name}-{version}.veb. More than one versioned file is an error, because the
-// caller must name the version.
+// With a version, uses the first of these that exists, where {name}.veb counts
+// only if its manifest has that version. A version that fails
+// check_extension_version is never used to build a path, so only {name}.veb is
+// tried for it; callers that take a version from SQL reject such versions
+// before calling this.
+//
+// With an empty version, uses the only {name}/{version}/{name}.veb. If there is
+// none, uses {name}.veb, else the only {name}-{version}.veb. More than one
+// version in the same layout is an error, because the caller must name the
+// version.
 //
 // The manifest's name must equal `name`, and the manifest's version must equal
-// the version in the filename or the one requested.
+// the version in the path or the one requested.
 //
 // Returns kFound and fills resolved on success. Returns kNotFound if no file
 // matches, and kError for anything else (an unreadable file or manifest, a
