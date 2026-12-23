@@ -109,6 +109,9 @@ struct DependentSpParamSnapshot {
   std::string sp_name;
   std::string param_name;
   std::string type_name;
+  // The parameter's type parameters in canonical "key=value,..." form; empty
+  // for a parameter without them.
+  std::string type_parameters;
 };
 
 struct UpdatePreCheckInput {
