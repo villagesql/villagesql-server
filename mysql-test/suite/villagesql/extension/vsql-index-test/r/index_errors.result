@@ -46,6 +46,21 @@ ERROR HY000: Index 'idx_ef' on custom index type 'dummy_index_hnsw': ef_construc
 CREATE INDEX idx_mixed ON t (b) USING EXTENDED(dummy_index_hnsw)
 WITH (M = 16, ef_construction = 99999, label = 'l2');
 ERROR HY000: Index 'idx_mixed' on custom index type 'dummy_index_hnsw': ef_construction must be a positive integer <= 65536, got '99999'
+# --- CREATE INDEX: WITH value containing ',' or '=' ---
+CREATE INDEX idx_comma ON t (b) USING EXTENDED(dummy_index_hnsw)
+WITH (label = 'a,b');
+ERROR HY000: Index 'idx_comma' on custom index type 'dummy_index_hnsw': parameter 'label' must not contain ',' or '='
+CREATE INDEX idx_equals ON t (b) USING EXTENDED(dummy_index_hnsw)
+WITH (label = 'a=b');
+ERROR HY000: Index 'idx_equals' on custom index type 'dummy_index_hnsw': parameter 'label' must not contain ',' or '='
+# --- CREATE INDEX: WITH a repeated parameter ---
+CREATE INDEX idx_dup ON t (b) USING EXTENDED(dummy_index_hnsw)
+WITH (M = 8, M = 32);
+ERROR HY000: Index 'idx_dup' on custom index type 'dummy_index_hnsw': duplicate parameter 'm'
+# Parameter names are case-insensitive, so this repeats M too.
+CREATE INDEX idx_dup_case ON t (b) USING EXTENDED(dummy_index_hnsw)
+WITH (M = 8, m = 32);
+ERROR HY000: Index 'idx_dup_case' on custom index type 'dummy_index_hnsw': duplicate parameter 'm'
 # --- Drop+re-add: old type matches profile but new type does not (error) ---
 CREATE TABLE t_readd (id INT PRIMARY KEY, a dummy_type_vector);
 ALTER TABLE t_readd DROP COLUMN a, ADD COLUMN a INT,

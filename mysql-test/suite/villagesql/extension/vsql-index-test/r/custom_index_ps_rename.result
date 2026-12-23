@@ -9,7 +9,7 @@ EXECUTE other;
 EXECUTE s_back;
 EXECUTE s;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 t2	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 EXECUTE s_back;
@@ -20,14 +20,14 @@ EXECUTE other;
 EXECUTE r_back;
 EXECUTE r;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	t1	i_r	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	t1	i_r	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 t1	i_r	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 EXECUTE r_back;
 EXECUTE s; EXECUTE s_back; EXECUTE r; DEALLOCATE PREPARE r|
 EXECUTE r_back; EXECUTE s; DEALLOCATE PREPARE s_back|
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 t2	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 SHOW CREATE TABLE t2;
@@ -36,7 +36,7 @@ t2	CREATE TABLE `t2` (
   `id` int NOT NULL,
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 RENAME TABLE t2 TO t1;
 CREATE PROCEDURE p_rename()
@@ -50,7 +50,7 @@ CALL p_rename();
 CALL p_rename();
 CALL p_rename();
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	t1	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	t1	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 t1	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 SHOW CREATE TABLE t1;
@@ -59,7 +59,7 @@ t1	CREATE TABLE `t1` (
   `id` int NOT NULL,
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 DROP PROCEDURE p_rename;
 DEALLOCATE PREPARE s;

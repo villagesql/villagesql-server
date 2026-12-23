@@ -10,7 +10,7 @@ INDEX MixedIdx (a) USING EXTENDED(dummy_index_hnsw)
 );
 # --- Stored rows: db and table names lower-cased, index name as entered ---
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-mixeddb	mixedtab	MixedIdx	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+mixeddb	mixedtab	MixedIdx	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 mixedtab	MixedIdx	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 # --- CUSTOM_INDEXES reports the CREATE-time case, not the stored case ---

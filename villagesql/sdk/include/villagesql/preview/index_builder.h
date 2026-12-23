@@ -31,8 +31,8 @@
 //
 // 1. Define your per-index storage context and optional options struct:
 //
-//   // Must be a POD: the server allocates it from the index heap, so no
-//   // constructor or destructor ever runs for it.
+//   // Must be trivial and standard-layout: the server allocates it from the
+//   // index heap, so no constructor or destructor ever runs for it.
 //   struct HNSWOptions {
 //     int M;
 //     int ef_construction;
@@ -1202,16 +1202,27 @@ class GlobalBuilder {
   //   OptionStructParseFn: bool fn(const std::map<std::string, std::string> &,
   //                                OptionsStruct *, char *, uint32_t)
   //
-  // ParseFn completes the WITH (...) parameters and validates them. The
-  // server calls it once at CREATE INDEX, where it validates the
-  // user-supplied parameters and allows user to fill in defaults.
+  // The server calls both, ParseFn first, at CREATE INDEX and every time the
+  // index is opened.
   //
-  // OptionStructParseFn parses the completed parameter set into the options
-  // struct. It's called on index load.
+  // ParseFn completes the WITH (...) parameters: it fills in a default for each
+  // parameter that is missing. What it leaves in the map is what the server
+  // persists with the index.
   //
-  // OptionsStruct must be a POD. The server allocates it from the index heap,
-  // which runs no constructor and no destructor, so it cannot hold a
-  // std::string or any other member that owns memory.
+  // On every open the server passes the persisted set back to ParseFn. ParseFn
+  // must not change or remove a persisted parameter; if it does, the index
+  // does not open. It may add one, for example a parameter that a newer
+  // version of the extension introduced with a default. An added parameter is
+  // not persisted, so the index takes whatever default the extension version
+  // in use gives it, and a later change to that default changes the index too.
+  // Keeping that default stable is up to the extension.
+  //
+  // OptionStructParseFn fills the options struct from the parameters ParseFn
+  // completed.
+  //
+  // OptionsStruct must be trivial and standard-layout. The server allocates it
+  // from the index heap, which runs no constructor and no destructor, so it
+  // cannot hold a std::string or any other member that owns memory.
   template <typename OptionsStruct, auto ParseFn>
   constexpr GlobalBuilder<Context, Bits | kOptions> options() && {
     static_assert((Bits & kOptions) == 0,
@@ -1221,9 +1232,11 @@ class GlobalBuilder {
         "options<Options, &Parse>(): Options has no member 'parse'. "
         "Please provide 'static bool parse(const std::map<std::string, "
         "std::string> &, Options *, char *, uint32_t)'");
-    static_assert(std::is_trivial_v<OptionsStruct> &&
-                      std::is_standard_layout_v<OptionsStruct>,
-                  "options<>(): Options must be a POD struct.");
+    static_assert(std::is_trivial_v<OptionsStruct>,
+                  "options<>(): OptionsStruct must be trivial: the server runs "
+                  "no constructor or destructor for it");
+    static_assert(std::is_standard_layout_v<OptionsStruct>,
+                  "options<>(): OptionsStruct must be standard-layout");
     intf_.options_size = static_cast<uint32_t>(sizeof(OptionsStruct));
     intf_.parse = detail::IndexParseWrapper<OptionsStruct, ParseFn>::invoke;
     return {name_, intf_};
@@ -1804,12 +1817,7 @@ struct CapabilityTraits<::vsql::preview_index_builder::IndexTypeCapability<N>> {
       "vsql::preview_index_builder::IndexTypeCapability";
   using CapabilityConfigType = vef_preview_index_type_ext_desc_t;
   static constexpr const char *kVtableHash = "ver-1";
-  // ver-2: vef_type_index_parse_func_t changed signature, so a ver-1 extension
-  // would hand over a pointer the server calls with the wrong argument list.
-  // The struct layout is unchanged from ver-1, which is exactly why this hash
-  // has to carry the difference: only the pointed-to function type moved, and
-  // nothing about the layout would reveal it.
-  static constexpr const char *kCapabilityConfigHash = "ver-2";
+  static constexpr const char *kCapabilityConfigHash = "ver-1";
 
   static void *vtable_destination(
       ::vsql::preview_index_builder::IndexTypeCapability<N> *p) noexcept {

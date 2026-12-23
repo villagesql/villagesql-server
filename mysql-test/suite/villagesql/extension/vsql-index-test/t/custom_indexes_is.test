@@ -84,7 +84,8 @@ WHERE TABLE_SCHEMA = 'test';
 --echo # --- A single parameter is reachable by key ---
 # The column is JSON, so one parameter can be extracted without parsing the
 # whole object. That the values are JSON *strings*
-SELECT INDEX_NAME, INDEX_TYPE_PARAMETERS->>'$.M' AS m_raw
+# Parameter names are stored lowercased, so M is found under 'm'.
+SELECT INDEX_NAME, INDEX_TYPE_PARAMETERS->>'$.m' AS m_raw
 FROM INFORMATION_SCHEMA.CUSTOM_INDEXES
 WHERE TABLE_SCHEMA = 'test' AND INDEX_NAME = 'idx_ext';
 

@@ -406,11 +406,13 @@ static dberr_t parse_index_options(dict_index_t *index,
     return DB_VILLAGESQL_ERROR;
   }
 
-  if (!(completed == params)) {
+  // The index type may add parameters a newer version introduced, but it must
+  // keep every stored one as it is.
+  if (!params.is_subset_of(completed)) {
     ib::error(ER_VILLAGESQL_GENERIC_MESSAGE)
-        << "Custom index " << index->name << ": stored parameters '"
-        << params.str() << "' are not what the index type completes them to ('"
-        << completed.str() << "')";
+        << "Custom index " << index->name << ": the index type changed or "
+        << "dropped stored parameters '" << params.str() << "' (it completes "
+        << "them to '" << completed.str() << "')";
     return DB_VILLAGESQL_ERROR;
   }
 

@@ -43,7 +43,7 @@ bool IndexTypeDescriptor::parse(const TypeParameters &in,
     return false;
   }
 
-  const vef_type_params_t params = {in.count(), in.key_data(), in.value_data()};
+  const vef_type_params_t params = in.abi_params();
 
   char buf[VEF_MAX_TYPE_PARAMS_STRING_LEN];
   vef_inferred_type_params_t out = {buf, sizeof(buf), 0, false};

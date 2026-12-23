@@ -387,6 +387,28 @@ TypeParameters TypeParameters::from_raw(const std::string_view raw) {
   return TypeParameters(std::move(canonical));
 }
 
+bool TypeParameters::is_subset_of(const TypeParameters &other) const {
+  if (has_error() || other.has_error() || other.keys_.size() < keys_.size())
+    return false;
+  // Both key lists are sorted with the parameter collation (see from_raw()),
+  // so one pass over each is enough.
+  const CHARSET_INFO *cs = type_parameter_collation();
+  auto compare = [cs](const std::string &a, const std::string &b) {
+    return my_strnncoll(cs, pointer_cast<const uint8_t *>(a.data()), a.size(),
+                        pointer_cast<const uint8_t *>(b.data()), b.size());
+  };
+  size_t j = 0;
+  for (size_t i = 0; i < keys_.size(); i++) {
+    // Skip the keys only other has.
+    while (j < other.keys_.size() && compare(other.keys_[j], keys_[i]) < 0) j++;
+    if (j == other.keys_.size() || compare(other.keys_[j], keys_[i]) != 0 ||
+        other.values_[j] != values_[i])
+      return false;
+    j++;
+  }
+  return true;
+}
+
 std::string TypeParameters::to_json() const {
   // keys_/values_ are already the parsed form of str_, so serialize those
   // rather than re-splitting the canonical string.

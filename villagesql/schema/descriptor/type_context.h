@@ -156,6 +156,11 @@ class TypeParameters {
   bool operator==(const TypeParameters &other) const {
     return error_ == other.error_ && str_ == other.str_;
   }
+
+  // True when every key of this set is in other with the same value.
+  // Keys match under the parameter collation, the same way
+  // duplicates are found; values must be identical.
+  bool is_subset_of(const TypeParameters &other) const;
   bool operator<(const TypeParameters &other) const {
     return str_ < other.str_;
   }

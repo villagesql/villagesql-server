@@ -80,8 +80,8 @@ constexpr unsigned long kMaxEfConstruction = kMaxM;
 
 // Options parsed from WITH (...) at CREATE INDEX time.
 // Passed as index_ctx->options during create(); available via index_ctx in
-// every call. Must stay a POD: the server allocates it from the index heap,
-// which runs no constructor and no destructor.
+// every call. Must stay trivial and standard-layout: the server allocates it
+// from the index heap, which runs no constructor and no destructor.
 struct DummyHNSWOptions {
   uint32_t M;
   uint32_t ef_construction;

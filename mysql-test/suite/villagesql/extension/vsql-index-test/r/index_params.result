@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 SET SESSION debug='+d,villagesql_custom_index_proceed';
 CREATE TABLE t (id INT PRIMARY KEY,
@@ -156,5 +155,3 @@ t_fix	idx_fix	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 DROP TABLE t_fix;
 SET SESSION debug='-d,villagesql_custom_index_proceed';
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

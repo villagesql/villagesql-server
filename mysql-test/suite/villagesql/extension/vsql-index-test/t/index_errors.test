@@ -8,6 +8,7 @@
 #   Non-custom column with no default profile
 #   Explicit profile for wrong column type
 #   WITH (...) naming an unknown option, or giving one an unusable value
+#   WITH (...) with ',' or '=' in a value, or a repeated parameter
 #   Profile validated against new column type when column is dropped and re-added
 #   UNINSTALL EXTENSION blocked by: custom type columns, live custom index, index profile
 #   UNINSTALL then INSTALL in the same session (ghost-descriptor regression)
@@ -84,6 +85,28 @@ CREATE INDEX idx_ef ON t (b) USING EXTENDED(dummy_index_hnsw)
 --error ER_VILLAGESQL_GENERIC_ERROR
 CREATE INDEX idx_mixed ON t (b) USING EXTENDED(dummy_index_hnsw)
   WITH (M = 16, ef_construction = 99999, label = 'l2');
+
+--echo # --- CREATE INDEX: WITH value containing ',' or '=' ---
+# The stored form separates parameters with ',' and '=', so either one inside a
+# value would split it into parameters the user never wrote.
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX idx_comma ON t (b) USING EXTENDED(dummy_index_hnsw)
+  WITH (label = 'a,b');
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX idx_equals ON t (b) USING EXTENDED(dummy_index_hnsw)
+  WITH (label = 'a=b');
+
+--echo # --- CREATE INDEX: WITH a repeated parameter ---
+# Keeping either value would silently drop the other.
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX idx_dup ON t (b) USING EXTENDED(dummy_index_hnsw)
+  WITH (M = 8, M = 32);
+
+--echo # Parameter names are case-insensitive, so this repeats M too.
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX idx_dup_case ON t (b) USING EXTENDED(dummy_index_hnsw)
+  WITH (M = 8, m = 32);
 
 --echo # --- Drop+re-add: old type matches profile but new type does not (error) ---
 # Column a was dummy_type_vector (T1); re-added as INT (T2). Profile requires

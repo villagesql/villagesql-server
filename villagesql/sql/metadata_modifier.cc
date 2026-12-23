@@ -18,6 +18,7 @@
 
 #include <limits>
 #include <map>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -133,6 +134,22 @@ static std::string index_with_params_to_raw(
     }
   }
   return raw;
+}
+
+// Returns the first parameter whose key or quoted value contains ',' or '=',
+// or nullptr. The raw "k=v,k=v" form reads those back as separators, so such a
+// parameter would turn into ones the user never wrote.
+static const IndexWithParam *index_with_param_with_separator(
+    const Mem_root_array<IndexWithParam> &params) {
+  auto has_separator = [](const LEX_CSTRING &s) {
+    return std::string_view(s.str, s.length).find_first_of(",=") !=
+           std::string_view::npos;
+  };
+  for (const IndexWithParam &p : params) {
+    if (has_separator(p.key) || (p.is_string && has_separator(p.value.str)))
+      return &p;
+  }
+  return nullptr;
 }
 
 // An index type completing its parameters may add them or change their values,
@@ -349,6 +366,15 @@ bool Metadata_modifier::add_indexes(THD *thd [[maybe_unused]], const char *db,
       TypeParameters params;
       if (kci.custom_index_params != nullptr &&
           !kci.custom_index_params->empty()) {
+        if (const IndexWithParam *bad =
+                index_with_param_with_separator(*kci.custom_index_params)) {
+          villagesql_error(
+              "Index '%s' on custom index type '%s': parameter '%.*s' must not "
+              "contain ',' or '='",
+              MYF(0), index_name.c_str(), type_name.c_str(),
+              static_cast<int>(bad->key.length), bad->key.str);
+          return true;
+        }
         params = TypeParameters::from_raw(
             index_with_params_to_raw(*kci.custom_index_params));
         if (params.has_error()) {
@@ -1232,13 +1258,13 @@ bool Metadata_modifier::resolve_index_params() {
   if (to_add_indexes_.empty()) return false;
 
   auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_read_lock();
+  auto guard = vclient.get_read_guard();
 
   for (IndexEntry &entry : to_add_indexes_) {
     const IndexTypeDescriptorKey key(
         entry.index_type_name, entry.extension_name, entry.extension_version);
     const IndexTypeDescriptor *desc =
-        vclient.index_type_descriptors().get_committed(key);
+        guard.index_type_descriptors().get_committed(key);
     if (desc == nullptr) {
       // validate_entries() just confirmed the descriptor is there.
       assert(false);

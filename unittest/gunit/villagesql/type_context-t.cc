@@ -426,6 +426,27 @@ TEST_F(TypeParametersTest, Equality) {
   EXPECT_FALSE(a == c);
 }
 
+TEST_F(TypeParametersTest, IsSubsetOf) {
+  using villagesql::TypeParameters;
+  const TypeParameters stored = TypeParameters::from_raw("ef=200,m=16");
+  EXPECT_TRUE(stored.is_subset_of(stored));
+  EXPECT_TRUE(stored.is_subset_of(TypeParameters::from_raw("ef=200,m=16")));
+  EXPECT_TRUE(stored.is_subset_of(TypeParameters::from_raw("m=16,ef=200")));
+  EXPECT_TRUE(TypeParameters().is_subset_of(stored));
+  // other may add keys before, between or after ours.
+  EXPECT_TRUE(stored.is_subset_of(TypeParameters::from_raw("a=x,ef=200,m=16")));
+  EXPECT_TRUE(
+      stored.is_subset_of(TypeParameters::from_raw("ef=200,label=x,m=16")));
+  EXPECT_TRUE(stored.is_subset_of(TypeParameters::from_raw("ef=200,m=16,z=x")));
+  // A changed value or a dropped key is not a subset.
+  EXPECT_FALSE(stored.is_subset_of(TypeParameters::from_raw("ef=200,m=32")));
+  EXPECT_FALSE(stored.is_subset_of(TypeParameters::from_raw("m=16")));
+  EXPECT_FALSE(stored.is_subset_of(TypeParameters()));
+  // Keys match under the parameter collation, which ignores accents.
+  EXPECT_TRUE(TypeParameters::from_raw("café=1").is_subset_of(
+      TypeParameters::from_raw("cafe=1")));
+}
+
 TEST_F(TypeParametersTest, Ordering) {
   villagesql::TypeParameters a =
       villagesql::TypeParameters::from_raw("dimension=1536");

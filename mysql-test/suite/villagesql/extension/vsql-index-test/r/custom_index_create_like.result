@@ -7,12 +7,12 @@ INDEX i_none (d dummy_profile_hnsw_none) USING EXTENDED(dummy_index_hnsw));
 CREATE TABLE dst LIKE src;
 # dst has the same profile on every key part as src.
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	dst	i_default	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	dst	i_desc	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	dst	i_none	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	src	i_default	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	src	i_desc	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	src	i_none	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	dst	i_default	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	dst	i_desc	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	dst	i_none	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	src	i_default	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	src	i_desc	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	src	i_none	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 dst	i_default	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 dst	i_desc	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
@@ -28,19 +28,19 @@ dst	CREATE TABLE `dst` (
   `b` vsql_index_test.dummy_type_vector DEFAULT NULL,
   `d` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i_default` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`),
-  KEY `i_desc` (`b` `vsql_index_test`.`dummy_profile_hnsw_desc` DESC) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`),
-  KEY `i_none` (`d` `vsql_index_test`.`dummy_profile_hnsw_none`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i_default` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16),
+  KEY `i_desc` (`b` `vsql_index_test`.`dummy_profile_hnsw_desc` DESC) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16),
+  KEY `i_none` (`d` `vsql_index_test`.`dummy_profile_hnsw_none`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 # A rebuild of the copy keeps the profiles too.
 ALTER TABLE dst FORCE;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	dst	i_default	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	dst	i_desc	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	dst	i_none	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	src	i_default	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	src	i_desc	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	src	i_none	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	dst	i_default	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	dst	i_desc	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	dst	i_none	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	src	i_default	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	src	i_desc	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	src	i_none	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 dst	i_default	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 dst	i_desc	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
