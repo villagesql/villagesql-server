@@ -1,19 +1,31 @@
 INSTALL EXTENSION vsql_test_only;
 CREATE TABLE t_drop (v LENIENT_PARAM_TYPE('length=3,label=abc'));
+CREATE TABLE t_parent (id INT PRIMARY KEY,
+v LENIENT_PARAM_TYPE('length=3,label=abc'));
+CREATE TABLE t_child (id INT PRIMARY KEY, pid INT,
+FOREIGN KEY (pid) REFERENCES t_parent (id));
 CREATE DATABASE db_drop;
 CREATE TABLE db_drop.t_drop (v LENIENT_PARAM_TYPE('length=3,label=abc'));
 SET SESSION debug='+d,skip_dd_table_access_check';
 UPDATE villagesql.custom_columns
 SET type_parameters = JSON_OBJECT('length', '3', 'label', 'a,b')
-WHERE db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop';
+WHERE (db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop')
+OR (db_name = DATABASE() AND table_name = 't_parent');
 # restart
 SELECT COUNT(*) FROM t_drop;
 ERROR HY000: Invalid stored type parameters: invalid delimiter in stored type parameters
 DROP TABLE t_drop;
 DROP DATABASE db_drop;
+# A foreign key still prevents dropping the parent alone.
+DROP TABLE t_parent;
+ERROR HY000: Cannot drop table 't_parent' referenced by a foreign key constraint 't_child_ibfk_1' on table 't_child'.
+SELECT COUNT(*) FROM t_parent;
+ERROR HY000: Invalid stored type parameters: invalid delimiter in stored type parameters
+DROP TABLE t_child, t_parent;
 SET SESSION debug='+d,skip_dd_table_access_check';
 SELECT COUNT(*) FROM villagesql.custom_columns
-WHERE db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop';
+WHERE (db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop')
+OR (db_name = DATABASE() AND table_name = 't_parent');
 COUNT(*)
 0
 UNINSTALL EXTENSION vsql_test_only;

@@ -2,6 +2,10 @@
 --source include/have_debug.inc
 INSTALL EXTENSION vsql_test_only;
 CREATE TABLE t_drop (v LENIENT_PARAM_TYPE('length=3,label=abc'));
+CREATE TABLE t_parent (id INT PRIMARY KEY,
+  v LENIENT_PARAM_TYPE('length=3,label=abc'));
+CREATE TABLE t_child (id INT PRIMARY KEY, pid INT,
+  FOREIGN KEY (pid) REFERENCES t_parent (id));
 CREATE DATABASE db_drop;
 CREATE TABLE db_drop.t_drop (v LENIENT_PARAM_TYPE('length=3,label=abc'));
 
@@ -9,7 +13,8 @@ CREATE TABLE db_drop.t_drop (v LENIENT_PARAM_TYPE('length=3,label=abc'));
 --source include/villagesql/internal_schema_test.inc
 UPDATE villagesql.custom_columns
   SET type_parameters = JSON_OBJECT('length', '3', 'label', 'a,b')
-  WHERE db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop';
+  WHERE (db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop')
+    OR (db_name = DATABASE() AND table_name = 't_parent');
 --source include/restart_mysqld.inc
 
 --error ER_VILLAGESQL_GENERIC_ERROR
@@ -17,8 +22,17 @@ SELECT COUNT(*) FROM t_drop;
 DROP TABLE t_drop;
 DROP DATABASE db_drop;
 
+--echo # A foreign key still prevents dropping the parent alone.
+--error ER_FK_CANNOT_DROP_PARENT
+DROP TABLE t_parent;
+# The failed drop leaves no table definition without the custom type cached.
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT COUNT(*) FROM t_parent;
+DROP TABLE t_child, t_parent;
+
 --source include/villagesql/internal_schema_test.inc
 SELECT COUNT(*) FROM villagesql.custom_columns
-  WHERE db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop';
+  WHERE (db_name IN (DATABASE(), 'db_drop') AND table_name = 't_drop')
+    OR (db_name = DATABASE() AND table_name = 't_parent');
 
 UNINSTALL EXTENSION vsql_test_only;
