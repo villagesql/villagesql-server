@@ -491,21 +491,20 @@ static VebResolveStatus multiple_versions_error(const std::string &name,
 }
 
 // Collect the versions that have a {name}/{version}/{name}.veb. A missing
-// {name} directory is not an error.
-static VebResolveStatus scan_version_dirs(const std::string &name,
-                                          std::vector<std::string> &versions,
-                                          std::string &error_message) {
+// {name} directory is not an error. Returns true on error.
+static bool scan_version_dirs(const std::string &name,
+                              std::vector<std::string> &versions,
+                              std::string &error_message) {
   const std::filesystem::path name_dir =
       std::filesystem::path(opt_veb_dir) / name;
   std::error_code ec;
-  if (!std::filesystem::is_directory(name_dir, ec))
-    return VebResolveStatus::kFound;
+  if (!std::filesystem::is_directory(name_dir, ec)) return false;
 
   std::filesystem::directory_iterator it(name_dir, ec);
   if (ec) {
     error_message = format_message("Cannot open VEB directory '%s'",
                                    name_dir.string().c_str());
-    return VebResolveStatus::kError;
+    return true;
   }
 
   const std::string veb_filename = name + ".veb";
@@ -520,7 +519,7 @@ static VebResolveStatus scan_version_dirs(const std::string &name,
     }
     versions.push_back(version);
   }
-  return VebResolveStatus::kFound;
+  return false;
 }
 
 // Find an extension's file when no version was given. Uses the only
@@ -532,9 +531,9 @@ static VebResolveStatus find_veb_version(const std::string &name,
                                          VebLayout &layout,
                                          std::string &error_message) {
   std::vector<std::string> dir_versions;
-  VebResolveStatus status =
-      scan_version_dirs(name, dir_versions, error_message);
-  if (status != VebResolveStatus::kFound) return status;
+  if (scan_version_dirs(name, dir_versions, error_message)) {
+    return VebResolveStatus::kError;
+  }
 
   if (dir_versions.size() > 1) {
     return multiple_versions_error(
@@ -594,9 +593,8 @@ static VebResolveStatus find_veb_version(const std::string &name,
     return VebResolveStatus::kFound;
   }
 
-  error_message = format_message(
-      "VEB file not found: %s",
-      make_veb_relpath(name, "{version}", VebLayout::kVersionDir).c_str());
+  error_message = format_message("No VEB file found for extension '%s' in '%s'",
+                                 name.c_str(), veb_dir.c_str());
   return VebResolveStatus::kNotFound;
 }
 
@@ -855,7 +853,9 @@ VebResolveStatus resolve_veb(const std::string &name,
 
   // TODO(villagesql-general): Raise this to a warning once everything that
   // writes VEB files uses the new layout, then remove the old layouts.
-  if (layout != VebLayout::kVersionDir) {
+  std::string unused_error;
+  if (layout != VebLayout::kVersionDir &&
+      !check_extension_version(veb.version, unused_error)) {
     LogVSQL(
         INFORMATION_LEVEL,
         "VEB file '%s' uses a deprecated layout; move it to '%s'",
