@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "villagesql/sdk/include/villagesql/abi/legacy/ping.h"
 #include "villagesql/sdk/include/villagesql/abi/preview/keyring.h"
 #include "villagesql/sdk/include/villagesql/abi/preview/mysql_services.h"
 #include "villagesql/sdk/include/villagesql/abi/preview/ping.h"

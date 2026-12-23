@@ -61,4 +61,10 @@ ABI_SIZE(vef_ping_service_t, 16);
 ABI_FIELD(vef_ping_service_t, header, 0);
 ABI_FIELD(vef_ping_service_t, ping, 8);
 
+// Legacy registry structs, frozen for the Rust SDK, so their sizes are exact.
+ABI_SIZE_FIXED(vef_preview_ping_t, 16);
+ABI_FIELD(vef_preview_ping_t, version, 0);
+ABI_FIELD(vef_preview_ping_t, ping, 8);
+ABI_VALUE(VEF_PREVIEW_PING_ABI_VERSION, 1);
+
 #undef ABI_LIST

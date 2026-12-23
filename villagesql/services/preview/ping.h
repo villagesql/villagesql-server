@@ -16,6 +16,7 @@
 #ifndef VILLAGESQL_SERVICES_PREVIEW_PING_H
 #define VILLAGESQL_SERVICES_PREVIEW_PING_H
 
+#include "villagesql/sdk/include/villagesql/abi/legacy/ping.h"
 #include "villagesql/sdk/include/villagesql/abi/preview/ping.h"
 
 namespace villagesql::services {
