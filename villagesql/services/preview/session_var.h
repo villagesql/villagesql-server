@@ -38,6 +38,20 @@ bool on_populate_session_var(const PopulateContext &ctx,
 // Returns true if any variable could not be unregistered.
 bool on_depopulate_session_var(const DepopulateContext &ctx);
 
+// Returns the session_var service the server places in
+// vef_register_arg_t.session_var.
+const vef_session_var_service_t *session_var_service();
+
+// Active slot hooks for vef_registration_t.session_var. Populate registers the
+// variables of every descriptor list in the request, in order. If one fails, it
+// unregisters the lists it registered and returns true with error_message set.
+// Depopulate unregisters them in reverse and returns true if some could not be.
+bool populate_session_var_request(const PopulateContext &ctx,
+                                  const vef_slot_header_t *config,
+                                  std::string &error_message);
+bool depopulate_session_var_request(const DepopulateContext &ctx,
+                                    const vef_slot_header_t *config);
+
 }  // namespace villagesql::services
 
 #endif  // VILLAGESQL_SERVICES_PREVIEW_SESSION_VAR_H

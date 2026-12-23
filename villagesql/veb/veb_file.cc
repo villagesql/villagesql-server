@@ -56,6 +56,7 @@
 #include "villagesql/schema/victionary_client.h"
 #include "villagesql/services/capability_registry.h"
 #include "villagesql/services/preview/ping.h"
+#include "villagesql/services/preview/session_var.h"
 #include "villagesql/services/sys_var_access.h"
 #include "villagesql/veb/register.h"
 #include "villagesql/veb/sql_extension.h"
@@ -2270,7 +2271,8 @@ bool open_vef_extension(const std::string &so_path, vef_protocol_t max_protocol,
                         MYSQL_VERSION_PATCH, nullptr},
       .vef_version = {VSQL_MAJOR_VERSION, VSQL_MINOR_VERSION,
                       VSQL_PATCH_VERSION, nullptr},
-      .ping = villagesql::services::ping_service()};
+      .ping = villagesql::services::ping_service(),
+      .session_var = villagesql::services::session_var_service()};
 
   // Tests of the SDK's slot checks: a server that does not fill a slot, and a
   // slot that points at the wrong sub-struct.

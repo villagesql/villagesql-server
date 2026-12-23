@@ -78,10 +78,15 @@ namespace vsql::detail {
 //
 // If it uses a request slot, it also defines:
 //   using RequestType = ...;
-//       The request sub-struct the slot points to. The wrapper owns it and
-//       fills in its header.
-//   static const RequestType *request(const Capability* p);
-//       The wrapper's request.
+//       The request sub-struct the slot points to. Every wrapper of the
+//       feature adds one item to it, so the SDK owns it and fills it once all
+//       the extension's wrappers are known.
+//   using RequestItemType = ...;
+//       What each item of the request points to.
+//   static constexpr vef_slot_tag_t kRequestTag;
+//       The tag the SDK puts in the request's header.
+//   static const RequestItemType *request_item(const Capability* p);
+//       The wrapper's item. Its address identifies the wrapper to the server.
 //   static const RequestType **request_slot(vef_registration_t *reg);
 //       The field in the registration where the SDK puts the request.
 //

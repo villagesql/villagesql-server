@@ -1,0 +1,23 @@
+INSTALL EXTENSION vsql_session_var_v5_test;
+# The variables exist with the declared defaults
+SELECT @@global.vsql_session_var_v5_test.session_int_var;
+@@global.vsql_session_var_v5_test.session_int_var
+20
+SELECT @@session.vsql_session_var_v5_test.session_str_var;
+@@session.vsql_session_var_v5_test.session_str_var
+default_label
+# The VDFs read the caller's session value through the registry vtable
+SET SESSION vsql_session_var_v5_test.session_int_var = 100;
+SET SESSION vsql_session_var_v5_test.session_str_var = 'conn1';
+SELECT vsql_session_var_v5_test.read_session_int_var();
+vsql_session_var_v5_test.read_session_int_var()
+100
+SELECT vsql_session_var_v5_test.read_session_str_var();
+vsql_session_var_v5_test.read_session_str_var()
+conn1
+# Uninstall unregisters them
+UNINSTALL EXTENSION vsql_session_var_v5_test;
+SELECT COUNT(*) FROM performance_schema.global_variables
+WHERE VARIABLE_NAME LIKE 'vsql_session_var_v5_test.%';
+COUNT(*)
+0

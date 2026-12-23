@@ -1,0 +1,42 @@
+# An extension that declares session variables in two capabilities sends two
+# descriptor lists in its session_var request slot. The server registers both,
+# and a failure in the second list unregisters the first.
+
+--echo # Both lists are registered, and each capability reads its own variables
+INSTALL EXTENSION vsql_session_var_lists_test;
+SELECT VARIABLE_NAME, VARIABLE_VALUE FROM performance_schema.session_variables
+WHERE VARIABLE_NAME LIKE 'vsql_session_var_lists_test.%' ORDER BY VARIABLE_NAME;
+SELECT vsql_session_var_lists_test.read_first_int();
+SELECT vsql_session_var_lists_test.read_second_int();
+SELECT vsql_session_var_lists_test.read_second_str();
+
+SET SESSION vsql_session_var_lists_test.first_int = 10;
+SET SESSION vsql_session_var_lists_test.second_int = 20;
+SET SESSION vsql_session_var_lists_test.second_str = 'changed';
+SELECT vsql_session_var_lists_test.read_first_int();
+SELECT vsql_session_var_lists_test.read_second_int();
+SELECT vsql_session_var_lists_test.read_second_str();
+
+--echo # Uninstall unregisters the variables of both lists
+UNINSTALL EXTENSION vsql_session_var_lists_test;
+SELECT COUNT(*) FROM performance_schema.global_variables
+WHERE VARIABLE_NAME LIKE 'vsql_session_var_lists_test.%';
+
+--echo # The second list repeats a name from the first, so INSTALL fails
+call mtr.add_suppression("Failed to register session variable 'dup_int' for extension 'vsql_session_var_dup_test'");
+call mtr.add_suppression("duplicate variable name 'vsql_session_var_dup_test.dup_int'");
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION vsql_session_var_dup_test;
+
+--echo # The first list's variables are unregistered too
+SELECT COUNT(*) FROM performance_schema.global_variables
+WHERE VARIABLE_NAME LIKE 'vsql_session_var_dup_test.%';
+
+--echo # The extension that declares both lists correctly installs again
+# A new connection, since a session keeps its copies across a reinstall.
+INSTALL EXTENSION vsql_session_var_lists_test;
+connect (fresh,localhost,root,,);
+SELECT vsql_session_var_lists_test.read_second_int();
+disconnect fresh;
+connection default;
+UNINSTALL EXTENSION vsql_session_var_lists_test;

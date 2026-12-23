@@ -28,8 +28,9 @@
 #define ABI_LIST "dev"
 
 ABI_SIZE(vef_context_t, 4);
-ABI_SIZE(vef_register_arg_t, 64);
+ABI_SIZE(vef_register_arg_t, 72);
 ABI_FIELD(vef_register_arg_t, ping, 56);
+ABI_FIELD(vef_register_arg_t, session_var, 64);
 ABI_SIZE(vef_unregister_arg_t, 4);
 ABI_FIELD(vef_type_params_t, token, 4);
 ABI_SIZE(vef_inferred_type_params_t, 32);
@@ -47,7 +48,8 @@ ABI_SIZE(vef_func_desc_t, 96);
 ABI_SIZE(vef_type_desc_t, 176);
 ABI_FIELD(vef_type_desc_t, collect_aggregate_vdf_name, 160);
 ABI_FIELD(vef_type_desc_t, binary_primary, 168);
-ABI_SIZE(vef_registration_t, 120);
+ABI_SIZE(vef_registration_t, 128);
+ABI_FIELD(vef_registration_t, session_var, 120);
 
 // Slots.  The header is embedded by value at the start of every sub-struct,
 // so its size is fixed.
@@ -55,10 +57,37 @@ ABI_SIZE_FIXED(vef_slot_header_t, 4);
 ABI_FIELD(vef_slot_header_t, tag, 0);
 ABI_SLOT_TAG(VEF_SLOT_TAG_NONE, 0);
 ABI_SLOT_TAG(VEF_SLOT_TAG_PING_SERVICE, 1);
+ABI_SLOT_TAG(VEF_SLOT_TAG_SESSION_VAR_SERVICE, 2);
+ABI_SLOT_TAG(VEF_SLOT_TAG_SESSION_VAR_REQUEST, 3);
 
 // Slot sub-structs, from the feature headers.
 ABI_SIZE(vef_ping_service_t, 16);
 ABI_FIELD(vef_ping_service_t, header, 0);
 ABI_FIELD(vef_ping_service_t, ping, 8);
+ABI_SIZE(vef_session_var_service_t, 48);
+ABI_FIELD(vef_session_var_service_t, header, 0);
+ABI_FIELD(vef_session_var_service_t, get_session_int, 8);
+ABI_FIELD(vef_session_var_service_t, get_session_str, 16);
+ABI_FIELD(vef_session_var_service_t, resolve_int_handle, 24);
+ABI_FIELD(vef_session_var_service_t, read_int, 32);
+ABI_FIELD(vef_session_var_service_t, free_handle, 40);
+ABI_SIZE(vef_session_var_request_t, 16);
+ABI_FIELD(vef_session_var_request_t, header, 0);
+ABI_FIELD(vef_session_var_request_t, count, 4);
+ABI_FIELD(vef_session_var_request_t, items, 8);
+
+// What the session_var request's items point to. The server reads them through
+// the slot, so they are part of its layout too.
+ABI_SIZE(vef_session_var_descriptor_list_t, 16);
+ABI_FIELD(vef_session_var_descriptor_list_t, vars, 0);
+ABI_FIELD(vef_session_var_descriptor_list_t, var_count, 8);
+ABI_SIZE(vef_session_var_desc_t, 48);
+ABI_FIELD(vef_session_var_desc_t, name, 0);
+ABI_FIELD(vef_session_var_desc_t, comment, 8);
+ABI_FIELD(vef_session_var_desc_t, type, 16);
+ABI_FIELD(vef_session_var_desc_t, integer, 24);
+ABI_FIELD(vef_session_var_desc_t, str, 24);
+ABI_VALUE(VEF_SESSION_VAR_INT, 0);
+ABI_VALUE(VEF_SESSION_VAR_STR, 1);
 
 #undef ABI_LIST

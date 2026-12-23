@@ -28,6 +28,7 @@
 #include <gtest/gtest.h>
 
 #include "villagesql/sdk/include/villagesql/abi/preview/ping.h"
+#include "villagesql/sdk/include/villagesql/abi/preview/session_var.h"
 #include "villagesql/sdk/include/villagesql/abi/types.h"
 
 // Minimum sizes and the dev headers' field names.  See abi_layout_check.h.

@@ -27,20 +27,32 @@ struct CapabilityTraits<::vsql::preview_session_var::SessionVarCapability<N>> {
   static constexpr const char *kName = VEF_PREVIEW_SESSION_VAR_NAME;
   static constexpr const char *kCppTypeName =
       "vsql::preview_session_var::SessionVarCapability";
-  using CapabilityConfigType = vef_session_var_descriptor_list_t;
-  static constexpr const char *kVtableHash = "ver-1";
-  static constexpr const char *kCapabilityConfigHash = "ver-1";
 
-  static constexpr void *vtable_destination(
+  static constexpr vef_protocol_t kSlotProtocol = VEF_SESSION_VAR_SLOT_PROTOCOL;
+
+  using ServiceType = vef_session_var_service_t;
+  static constexpr vef_slot_tag_t kServiceTag =
+      VEF_SLOT_TAG_SESSION_VAR_SERVICE;
+
+  static const ServiceType *service_slot(const vef_register_arg_t *arg) {
+    return arg->session_var;
+  }
+  static const ServiceType **service_destination(
       ::vsql::preview_session_var::SessionVarCapability<N> *p) noexcept {
-    return static_cast<void *>(&p->abi_);
+    return &p->abi_;
   }
 
-  // Returns a pointer to the descriptor list so the server's on_populate
-  // callback can reach the variable descriptors.
-  static constexpr void *capability_config(
-      ::vsql::preview_session_var::SessionVarCapability<N> *p) noexcept {
-    return static_cast<void *>(&p->descriptor_list);
+  using RequestType = vef_session_var_request_t;
+  using RequestItemType = vef_session_var_descriptor_list_t;
+  static constexpr vef_slot_tag_t kRequestTag =
+      VEF_SLOT_TAG_SESSION_VAR_REQUEST;
+
+  static const RequestItemType *request_item(
+      const ::vsql::preview_session_var::SessionVarCapability<N> *p) noexcept {
+    return &p->descriptor_list;
+  }
+  static const RequestType **request_slot(vef_registration_t *reg) {
+    return &reg->session_var;
   }
 };
 
