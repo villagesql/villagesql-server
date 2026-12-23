@@ -44,6 +44,8 @@ INSTALL EXTENSION abi_v5_test;
 SELECT NEGOTIATED_PROTOCOL FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
 WHERE EXTENSION_NAME = 'abi_v5_test';
 
+# TODO(villagesql-production): The type description is utf8mb3, so the binlogged
+# CREATE TABLE and SHOW CREATE TABLE replace the emoji with '?'.
 --echo # A protocol 5 type accepts parameters outside utf8mb3, also once stored.
 CREATE TABLE t_params (v abi_v5_test.PVEC('dimension=2,label=😀'));
 INSERT INTO t_params VALUES ('[1,2]');
