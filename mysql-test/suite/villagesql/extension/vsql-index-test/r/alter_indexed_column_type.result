@@ -24,7 +24,7 @@ t1	CREATE TABLE `t1` (
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL COMMENT 'kept',
   `n` bigint DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `idx_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 SELECT id, a, n FROM t1 ORDER BY id;
 id	a	n
@@ -79,7 +79,7 @@ t4	CREATE TABLE `t4` (
   `id` int NOT NULL,
   `b` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx_b` (`b` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `idx_b` (`b` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 DROP TABLE t4;
 # --- A custom type with column storage ---

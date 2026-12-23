@@ -9,7 +9,7 @@ t	CREATE TABLE `t` (
   `id` int NOT NULL,
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`label` = '1.5')
+  KEY `idx` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `label` = '1.5', `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 DROP INDEX idx ON t;
 CREATE INDEX idx ON t (a) USING EXTENDED(dummy_index_hnsw)
@@ -20,14 +20,14 @@ t	CREATE TABLE `t` (
   `id` int NOT NULL,
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`label` = '2.5e3')
+  KEY `idx` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `label` = '2.5e3', `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 DROP INDEX idx ON t;
 # M must be an integer, so a decimal is rejected, quoted or not
 CREATE INDEX idx ON t (a) USING EXTENDED(dummy_index_hnsw) WITH (M = '16.5');
-ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+ERROR HY000: Index 'idx' on custom index type 'dummy_index_hnsw': M must be a positive integer <= 65536, got '16.5'
 CREATE INDEX idx ON t (a) USING EXTENDED(dummy_index_hnsw) WITH (M = 16.5);
-ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+ERROR HY000: Index 'idx' on custom index type 'dummy_index_hnsw': M must be a positive integer <= 65536, got '16.5'
 # An integer is unchanged
 CREATE INDEX idx ON t (a) USING EXTENDED(dummy_index_hnsw) WITH (M = 16);
 SHOW CREATE TABLE t;
@@ -36,7 +36,7 @@ t	CREATE TABLE `t` (
   `id` int NOT NULL,
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `idx` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`m` = 16)
+  KEY `idx` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_index_test;

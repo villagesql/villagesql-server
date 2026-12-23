@@ -31,10 +31,10 @@ FROM INFORMATION_SCHEMA.CUSTOM_INDEXES
 WHERE TABLE_SCHEMA = 'test'
 ORDER BY TABLE_NAME, INDEX_NAME;
 TABLE_SCHEMA	TABLE_NAME	INDEX_NAME	INDEX_TYPE_EXTENSION_NAME	INDEX_TYPE_NAME	INDEX_TYPE_PARAMETERS	STORAGE_REF	has_mapping_space	has_mapping_root
-test	t	idx_ext	vsql_index_test	dummy_index_hnsw	{"M": "16", "ef_construction": "200"}	0	1	1
-test	t	idx_multi	vsql_index_test	dummy_index_hnsw	{}	0	1	1
+test	t	idx_ext	vsql_index_test	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}	0	1	1
+test	t	idx_multi	vsql_index_test	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}	0	1	1
 test	t2	idx_t2_ext	vsql_ext_index_test	ext_index	{}	0	1	1
-test	t2	idx_t2_hnsw	vsql_index_test	dummy_index_hnsw	{}	0	1	1
+test	t2	idx_t2_hnsw	vsql_index_test	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}	0	1	1
 # --- CUSTOM_INDEX_COLUMNS: one row per key column, reached via INDEX_ID ---
 SELECT i.TABLE_SCHEMA, i.TABLE_NAME, i.INDEX_NAME, i.INDEX_TYPE_NAME,
 c.SEQ_IN_INDEX, c.COLUMN_NAME,
@@ -74,7 +74,7 @@ idx_multi
 idx_t2_ext
 idx_t2_hnsw
 # --- A single parameter is reachable by key ---
-SELECT INDEX_NAME, INDEX_TYPE_PARAMETERS->>'$.M' AS m_raw
+SELECT INDEX_NAME, INDEX_TYPE_PARAMETERS->>'$.m' AS m_raw
 FROM INFORMATION_SCHEMA.CUSTOM_INDEXES
 WHERE TABLE_SCHEMA = 'test' AND INDEX_NAME = 'idx_ext';
 INDEX_NAME	m_raw

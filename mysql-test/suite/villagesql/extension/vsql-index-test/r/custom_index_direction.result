@@ -39,12 +39,12 @@ ERROR HY000: Index profile 'dummy_profile_hnsw_desc' does not support the defaul
 ALTER TABLE t ADD INDEX i_alter (b dummy_profile_hnsw_desc DESC) USING EXTENDED(dummy_index_hnsw);
 # Only the accepted indexes were recorded.
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	t	i_alter	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t	i_asc	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t	i_asc_none	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t	i_default_asc	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t	i_desc	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t	i_unordered	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	t	i_alter	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t	i_asc	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t	i_asc_none	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t	i_default_asc	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t	i_desc	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t	i_unordered	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 t	i_alter	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 t	i_asc	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
@@ -60,7 +60,7 @@ ERROR HY000: Index profile 'dummy_profile_hnsw_none' does not support ASC order 
 CREATE TABLE t (id INT PRIMARY KEY, a dummy_type_vector,
 INDEX i (a dummy_profile_hnsw_desc DESC) USING EXTENDED(dummy_index_hnsw));
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	t	i	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	t	i	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 t	i	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 DROP TABLE t;

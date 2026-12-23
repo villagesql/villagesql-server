@@ -4,16 +4,16 @@ INDEX i_a (a) USING EXTENDED(dummy_index_hnsw));
 CREATE TABLE t2 (id INT PRIMARY KEY, b dummy_type_vector,
 INDEX i_b (b dummy_profile_hnsw_desc DESC) USING EXTENDED(dummy_index_hnsw));
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	t1	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t2	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	t1	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t2	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 t1	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 t2	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 # RENAME TABLE moves the index metadata to the new name.
 RENAME TABLE t1 TO r1;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	r1	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t2	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	r1	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t2	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 r1	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 t2	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
@@ -23,21 +23,21 @@ r1	CREATE TABLE `r1` (
   `id` int NOT NULL,
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 # ALTER TABLE ... RENAME moves it too.
 ALTER TABLE r1 RENAME TO r2;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	r2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t2	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	r2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t2	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 r2	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 t2	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 # Also when the ALTER rebuilds the table.
 ALTER TABLE r2 RENAME TO r3, FORCE;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	r3	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t2	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	r3	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t2	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 r3	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 t2	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
@@ -47,7 +47,7 @@ r3	CREATE TABLE `r3` (
   `id` int NOT NULL,
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 # The rebuild re-created i_a as a custom index: a later in-place ALTER,
 # which writes every index's storage reference back, succeeds.
@@ -56,8 +56,8 @@ ALTER TABLE r3 DROP INDEX i_id, ALGORITHM=INPLACE;
 # A RENAME TABLE that swaps two tables swaps their indexes.
 RENAME TABLE r3 TO tmp, t2 TO r3, tmp TO t2;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 r3	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 t2	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
@@ -67,7 +67,7 @@ r3	CREATE TABLE `r3` (
   `id` int NOT NULL,
   `b` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i_b` (`b` `vsql_index_test`.`dummy_profile_hnsw_desc` DESC) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i_b` (`b` `vsql_index_test`.`dummy_profile_hnsw_desc` DESC) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 SHOW CREATE TABLE t2;
 Table	Create Table
@@ -75,7 +75,7 @@ t2	CREATE TABLE `t2` (
   `id` int NOT NULL,
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 # A swap of two tables whose indexes have the same name, followed by a
 # rename of one of the swapped tables in the same statement.
@@ -85,10 +85,10 @@ CREATE TABLE s2 (id INT PRIMARY KEY, v dummy_type_vector,
 INDEX i (v dummy_profile_hnsw_desc DESC) USING EXTENDED(dummy_index_hnsw));
 RENAME TABLE s1 TO tmp, s2 TO s1, tmp TO s2, s2 TO s3;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	s1	i	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	s3	i	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	s1	i	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	s3	i	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 r3	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 s1	i	0	v	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
@@ -100,7 +100,7 @@ s1	CREATE TABLE `s1` (
   `id` int NOT NULL,
   `v` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i` (`v` `vsql_index_test`.`dummy_profile_hnsw_desc` DESC) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i` (`v` `vsql_index_test`.`dummy_profile_hnsw_desc` DESC) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 SHOW CREATE TABLE s3;
 Table	Create Table
@@ -108,12 +108,12 @@ s3	CREATE TABLE `s3` (
   `id` int NOT NULL,
   `v` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i` (`v` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i` (`v` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 DROP TABLE s1, s3;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 r3	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 t2	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
@@ -121,12 +121,12 @@ t2	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 CREATE DATABASE db2;
 RENAME TABLE t2 TO db2.t2;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 r3	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 USE db2;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-db2	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+db2	t2	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 t2	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 USE test;
@@ -136,14 +136,14 @@ t2	CREATE TABLE `t2` (
   `id` int NOT NULL,
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 # The old name can be reused with the same index name.
 CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_vector,
 INDEX i_a (a) USING EXTENDED(dummy_index_hnsw));
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	t1	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	t1	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 r3	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 t1	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
@@ -152,9 +152,9 @@ t1	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
 ALTER TABLE t1 RENAME TO r4, ADD COLUMN c dummy_type_vector,
 ADD INDEX i_c (c) USING EXTENDED(dummy_index_hnsw);
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	r4	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	r4	i_c	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	r4	i_a	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	r4	i_c	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 r3	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 r4	i_a	0	a	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
@@ -166,14 +166,14 @@ r4	CREATE TABLE `r4` (
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   `c` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`),
-  KEY `i_c` (`c` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i_a` (`a` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16),
+  KEY `i_c` (`c` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 # An index dropped by an ALTER that renames the table is removed.
 ALTER TABLE r4 RENAME TO r5, DROP INDEX i_a;
 db_name	table_name	index_name	extension_name	extension_version	index_type_name	index_type_parameters
-test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{}
-test	r5	i_c	vsql_index_test	0.0.1	dummy_index_hnsw	{}
+test	r3	i_b	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
+test	r5	i_c	vsql_index_test	0.0.1	dummy_index_hnsw	{"m": "16", "ef_construction": "200"}
 table_name	index_name	key_position	column_name	extension_name	extension_version	profile_name
 r3	i_b	0	b	vsql_index_test	0.0.1	dummy_profile_hnsw_desc
 r5	i_c	0	c	vsql_index_test	0.0.1	dummy_profile_hnsw_l2
@@ -184,7 +184,7 @@ r5	CREATE TABLE `r5` (
   `a` vsql_index_test.dummy_type_vector DEFAULT NULL,
   `c` vsql_index_test.dummy_type_vector DEFAULT NULL,
   PRIMARY KEY (`id`),
-  KEY `i_c` (`c` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`)
+  KEY `i_c` (`c` `vsql_index_test`.`dummy_profile_hnsw_l2`) USING EXTENDED(`vsql_index_test`.`dummy_index_hnsw`) WITH (`ef_construction` = 200, `m` = 16)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 # With every table dropped, the extension can be uninstalled.
 DROP TABLE r3, r5;
