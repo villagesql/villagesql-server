@@ -199,7 +199,10 @@ a load error instead of a misread.
 - A **request slot** in `vef_registration_t` carries what the extension asks
   the server to act on at load, such as variables to register. The server
   undoes it at unload. Each feature with a request slot has a row in
-  `kActiveSlots` (`villagesql/services/active_slots.cc`).
+  `kActiveSlots` (`villagesql/services/active_slots.cc`). The sub-struct holds
+  a list, `count` and `items`, with one item for each wrapper the extension
+  passes to `.with()`. The SDK builds the list, and each item's address
+  identifies its wrapper in later calls to the service.
 
 A sub-struct has its parent's protocol. A field appended to it later carries
 its own protocol comment and is read only when the parent's protocol is at

@@ -342,7 +342,11 @@ typedef struct {
 // - A request slot is in vef_registration_t. The extension fills it with what
 //   it asks the server to act on at load (for example the variables it
 //   declares), and the server undoes that at unload. nullptr means the
-//   extension did not ask.
+//   extension did not ask. After the header, the sub-struct holds
+//   `uint32_t count` and `items`, an array of count pointers, one for each
+//   instance the extension declares, so an extension can declare several. The
+//   server acts on the items in order, and each item's address identifies that
+//   instance in later calls.
 //
 // Slots follow the same protocol rule as every other field. The slot field is
 // read only when the parent struct's protocol is at least the feature's slot
@@ -363,10 +367,12 @@ typedef struct {
 typedef enum : uint32_t {
   VEF_SLOT_TAG_NONE = 0,
   VEF_SLOT_TAG_PING_SERVICE = 1,
+  VEF_SLOT_TAG_SESSION_VAR_SERVICE = 2,
+  VEF_SLOT_TAG_SESSION_VAR_REQUEST = 3,
 
   // The highest tag. Move it when adding one. The dev ABI check then requires
   // the new tag to be listed in a layout list.
-  VEF_SLOT_TAG_LAST = VEF_SLOT_TAG_PING_SERVICE,
+  VEF_SLOT_TAG_LAST = VEF_SLOT_TAG_SESSION_VAR_REQUEST,
 } vef_slot_tag_t;
 
 // The protocol that added each feature's slots, or VEF_PROTOCOL_UNRELEASED
@@ -374,6 +380,7 @@ typedef enum : uint32_t {
 // here. Its slot fields and the minimum protocol to use them follow it, so this
 // list shows where every slot feature landed.
 #define VEF_PING_SLOT_PROTOCOL VEF_PROTOCOL_UNRELEASED
+#define VEF_SESSION_VAR_SLOT_PROTOCOL VEF_PROTOCOL_UNRELEASED
 
 // First member of every sub-struct a slot points to.
 typedef struct {
@@ -382,6 +389,8 @@ typedef struct {
 
 // Sub-structs are defined in their feature headers.
 struct vef_ping_service_t;
+struct vef_session_var_service_t;
+struct vef_session_var_request_t;
 
 typedef struct {
   // protocol >= VEF_PROTOCOL_1
@@ -395,6 +404,9 @@ typedef struct {
 
   // protocol >= VEF_PING_SLOT_PROTOCOL
   const struct vef_ping_service_t *ping;
+
+  // protocol >= VEF_SESSION_VAR_SLOT_PROTOCOL
+  const struct vef_session_var_service_t *session_var;
 } vef_register_arg_t;
 
 typedef struct {
@@ -1332,6 +1344,13 @@ typedef struct vef_registration_t {
   // Read only when protocol >= VEF_PROTOCOL_5.
   vef_extension_init_func_t on_init;
   vef_extension_deinit_func_t on_deinit;
+
+  // Request slots. The extension fills each one it uses and leaves the others
+  // nullptr. The memory they point to is owned by the extension and lives until
+  // vef_unregister() returns.
+
+  // protocol >= VEF_SESSION_VAR_SLOT_PROTOCOL
+  const struct vef_session_var_request_t *session_var;
 } vef_registration_t;
 
 // The returned objects can be freed when the registration is passed to the

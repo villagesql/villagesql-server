@@ -22,6 +22,8 @@
 #include <iterator>
 #include <mutex>
 #include <new>
+#include <ranges>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -74,6 +76,14 @@ static vef_preview_session_var_t g_session_var_vtable{
     session_var_read_int,
     session_var_free_handle};
 
+const vef_session_var_service_t g_session_var_service{
+    {VEF_SLOT_TAG_SESSION_VAR_SERVICE},
+    session_var_get_int,
+    session_var_get_str,
+    session_var_resolve_int_handle,
+    session_var_read_int,
+    session_var_free_handle};
+
 // A registered session variable and the extension it belongs to, so we can
 // unregister it on extension uninstall. capability_config is the depopulate
 // key (the descriptor list pointer this var came from).
@@ -81,6 +91,10 @@ struct RegisteredSessionVar {
   std::string extension_name;
   std::string var_name;
   const void *capability_config;
+  // Set when an unregister failed or was skipped and the entry was put back.
+  // Such an entry is left over from an earlier load. The next load of the
+  // extension releases these entries and no others.
+  bool kept;
 };
 
 std::mutex g_session_vars_mutex;
@@ -201,6 +215,7 @@ void restore_registered_vars(std::vector<RegisteredSessionVar> vars) {
   if (vars.empty()) return;
   LogVSQL(WARNING_LEVEL, "Could not unregister %zu session variable(s) of '%s'",
           vars.size(), vars.front().extension_name.c_str());
+  for (RegisteredSessionVar &rv : vars) rv.kept = true;
   std::lock_guard<std::mutex> lock(g_session_vars_mutex);
   g_session_vars.insert(g_session_vars.end(),
                         std::make_move_iterator(vars.begin()),
@@ -210,14 +225,15 @@ void restore_registered_vars(std::vector<RegisteredSessionVar> vars) {
 // Retries unregistering the variables that an earlier load of extension_name
 // left registered. Registering the new ones under the same names would fail.
 // They are found by extension name, not capability_config, because a reinstall
-// from a replaced VEB loads a different library. Returns true, with
-// error_message set, if some are still registered.
+// from a replaced VEB loads a different library. Only kept entries match, so a
+// call for one list of a load leaves the lists already registered by that load
+// alone. Returns true, with error_message set, if some are still registered.
 bool release_kept_vars(SERVICE_TYPE(registry) * registry,
                        const std::string &extension_name,
                        std::string &error_message) {
   std::vector<RegisteredSessionVar> kept =
       extract_registered_vars_if([&](const RegisteredSessionVar &rv) {
-        return rv.extension_name == extension_name;
+        return rv.kept && rv.extension_name == extension_name;
       });
   if (kept.empty()) return false;
 
@@ -315,22 +331,17 @@ static void session_var_free_handle(vef_session_var_handle_t *handle) {
   delete handle;
 }
 
-bool on_populate_session_var(const PopulateContext &ctx,
-                             std::string &error_message) {
-  const auto *list = static_cast<const vef_session_var_descriptor_list_t *>(
-      ctx.capability_config);
+namespace {
+
+// Registers the variables of one descriptor list, keyed by the list's address.
+// On failure, unregisters the ones it registered and returns true with
+// error_message set.
+bool register_list(SERVICE_TYPE(registry) * registry,
+                   const std::string &extension_name,
+                   const vef_session_var_descriptor_list_t *list,
+                   std::string &error_message) {
   if (list == nullptr || list->vars == nullptr || list->var_count == 0)
     return false;
-  const std::string extension_name(ctx.extension_name);
-
-  PluginRegistry registry;
-  if (!registry.is_valid()) {
-    error_message = "on_populate_session_var: failed to acquire registry";
-    LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
-    return true;
-  }
-
-  if (release_kept_vars(registry, extension_name, error_message)) return true;
 
   for (uint32_t i = 0; i < list->var_count; i++) {
     const vef_session_var_desc_t *v = list->vars[i];
@@ -374,17 +385,19 @@ bool on_populate_session_var(const PopulateContext &ctx,
       error_message = std::string("Failed to register session variable '") +
                       v->name + "' for extension '" + extension_name + "'";
       // Roll back the variables registered so far. Any left registered go back
-      // to g_session_vars, where the depopulate that follows this failed
-      // populate retries them.
-      restore_registered_vars(unregister_vars(
-          registry, extract_registered_vars(ctx.capability_config)));
+      // to g_session_vars, where a later depopulate, or INSTALL of the same
+      // extension, retries them.
+      restore_registered_vars(
+          unregister_vars(registry, extract_registered_vars(list)));
       return true;
     }
 
     {
       std::lock_guard<std::mutex> lock(g_session_vars_mutex);
-      g_session_vars.push_back(
-          {extension_name, std::string(v->name), ctx.capability_config});
+      g_session_vars.push_back({.extension_name = extension_name,
+                                .var_name = std::string(v->name),
+                                .capability_config = list,
+                                .kept = false});
     }
 
     LogVSQL(INFORMATION_LEVEL,
@@ -395,9 +408,11 @@ bool on_populate_session_var(const PopulateContext &ctx,
   return false;
 }
 
-bool on_depopulate_session_var(const DepopulateContext &ctx) {
-  std::vector<RegisteredSessionVar> retired =
-      extract_registered_vars(ctx.capability_config);
+// Unregisters the variables registered from one descriptor list. Returns true
+// if some could not be unregistered. They stay recorded, so a later depopulate,
+// or INSTALL of the same extension, retries them.
+bool unregister_list(const void *list) {
+  std::vector<RegisteredSessionVar> retired = extract_registered_vars(list);
   if (retired.empty()) return false;
 
   PluginRegistry registry;
@@ -412,6 +427,84 @@ bool on_depopulate_session_var(const DepopulateContext &ctx) {
       unregister_vars(registry, std::move(retired));
   const bool unreleased = !still_registered.empty();
   restore_registered_vars(std::move(still_registered));
+  return unreleased;
+}
+
+// The descriptor lists of a request. The populate and depopulate hooks run
+// only after the tag check, so config is a vef_session_var_request_t.
+std::span<const vef_session_var_descriptor_list_t *const> request_lists(
+    const vef_slot_header_t *config) {
+  const auto *request =
+      reinterpret_cast<const vef_session_var_request_t *>(config);
+  if (request->count == 0 || request->items == nullptr) return {};
+  return {request->items, request->count};
+}
+
+}  // namespace
+
+bool on_populate_session_var(const PopulateContext &ctx,
+                             std::string &error_message) {
+  const auto *list = static_cast<const vef_session_var_descriptor_list_t *>(
+      ctx.capability_config);
+  if (list == nullptr || list->vars == nullptr || list->var_count == 0)
+    return false;
+  const std::string extension_name(ctx.extension_name);
+
+  PluginRegistry registry;
+  if (!registry.is_valid()) {
+    error_message = "on_populate_session_var: failed to acquire registry";
+    LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
+    return true;
+  }
+
+  if (release_kept_vars(registry, extension_name, error_message)) return true;
+  return register_list(registry, extension_name, list, error_message);
+}
+
+bool on_depopulate_session_var(const DepopulateContext &ctx) {
+  return unregister_list(ctx.capability_config);
+}
+
+const vef_session_var_service_t *session_var_service() {
+  return &g_session_var_service;
+}
+
+bool populate_session_var_request(const PopulateContext &ctx,
+                                  const vef_slot_header_t *config,
+                                  std::string &error_message) {
+  const std::span<const vef_session_var_descriptor_list_t *const> lists =
+      request_lists(config);
+  if (lists.empty()) return false;
+  const std::string extension_name(ctx.extension_name);
+
+  PluginRegistry registry;
+  if (!registry.is_valid()) {
+    error_message = "populate_session_var_request: failed to acquire registry";
+    LogVSQL(ERROR_LEVEL, "%s", error_message.c_str());
+    return true;
+  }
+
+  // Once for the whole request, before any of its lists is registered.
+  if (release_kept_vars(registry, extension_name, error_message)) return true;
+
+  for (size_t i = 0; i < lists.size(); ++i) {
+    if (register_list(registry, extension_name, lists[i], error_message)) {
+      // A failed populate is not depopulated, so undo the earlier lists here.
+      // Any variable that stays registered is kept, as on unload.
+      for (size_t j = i; j-- > 0;) unregister_list(lists[j]);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool depopulate_session_var_request(const DepopulateContext &,
+                                    const vef_slot_header_t *config) {
+  bool unreleased = false;
+  for (const vef_session_var_descriptor_list_t *list :
+       std::views::reverse(request_lists(config))) {
+    if (unregister_list(list)) unreleased = true;
+  }
   return unreleased;
 }
 

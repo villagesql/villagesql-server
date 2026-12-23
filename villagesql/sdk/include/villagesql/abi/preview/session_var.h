@@ -29,6 +29,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../types.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -209,6 +211,35 @@ typedef struct {
   vef_session_var_read_int_func_t read_int;
   vef_session_var_free_handle_func_t free_handle;
 } vef_preview_session_var_t;
+
+// Service slot form of the functions above, reached through
+// vef_register_arg_t.session_var. With the request slot below, it replaces the
+// registry capability for extensions that register at
+// VEF_SESSION_VAR_SLOT_PROTOCOL or later. The `cap` argument of each function
+// is the address of one of the descriptor lists in the request.
+typedef struct vef_session_var_service_t {
+  // tag = VEF_SLOT_TAG_SESSION_VAR_SERVICE
+  vef_slot_header_t header;
+
+  // protocol >= VEF_SESSION_VAR_SLOT_PROTOCOL
+  vef_session_var_get_int_func_t get_session_int;
+  vef_session_var_get_str_func_t get_session_str;
+  vef_session_var_resolve_int_handle_func_t resolve_int_handle;
+  vef_session_var_read_int_func_t read_int;
+  vef_session_var_free_handle_func_t free_handle;
+} vef_session_var_service_t;
+
+// Request slot, reached through vef_registration_t.session_var. It holds one
+// descriptor list for each set of variables the extension declares. The server
+// registers the variables of each list at load and unregisters them at unload.
+typedef struct vef_session_var_request_t {
+  // tag = VEF_SLOT_TAG_SESSION_VAR_REQUEST
+  vef_slot_header_t header;
+
+  // protocol >= VEF_SESSION_VAR_SLOT_PROTOCOL
+  uint32_t count;
+  const vef_session_var_descriptor_list_t *const *items;
+} vef_session_var_request_t;
 
 #ifdef __cplusplus
 }

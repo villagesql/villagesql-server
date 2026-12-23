@@ -24,15 +24,31 @@
 #include <utility>
 #include <vector>
 
+#include "villagesql/sdk/include/villagesql/abi/preview/session_var.h"
+#include "villagesql/services/preview/session_var.h"
+
 namespace villagesql::services {
 
 namespace {
 
 // One row per active feature, populated in this order and depopulated in
 // reverse. Order matters only between features that depend on each other, and
-// it is internal to the server, so it can change. No feature uses a request
-// slot yet.
-constexpr std::array<ActiveSlot, 0> kActiveSlots{};
+// it is internal to the server, so it can change.
+constexpr std::array kActiveSlots{
+    ActiveSlot{
+        .feature = "session_var",
+        .min_protocol = VEF_SESSION_VAR_SLOT_PROTOCOL,
+        .request =
+            [](const vef_registration_t *reg) -> const vef_slot_header_t * {
+          return reg->session_var == nullptr ? nullptr
+                                             : &reg->session_var->header;
+        },
+        .tag = VEF_SLOT_TAG_SESSION_VAR_REQUEST,
+        .populate = populate_session_var_request,
+        .depopulate = depopulate_session_var_request,
+        .depends_on = {},
+    },
+};
 
 // On failure, the compiler's notes name the active_slot_dependency_error
 // function the check reached, which says what is wrong.

@@ -24,11 +24,12 @@
 // Each connection has its own value (SET SESSION), with the descriptor's
 // def_val as the global default.
 //
-// The INT VDF demonstrates the fast path: it resolves a reusable IntHandle
-// once and reads the caller's per-session value through it, which is lock-free
-// on the hot path (a per-thread base + offset load, no name lookup). The STR
-// VDF uses the name-keyed get_session_str. Both resolve current_thd, so they
-// must run on the connection thread.
+// The INT VDF reads through an IntVar, the fast path. Its first read looks the
+// variable up by name and keeps its offset in the per-session storage. Every
+// later read is a load at that offset from the calling thread's storage, with
+// no name lookup and no lock. The STR VDF uses get_session_str, which looks the
+// name up and copies the value under the server's lock on every call. Both read
+// current_thd, so they must run on the connection thread.
 
 #include <string>
 
