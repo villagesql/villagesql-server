@@ -33,7 +33,8 @@ SELECT COUNT(*) FROM performance_schema.global_variables
 WHERE VARIABLE_NAME LIKE 'vsql_session_var_dup_test.%';
 
 --echo # The extension that declares both lists correctly installs again
-# A new connection, since a session keeps its copies across a reinstall.
+# A new connection, since a session keeps its copies across a reinstall
+# (#1858).
 INSTALL EXTENSION vsql_session_var_lists_test;
 connect (fresh,localhost,root,,);
 SELECT vsql_session_var_lists_test.read_second_int();

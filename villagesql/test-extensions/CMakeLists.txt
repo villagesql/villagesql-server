@@ -37,6 +37,7 @@ vsql_add_test_extension(vsql-sys-var-rollback-test     vsql_sys_var_rollback_tes
 vsql_add_test_extension(vsql-sys-var-sensitive-test    vsql_sys_var_sensitive_test)
 vsql_add_test_extension(vsql-session-var-test          vsql_session_var_test)
 vsql_add_test_extension(vsql-session-var-v5-test       vsql_session_var_v5_test  ABI v5)
+vsql_add_test_extension(vsql-session-var-v5-lists-test vsql_session_var_v5_lists_test ABI v5)
 vsql_add_test_extension(vsql-session-var-lists-test    vsql_session_var_lists_test)
 vsql_add_test_extension(vsql-session-var-dup-test      vsql_session_var_dup_test)
 vsql_add_test_extension(vsql-session-var-bad-tag-test  vsql_session_var_bad_tag_test)

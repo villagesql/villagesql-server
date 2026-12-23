@@ -21,3 +21,19 @@ SELECT COUNT(*) FROM performance_schema.global_variables
 WHERE VARIABLE_NAME LIKE 'vsql_session_var_v5_test.%';
 COUNT(*)
 0
+# Two registry capabilities: populating the second keeps the first's
+# variables registered
+INSTALL EXTENSION vsql_session_var_v5_lists_test;
+SELECT VARIABLE_NAME FROM performance_schema.global_variables
+WHERE VARIABLE_NAME LIKE 'vsql_session_var_v5_lists_test.%'
+ORDER BY VARIABLE_NAME;
+VARIABLE_NAME
+vsql_session_var_v5_lists_test.first_int
+vsql_session_var_v5_lists_test.second_int
+SELECT vsql_session_var_v5_lists_test.read_first_int();
+vsql_session_var_v5_lists_test.read_first_int()
+1
+SELECT vsql_session_var_v5_lists_test.read_second_int();
+vsql_session_var_v5_lists_test.read_second_int()
+2
+UNINSTALL EXTENSION vsql_session_var_v5_lists_test;

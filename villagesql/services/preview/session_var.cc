@@ -91,6 +91,10 @@ struct RegisteredSessionVar {
   std::string extension_name;
   std::string var_name;
   const void *capability_config;
+  // Set when an unregister failed or was skipped and the entry was put back.
+  // Such an entry is left over from an earlier load. The next load of the
+  // extension releases these entries and no others.
+  bool kept;
 };
 
 std::mutex g_session_vars_mutex;
@@ -211,6 +215,7 @@ void restore_registered_vars(std::vector<RegisteredSessionVar> vars) {
   if (vars.empty()) return;
   LogVSQL(WARNING_LEVEL, "Could not unregister %zu session variable(s) of '%s'",
           vars.size(), vars.front().extension_name.c_str());
+  for (RegisteredSessionVar &rv : vars) rv.kept = true;
   std::lock_guard<std::mutex> lock(g_session_vars_mutex);
   g_session_vars.insert(g_session_vars.end(),
                         std::make_move_iterator(vars.begin()),
@@ -220,14 +225,15 @@ void restore_registered_vars(std::vector<RegisteredSessionVar> vars) {
 // Retries unregistering the variables that an earlier load of extension_name
 // left registered. Registering the new ones under the same names would fail.
 // They are found by extension name, not capability_config, because a reinstall
-// from a replaced VEB loads a different library. Returns true, with
-// error_message set, if some are still registered.
+// from a replaced VEB loads a different library. Only kept entries match, so a
+// call for one list of a load leaves the lists already registered by that load
+// alone. Returns true, with error_message set, if some are still registered.
 bool release_kept_vars(SERVICE_TYPE(registry) * registry,
                        const std::string &extension_name,
                        std::string &error_message) {
   std::vector<RegisteredSessionVar> kept =
       extract_registered_vars_if([&](const RegisteredSessionVar &rv) {
-        return rv.extension_name == extension_name;
+        return rv.kept && rv.extension_name == extension_name;
       });
   if (kept.empty()) return false;
 
@@ -388,7 +394,10 @@ bool register_list(SERVICE_TYPE(registry) * registry,
 
     {
       std::lock_guard<std::mutex> lock(g_session_vars_mutex);
-      g_session_vars.push_back({extension_name, std::string(v->name), list});
+      g_session_vars.push_back({.extension_name = extension_name,
+                                .var_name = std::string(v->name),
+                                .capability_config = list,
+                                .kept = false});
     }
 
     LogVSQL(INFORMATION_LEVEL,
@@ -475,8 +484,7 @@ bool populate_session_var_request(const PopulateContext &ctx,
     return true;
   }
 
-  // Once for the whole request: the variables kept from an earlier load are
-  // found by extension name, which would also match the lists registered here.
+  // Once for the whole request, before any of its lists is registered.
   if (release_kept_vars(registry, extension_name, error_message)) return true;
 
   for (size_t i = 0; i < lists.size(); ++i) {
