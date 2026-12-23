@@ -46,12 +46,16 @@ Concretely:
 
 ## Type parameter text
 
-Type parameter names and values must be valid UTF-8 without embedded NUL
-because the ABI uses NUL-terminated strings. The server converts SQL input
-from the connection charset to utf8mb4; extensions must supply UTF-8. The server
-trims surrounding ASCII spaces and lowercases names and values. Names are sorted
-and checked for duplicates using the fixed `utf8mb4_0900_ai_ci` collation (case-
-and accent-insensitive). Extensions cannot configure this collation.
+Custom-type and custom-index parameter names and values must be valid utf8mb3
+without embedded NUL because the ABI uses NUL-terminated strings. Supplementary
+Unicode characters are rejected, including when loading stored parameter JSON.
+A type from an extension built before `VEF_PROTOCOL_6` accepts any UTF-8
+instead. The server converts SQL input from the client charset to UTF-8 and
+validates it against the type's rule; extensions must supply text that follows
+it. The server trims surrounding ASCII spaces and lowercases names and values.
+Names are sorted and checked for duplicates using the fixed
+`utf8mb4_0900_ai_ci` collation (case- and accent-insensitive). Extensions
+cannot configure this collation.
 
 From `VEF_PROTOCOL_6`, `vef_type_params_t` also carries a `token`: a number
 that stands for the parameter names and values. Until the server shuts down,

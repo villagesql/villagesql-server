@@ -173,6 +173,51 @@ UpdatePreCheckResult check_dropped_types_have_no_dependents(
   return ok();
 }
 
+// Reject if the type parameters of an existing column or stored routine
+// parameter of a retained type break the text rule of the target's protocol.
+// They would fail to load once the target is applied.
+UpdatePreCheckResult check_type_parameter_text(
+    const UpdatePreCheckInput &current,
+    const std::vector<TypeDescriptor> &target_types) {
+  auto find_target = [&](const std::string &type_name) {
+    return std::ranges::find_if(target_types, [&](const auto &td) {
+      return td.type_name() == type_name;
+    });
+  };
+  char buf[1024];
+  for (const auto &col : current.dependent_columns) {
+    if (col.type_parameters.empty()) continue;
+    const auto it = find_target(col.type_name);
+    if (it == target_types.end()) continue;  // dropped
+    const TypeParameters params =
+        TypeParameters::from_raw(col.type_parameters, it->extension_protocol());
+    if (!params.has_error()) continue;
+    std::snprintf(buf, sizeof(buf),
+                  "Cannot update extension '%s': type '%s' rejects the "
+                  "parameters of column %s.%s.%s: %s",
+                  current.extension_name.c_str(), col.type_name.c_str(),
+                  col.db_name.c_str(), col.table_name.c_str(),
+                  col.column_name.c_str(), params.validation_error().c_str());
+    return fail(buf);
+  }
+  for (const auto &sp : current.dependent_sp_params) {
+    if (sp.type_parameters.empty()) continue;
+    const auto it = find_target(sp.type_name);
+    if (it == target_types.end()) continue;  // dropped
+    const TypeParameters params =
+        TypeParameters::from_raw(sp.type_parameters, it->extension_protocol());
+    if (!params.has_error()) continue;
+    std::snprintf(buf, sizeof(buf),
+                  "Cannot update extension '%s': type '%s' rejects the "
+                  "parameters of stored procedure parameter %s.%s.%s: %s",
+                  current.extension_name.c_str(), sp.type_name.c_str(),
+                  sp.db_name.c_str(), sp.sp_name.c_str(), sp.param_name.c_str(),
+                  params.validation_error().c_str());
+    return fail(buf);
+  }
+  return ok();
+}
+
 // Reject if the target's resolve_params rejects the type parameters of an
 // existing column of a retained type, or resolves them to another storage
 // length for a fixed-length type. A parameterized fixed-length type takes each
@@ -340,8 +385,10 @@ UpdatePreCheckResult RunUpdatePreCheck(const UpdatePreCheckInput &input) {
     for (const auto &td : validated->types) {
       target_binary_primary[td.type_name()] = td.binary_primary();
     }
+    params_result = check_type_parameter_text(input, validated->types);
     // Calls into the target, so it runs before the unload below.
-    params_result = check_column_type_parameters(input, validated->types);
+    if (params_result.ok)
+      params_result = check_column_type_parameters(input, validated->types);
   }
 
   // Unload before running the remaining checks. They operate purely on the
@@ -416,12 +463,14 @@ void BuildUpdatePreCheckSnapshot(const VictionaryReadView &view,
     s.table_name = col->table_name();
     s.column_name = col->column_name();
     s.type_name = col->type_name;
-    const TypeParameters params =
-        TypeParameters::from_json(col->type_parameters);
+    const auto td = current_descriptors.find(col->type_name);
+    const TypeParameters params = TypeParameters::from_json(
+        col->type_parameters, td != current_descriptors.end()
+                                  ? td->second->extension_protocol()
+                                  : VEF_PROTOCOL_CURRENT);
     if (!params.has_error()) s.type_parameters = params.str();
     // The length the column was created with, for a type whose fixed length
     // comes from its parameters.
-    const auto td = current_descriptors.find(col->type_name);
     if (!s.type_parameters.empty() && td != current_descriptors.end() &&
         !td->second->is_variable_length() &&
         td->second->resolve_params_fn().has_value()) {
@@ -444,6 +493,12 @@ void BuildUpdatePreCheckSnapshot(const VictionaryReadView &view,
     s.sp_name = sp->sp_name();
     s.param_name = sp->param_name();
     s.type_name = sp->type_name;
+    const auto td = current_descriptors.find(sp->type_name);
+    const TypeParameters params = TypeParameters::from_json(
+        sp->type_parameters, td != current_descriptors.end()
+                                 ? td->second->extension_protocol()
+                                 : VEF_PROTOCOL_CURRENT);
+    if (!params.has_error()) s.type_parameters = params.str();
     input->dependent_sp_params.push_back(std::move(s));
   }
 

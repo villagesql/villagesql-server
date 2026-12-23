@@ -44,8 +44,9 @@ struct ColumnEntry;
 // Holds custom type parameters as "key1=value1,key2=value2,...".
 // The extension defines what each parameter means.
 //
-// Names and values use utf8mb4 without NUL. SQL input is converted from the
-// connection charset; extensions must supply UTF-8. Normalization trims
+// Names and values use utf8mb3 without NUL; for a type whose extension is
+// built before VEF_PROTOCOL_6, any UTF-8. SQL input is converted from the
+// client charset; extensions must supply the same. Normalization trims
 // surrounding ASCII spaces and lowercases names and values. Keys are sorted
 // and checked for duplicates using utf8mb4_0900_ai_ci. This collation is fixed,
 // not configurable by extensions.
@@ -100,8 +101,16 @@ class TypeParameters {
 
   // Normalize a raw "k=v,k=v,..." string: split pairs, sort by lowercased
   // key, lowercase values, re-serialize. Used by TYPE('k=v,...') SQL parser
-  // path.
-  static TypeParameters from_raw(const std::string_view raw);
+  // path. protocol is the type's extension protocol, which decides the text
+  // rule; see text_error().
+  static TypeParameters from_raw(
+      const std::string_view raw,
+      vef_protocol_t protocol = VEF_PROTOCOL_CURRENT);
+
+  // Checks embedded NUL and the text: utf8mb3 from VEF_PROTOCOL_6, any UTF-8
+  // before it. Returns nullptr if the text is valid.
+  static const char *text_error(std::string_view text,
+                                vef_protocol_t protocol = VEF_PROTOCOL_CURRENT);
 
   // Check this before empty(): invalid input can leave an empty string.
   bool has_error() const { return !error_.empty(); }
@@ -151,7 +160,8 @@ class TypeParameters {
   // from_json(): inverse of to_json(), and reads what params_to_json() writes.
   // Sets validation_error() if the input is not an object of strings or the
   // parameters are not valid.
-  static TypeParameters from_json(const std::string &json);
+  static TypeParameters from_json(
+      const std::string &json, vef_protocol_t protocol = VEF_PROTOCOL_CURRENT);
 
   bool operator==(const TypeParameters &other) const {
     return error_ == other.error_ && str_ == other.str_;
@@ -165,8 +175,6 @@ class TypeParameters {
     build_entries();
   }
 
-  // Checks UTF-8 and embedded NUL; returns nullptr if the text is valid.
-  static const char *text_error(std::string_view text);
   void build_entries();
   void rebuild_c_ptrs() {
     c_keys_.clear();
