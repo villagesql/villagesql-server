@@ -1,0 +1,17 @@
+# Two instances: donor (mysqld.1) and recipient (mysqld.2) for remote clone.
+# The donor loads a dev extension, which needs vsql-allow-preview-extensions.
+
+[mysqld.1]
+server_id=1
+vsql-allow-preview-extensions=ON
+
+[mysqld.2]
+server_id=2
+vsql-allow-preview-extensions=ON
+
+[ENV]
+SERVER_PORT_1 = @mysqld.1.port
+SERVER_SOCK_1 = @mysqld.1.socket
+
+SERVER_PORT_2 = @mysqld.2.port
+SERVER_SOCK_2 = @mysqld.2.socket

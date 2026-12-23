@@ -1,0 +1,7 @@
+{
+  "name": "vsql_build_id_missing_test",
+  "version": "0.0.1",
+  "description": "Dev extension that exports no build ID.",
+  "author": "VillageSQL Community",
+  "license": "GPL-2.0"
+}

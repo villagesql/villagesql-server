@@ -62,6 +62,9 @@
 #include "villagesql/veb/sql_extension_update_precheck.h"
 #include "villagesql/veb/validate.h"
 
+// Generated with this server's build ID, from the same configure as its SDK.
+#include "sdk/include/villagesql/build_id.h"
+
 #include <archive.h>
 #include <archive_entry.h>
 
@@ -1183,10 +1186,29 @@ std::string serialize_installed_extensions() {
   write_string(server_version);
   w.Key("schema_version");
   write_string(schema_version);
+  const char *build_id = VEF_BUILD_ID;
+  const char *build_commit = VEF_BUILD_COMMIT;
+  DBUG_EXECUTE_IF("villagesql_clone_donor_other_build", {
+    build_id = "0000000000000000";
+    build_commit = "other";
+  });
+  w.Key("build_id");
+  w.String(build_id);
+  w.Key("build_commit");
+  w.String(build_commit);
   w.Key("extensions");
   w.StartArray();
   for (const ExtensionEntry *entry : all) {
     if (entry == nullptr) continue;
+    // The protocol the extension registered, which the recipient checks
+    // against its own load rules. A dev extension loaded here matched this
+    // server's build ID, and the recipient must have the same file, so the
+    // recipient needs the same build.
+    const ExtensionDescriptor *desc =
+        guard.extension_descriptors().get_committed(ExtensionDescriptorKey(
+            entry->extension_name(), entry->extension_version));
+    const vef_registration_t *reg =
+        desc != nullptr ? desc->registration().registration : nullptr;
     w.StartObject();
     w.Key("name");
     write_string(entry->extension_name());
@@ -1194,6 +1216,10 @@ std::string serialize_installed_extensions() {
     write_string(entry->extension_version);
     w.Key("veb_sha256");
     write_string(entry->veb_sha256);
+    if (reg != nullptr) {
+      w.Key("protocol");
+      w.Uint(static_cast<unsigned>(reg->protocol));
+    }
     w.EndObject();
   }
   w.EndArray();
@@ -1238,7 +1264,32 @@ bool validate_cloned_extensions(const std::string &payload,
           "version '%s', schema version '%s'",
           format, server_version, schema_version);
 
+  // An older donor sends no build ID, and its extensions are not checked.
+  const char *donor_build_id =
+      doc.HasMember("build_id") && doc["build_id"].IsString()
+          ? doc["build_id"].GetString()
+          : nullptr;
+  const char *donor_build_commit =
+      doc.HasMember("build_commit") && doc["build_commit"].IsString()
+          ? doc["build_commit"].GetString()
+          : "";
+
   for (const auto &item : doc["extensions"].GetArray()) {
+    // The protocol the extension registered on the donor. An older donor sends
+    // none, and the extension is then not checked.
+    const bool dev = item.IsObject() && item.HasMember("protocol") &&
+                     item["protocol"].IsUint() &&
+                     item["protocol"].GetUint() % 2 == 0;
+    if (dev && donor_build_id != nullptr &&
+        std::strcmp(donor_build_id, VEF_BUILD_ID) != 0 &&
+        item.HasMember("name") && item["name"].IsString()) {
+      return fail(std::string("Extension '") + item["name"].GetString() +
+                  "' uses the unstable protocol and was built for the "
+                  "donor's server build, not this one: donor build " +
+                  donor_build_id + " (commit " + donor_build_commit +
+                  "), this server build " VEF_BUILD_ID
+                  " (commit " VEF_BUILD_COMMIT ")");
+    }
     if (!item.IsObject() || !item.HasMember("name") ||
         !item.HasMember("version") || !item.HasMember("veb_sha256") ||
         !item["name"].IsString() || !item["version"].IsString() ||
@@ -2222,6 +2273,24 @@ const vef_ping_service_t kMistaggedPing{{VEF_SLOT_TAG_NONE}, nullptr};
 }  // namespace
 #endif
 
+// Reads a NUL-terminated string an extension exports as `symbol_name`, or
+// returns an empty view if it exports none. Reads at most 64 bytes, so a
+// symbol of some other kind cannot run the read off the end.
+static std::string_view lookup_string_symbol(void *handle,
+                                             const char *symbol_name) {
+  const auto *value = static_cast<const char *>(dlsym(handle, symbol_name));
+  if (value == nullptr) return {};
+  return {value, strnlen(value, 64)};
+}
+
+// The part of a build ID error that names both builds.
+static std::string describe_builds(std::string_view ext_id,
+                                   std::string_view ext_commit) {
+  return "extension build " + std::string(ext_id) + " (commit " +
+         std::string(ext_commit.empty() ? "unknown" : ext_commit) +
+         "), server build " VEF_BUILD_ID " (commit " VEF_BUILD_COMMIT ")";
+}
+
 bool open_vef_extension(const std::string &so_path, vef_protocol_t max_protocol,
                         ExtensionRegistration &registration,
                         std::string &error_message) {
@@ -2296,12 +2365,6 @@ bool open_vef_extension(const std::string &so_path, vef_protocol_t max_protocol,
         vef_unregister(&unregister_arg, reg);
       });
 
-  if (reg->error_msg != nullptr) {
-    error_message =
-        std::string("vef_register returned an error: ") + reg->error_msg;
-    return true;
-  }
-
   // Reject extensions compiled against an old unstable protocol version.
   // Even-numbered protocol versions are unstable; only the current one
   // (max_protocol) is accepted. Odd versions are stable and always accepted.
@@ -2309,6 +2372,41 @@ bool open_vef_extension(const std::string &so_path, vef_protocol_t max_protocol,
     error_message = "extension uses obsolete unstable protocol version " +
                     std::to_string(reg->protocol) +
                     " (current: " + std::to_string(max_protocol) + ")";
+    return true;
+  }
+
+  // A dev extension must come from this server build's SDK, because another
+  // build may lay out the dev structs differently. Only protocol has been read
+  // so far, and it is in the stable prefix. One without a build ID predates the
+  // check, or comes from an SDK that does not export it.
+  if (reg->protocol % 2 == 0) {
+    const std::string_view ext_build_id =
+        lookup_string_symbol(handle, VEF_BUILD_ID_SYMBOL);
+    if (ext_build_id.empty()) {
+      error_message = "extension uses unstable protocol version " +
+                      std::to_string(reg->protocol) +
+                      " but exports no build ID, so it cannot be matched to "
+                      "this server build (build " VEF_BUILD_ID
+                      ", commit " VEF_BUILD_COMMIT ")";
+      return true;
+    }
+    if (ext_build_id != VEF_BUILD_ID) {
+      error_message =
+          "extension and server come from different builds: " +
+          describe_builds(ext_build_id, lookup_string_symbol(
+                                            handle, VEF_BUILD_COMMIT_SYMBOL)) +
+          ". An extension at the unstable protocol loads only on the server "
+          "build whose SDK built it";
+      return true;
+    }
+  }
+
+  // Checked after the protocol and build ID, which a failed registration still
+  // reports. An extension from another build may fail its own checks of the
+  // dev structs, and the build mismatch is then the clearer error.
+  if (reg->error_msg != nullptr) {
+    error_message =
+        std::string("vef_register returned an error: ") + reg->error_msg;
     return true;
   }
 

@@ -1,0 +1,7 @@
+call mtr.add_suppression("extension and server come from different builds");
+SET GLOBAL debug = '+d,villagesql_slot_ping_bad_tag';
+INSTALL EXTENSION vsql_build_id_mismatch_test;
+ERROR HY000: Failed to load VEF extension 'vsql_build_id_mismatch_test': extension and server come from different builds: extension build 0000000000000000 (commit COMMIT), server build BUILD_ID (commit COMMIT). An extension at the unstable protocol loads only on the server build whose SDK built it
+SET GLOBAL debug = '-d,villagesql_slot_ping_bad_tag';
+SELECT * FROM INFORMATION_SCHEMA.EXTENSIONS;
+EXTENSION_NAME	EXTENSION_VERSION	PENDING_VERSION	PENDING_REQUESTED_AT	PENDING_LAST_ERROR	PENDING_LAST_ERROR_AT

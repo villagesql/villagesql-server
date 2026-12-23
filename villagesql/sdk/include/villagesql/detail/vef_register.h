@@ -27,6 +27,7 @@
 #include <utility>
 
 #include <villagesql/abi/types.h>
+#include <villagesql/build_id.h>
 #include <villagesql/detail/capability_base.h>
 #include <villagesql/detail/capability_traits.h>
 #include <villagesql/sdk_version.h>
@@ -586,5 +587,17 @@ vef_registration_t *vef_register_impl(
 
 }  // namespace detail
 }  // namespace villagesql
+
+// Defines the symbols named by VEF_BUILD_ID_SYMBOL and VEF_BUILD_COMMIT_SYMBOL.
+// VEF_GENERATE_ENTRY_POINTS and VEF_GENERATE_REGISTRATION emit them, so an
+// extension built with this dev SDK always exports them. A test defines
+// VEF_TEST_ONLY_OMIT_BUILD_ID to build an extension without them.
+#ifdef VEF_TEST_ONLY_OMIT_BUILD_ID
+#define VEF_GENERATE_BUILD_ID_SYMBOLS()
+#else
+#define VEF_GENERATE_BUILD_ID_SYMBOLS()                \
+  extern "C" const char vef_build_id[] = VEF_BUILD_ID; \
+  extern "C" const char vef_build_commit[] = VEF_BUILD_COMMIT;
+#endif
 
 #endif  // VILLAGESQL_DETAIL_VEF_REGISTER_H
