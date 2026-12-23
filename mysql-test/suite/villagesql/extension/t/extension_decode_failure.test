@@ -29,6 +29,7 @@ INSTALL EXTENSION vsql_test_only;
 call mtr.add_suppression("VillageSQL.*Invalid value in column.*FAULT_BLOB");
 call mtr.add_suppression("VillageSQL.*Extension error decoding column.*FAULT_BLOB");
 call mtr.add_suppression("VillageSQL.*VDF threw an exception.*throw");
+call mtr.add_suppression("VillageSQL: .* compare VDF error.s. suppressed");
 
 SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS;
 
