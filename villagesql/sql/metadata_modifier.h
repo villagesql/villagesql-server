@@ -56,7 +56,7 @@ namespace villagesql {
  *
  * ## Responsibilities:
  * - Track custom column additions, deletions, and modifications during DDL
- * - Acquire MDL_SHARED locks on extensions to prevent concurrent uninstall
+ * - Acquire IX MDL locks on extensions to prevent concurrent uninstall
  * - Validate that custom types exist before committing DDL changes
  * - Delegate low-level access and persistence of metadata to
  *   VictionaryClient, which encapsulates direct interactions with the
@@ -241,7 +241,7 @@ class Metadata_modifier {
   // Returns false on success, true on error.
   bool lock_and_apply(THD *thd);
 
-  // Acquire MDL_SHARED locks on all extensions referenced in pending
+  // Acquire IX MDL locks on all extensions referenced in pending
   // modifications. Returns false on success, true on error.
   bool lock_extensions_shared(THD *thd);
 
