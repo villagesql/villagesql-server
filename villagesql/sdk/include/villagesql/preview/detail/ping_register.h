@@ -24,7 +24,9 @@ namespace vsql::detail {
 
 template <>
 struct CapabilityTraits<::vsql::preview_ping::PingCapability> {
-  static constexpr const char *kName = VEF_PREVIEW_PING_NAME;
+  // Only names the capability in SDK errors. The registry name is in the
+  // legacy header, which this SDK does not use.
+  static constexpr const char *kName = "vsql::preview::ping";
   static constexpr const char *kCppTypeName =
       "vsql::preview_ping::PingCapability";
 

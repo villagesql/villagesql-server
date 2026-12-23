@@ -27,6 +27,7 @@
 
 #include <gtest/gtest.h>
 
+#include "villagesql/sdk/include/villagesql/abi/legacy/ping.h"
 #include "villagesql/sdk/include/villagesql/abi/preview/ping.h"
 #include "villagesql/sdk/include/villagesql/abi/types.h"
 

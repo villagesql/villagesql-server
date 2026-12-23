@@ -34,43 +34,20 @@
 extern "C" {
 #endif
 
-// Preview capability: "vsql::preview::ping"
-//
-// A trivial capability used to exercise and test the preview capability
-// registration system. The server provides a single ping() function that
-// returns a monotonically incrementing counter.
-//
-// Capability name: VEF_PREVIEW_PING_NAME
-
-#define VEF_PREVIEW_PING_NAME "vsql::preview::ping"
-
-// Capability ABI version compiled into this SDK snapshot.
-// Extensions can compare this against abi_->version at runtime to determine
-// which fields the server supports.
-#define VEF_PREVIEW_PING_ABI_VERSION 1
-
-// Returns a monotonically incrementing counter. Used to verify that the
-// capability system is wired up correctly end-to-end.
-typedef uint64_t (*vef_ping_fn)(void);
-
-typedef struct {
-  // Capability ABI version. Always the first field in every capability vtable.
-  // Extensions must check this before accessing fields added in later versions.
-  uint32_t version;
-
-  // version >= 1
-  vef_ping_fn ping;
-} vef_preview_ping_t;
+// Ping: a trivial feature used to exercise and test slots. The server
+// provides a single ping() function that returns a monotonically incrementing
+// counter. The registry form that the Rust SDK uses is in abi/legacy/ping.h.
 
 // Service slot form of ping, reached through vef_register_arg_t.ping. It
-// replaces the registry capability above for extensions that register at
+// replaces the registry capability for extensions that register at
 // VEF_PING_SLOT_PROTOCOL or later.
 typedef struct vef_ping_service_t {
   // tag = VEF_SLOT_TAG_PING_SERVICE
   vef_slot_header_t header;
 
   // protocol >= VEF_PING_SLOT_PROTOCOL
-  vef_ping_fn ping;
+  // Returns a monotonically incrementing counter.
+  uint64_t (*ping)(void);
 } vef_ping_service_t;
 
 #ifdef __cplusplus

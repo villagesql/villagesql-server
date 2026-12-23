@@ -37,6 +37,10 @@ Concretely:
 - Headers under `abi/preview/` follow the same ABI rules as the rest. None is
   released yet, so each can still change in place. Their API follows the
   preview-capability rules in [../preview/README.md](../preview/README.md).
+- Headers under `abi/legacy/` hold the preview registry forms of the features
+  the Rust SDK uses at protocols 3 and 5. They are frozen, because the released
+  crate vendors them, and `abi_dev_layout.inc` checks their exact sizes. This
+  SDK does not use them. They are removed once the Rust SDK moves to slots.
 - [How the ABI evolves](../../../API_ABI.md#how-the-abi-evolves) says what
   may change while an entry is dev and after it is released.
 
