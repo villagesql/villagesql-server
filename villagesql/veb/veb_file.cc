@@ -425,37 +425,133 @@ static std::string get_veb_path(const std::string &filename) {
   return "";
 }
 
-// {name}.veb when version is empty, else {name}-{version}.veb.
-static std::string make_veb_filename(const std::string &name,
-                                     const std::string &version) {
-  if (version.empty()) return name + ".veb";
-  return name + "-" + version + ".veb";
+// Where a .veb file sits in veb_dir.
+enum class VebLayout {
+  // {name}.veb
+  kPlainFile,
+  // {name}-{version}.veb
+  kVersionedFile,
+  // {name}/{version}/{name}.veb
+  kVersionDir,
+};
+
+// The path of an extension's .veb file relative to veb_dir. The version is
+// ignored for kPlainFile.
+static std::string make_veb_relpath(const std::string &name,
+                                    const std::string &version,
+                                    VebLayout layout) {
+  constexpr std::string_view kExtension = ".veb";
+
+  // Reserve enough for the longest layout, so the appends below do not
+  // reallocate.
+  std::string relpath;
+  relpath.reserve(2 * name.size() + version.size() + 2 + kExtension.size());
+  relpath += name;
+  switch (layout) {
+    case VebLayout::kPlainFile:
+      break;
+    case VebLayout::kVersionedFile:
+      relpath += '-';
+      relpath += version;
+      break;
+    case VebLayout::kVersionDir:
+      relpath += FN_LIBCHAR;
+      relpath += version;
+      relpath += FN_LIBCHAR;
+      relpath += name;
+      break;
+  }
+  relpath += kExtension;
+  return relpath;
 }
 
 // Fills veb with the path and display name of a file in veb_dir. Returns false
 // if the file exists.
-static bool locate_veb_file(const std::string &filename, ResolvedVeb &veb) {
-  std::string path = get_veb_path(filename);
+static bool locate_veb_file(const std::string &relpath, ResolvedVeb &veb) {
+  std::string path = get_veb_path(relpath);
   if (path.empty()) return true;
 
   MY_STAT file_stat;
   if (my_stat(path.c_str(), &file_stat, MYF(0)) == nullptr) return true;
+  if (!MY_S_ISREG(file_stat.st_mode)) return true;
 
   veb.path = std::move(path);
-  veb.display_name = filename;
+  veb.display_name = relpath;
   return false;
 }
 
-// Scan veb_dir for the files of an extension when no version was given. Sets
-// version to empty for {name}.veb, or to the version of the only
-// {name}-{version}.veb.
+static VebResolveStatus multiple_versions_error(const std::string &name,
+                                                const std::string &dir,
+                                                std::string &error_message) {
+  error_message = format_message(
+      "Multiple versions of extension '%s' found in '%s'; specify a version "
+      "with INSTALL EXTENSION %s VERSION 'x.y.z'",
+      name.c_str(), dir.c_str(), name.c_str());
+  return VebResolveStatus::kError;
+}
+
+// Collect the versions that have a {name}/{version}/{name}.veb. A missing
+// {name} directory is not an error.
+static VebResolveStatus scan_version_dirs(const std::string &name,
+                                          std::vector<std::string> &versions,
+                                          std::string &error_message) {
+  const std::filesystem::path name_dir =
+      std::filesystem::path(opt_veb_dir) / name;
+  std::error_code ec;
+  if (!std::filesystem::is_directory(name_dir, ec))
+    return VebResolveStatus::kFound;
+
+  std::filesystem::directory_iterator it(name_dir, ec);
+  if (ec) {
+    error_message = format_message("Cannot open VEB directory '%s'",
+                                   name_dir.string().c_str());
+    return VebResolveStatus::kError;
+  }
+
+  const std::string veb_filename = name + ".veb";
+  for (const std::filesystem::directory_iterator end; it != end;
+       it.increment(ec)) {
+    const std::string version = it->path().filename().string();
+    // Skip anything that could not have been built from a version.
+    std::string unused;
+    if (check_extension_version(version, unused)) continue;
+    if (!std::filesystem::is_regular_file(it->path() / veb_filename, ec)) {
+      continue;
+    }
+    versions.push_back(version);
+  }
+  return VebResolveStatus::kFound;
+}
+
+// Find an extension's file when no version was given. Uses the only
+// {name}/{version}/{name}.veb if there is one. Otherwise falls back to the
+// older layouts: {name}.veb, else the only {name}-{version}.veb. Sets
+// version and layout to what was found.
 static VebResolveStatus find_veb_version(const std::string &name,
                                          std::string &version,
+                                         VebLayout &layout,
                                          std::string &error_message) {
+  std::vector<std::string> dir_versions;
+  VebResolveStatus status =
+      scan_version_dirs(name, dir_versions, error_message);
+  if (status != VebResolveStatus::kFound) return status;
+
+  if (dir_versions.size() > 1) {
+    return multiple_versions_error(
+        name, (std::filesystem::path(opt_veb_dir) / name).string(),
+        error_message);
+  }
+
+  if (dir_versions.size() == 1) {
+    version = dir_versions[0];
+    layout = VebLayout::kVersionDir;
+    return VebResolveStatus::kFound;
+  }
+
   std::string veb_dir(opt_veb_dir);
   std::string prefix = name + "-";
   std::string suffix = ".veb";
-  std::string unversioned = name + ".veb";
+  std::string unversioned = make_veb_relpath(name, "", VebLayout::kPlainFile);
 
   std::error_code ec;
   std::filesystem::directory_iterator it(veb_dir, ec);
@@ -484,23 +580,23 @@ static VebResolveStatus find_veb_version(const std::string &name,
 
   if (found_unversioned) {
     version.clear();
+    layout = VebLayout::kPlainFile;
     return VebResolveStatus::kFound;
   }
 
   if (found_versions.size() > 1) {
-    error_message = format_message(
-        "Multiple versions of extension '%s' found in '%s'; specify a version "
-        "with INSTALL EXTENSION %s VERSION 'x.y.z'",
-        name.c_str(), veb_dir.c_str(), name.c_str());
-    return VebResolveStatus::kError;
+    return multiple_versions_error(name, veb_dir, error_message);
   }
 
   if (found_versions.size() == 1) {
     version = found_versions[0];
+    layout = VebLayout::kVersionedFile;
     return VebResolveStatus::kFound;
   }
 
-  error_message = format_message("VEB file not found: %s", unversioned.c_str());
+  error_message = format_message(
+      "VEB file not found: %s",
+      make_veb_relpath(name, "{version}", VebLayout::kVersionDir).c_str());
   return VebResolveStatus::kNotFound;
 }
 
@@ -660,6 +756,12 @@ VebResolveStatus resolve_veb(const std::string &name,
   const bool version_is_safe =
       !version.empty() && !check_extension_version(version, unused);
 
+  const std::string plain_relpath =
+      make_veb_relpath(name, "", VebLayout::kPlainFile);
+  const std::string wanted_relpath =
+      version_is_safe ? make_veb_relpath(name, version, VebLayout::kVersionDir)
+                      : "";
+
   // Says why only {name}.veb is tried for an unsafe version, such as one
   // stored before versions were checked.
   const std::string unsafe_version_note =
@@ -667,46 +769,41 @@ VebResolveStatus resolve_veb(const std::string &name,
           ? ""
           : format_message(
                 "VEB file not found for extension '%s' version '%s': the "
-                "version is no longer allowed in a VEB file name, so the file "
+                "version is no longer allowed in a VEB path, so the file "
                 "must be named %s",
                 name.c_str(), truncate_for_message(version, 64).c_str(),
-                make_veb_filename(name, "").c_str());
+                plain_relpath.c_str());
 
   // The version the file must have. Empty when no version was requested and
   // the file is {name}.veb, in which case any manifest version is accepted.
   std::string expected_version = version;
 
-  // True when the version comes from the filename, so a manifest mismatch
-  // means a misnamed file rather than a missing one.
-  bool version_in_filename = false;
+  VebLayout layout = VebLayout::kPlainFile;
 
   if (version.empty()) {
     std::string found_version;
     VebResolveStatus status =
-        find_veb_version(name, found_version, error_message);
+        find_veb_version(name, found_version, layout, error_message);
     if (status != VebResolveStatus::kFound) return status;
-    if (locate_veb_file(make_veb_filename(name, found_version), veb)) {
+    const std::string relpath = make_veb_relpath(name, found_version, layout);
+    if (locate_veb_file(relpath, veb)) {
       // The file was removed after the directory scan.
-      error_message =
-          format_message("VEB file not found: %s",
-                         make_veb_filename(name, found_version).c_str());
+      error_message = format_message("VEB file not found: %s", relpath.c_str());
       return VebResolveStatus::kNotFound;
     }
     expected_version = found_version;
-    version_in_filename = !found_version.empty();
-  } else {
-    // Prefer {name}-{version}.veb, then fall back to {name}.veb.
-    if (version_is_safe &&
-        !locate_veb_file(make_veb_filename(name, version), veb)) {
-      version_in_filename = true;
-    } else if (locate_veb_file(make_veb_filename(name, ""), veb)) {
-      error_message =
-          version_is_safe
-              ? format_message("VEB file not found: %s",
-                               make_veb_filename(name, version).c_str())
-              : unsafe_version_note;
-      return VebResolveStatus::kNotFound;
-    }
+  } else if (version_is_safe && !locate_veb_file(wanted_relpath, veb)) {
+    layout = VebLayout::kVersionDir;
+  } else if (version_is_safe &&
+             !locate_veb_file(
+                 make_veb_relpath(name, version, VebLayout::kVersionedFile),
+                 veb)) {
+    layout = VebLayout::kVersionedFile;
+  } else if (locate_veb_file(plain_relpath, veb)) {
+    error_message = version_is_safe ? format_message("VEB file not found: %s",
+                                                     wanted_relpath.c_str())
+                                    : unsafe_version_note;
+    return VebResolveStatus::kNotFound;
   }
 
   std::string manifest_name;
@@ -720,19 +817,21 @@ VebResolveStatus resolve_veb(const std::string &name,
       truncate_for_message(manifest_version, 64);
 
   if (!expected_version.empty() && manifest_version != expected_version) {
-    if (version_in_filename) {
+    // When the version is in the path, a mismatch means a misplaced file
+    // rather than a missing one.
+    if (layout != VebLayout::kPlainFile) {
       error_message = format_message(
-          "Version mismatch in '%s': filename says '%s' but manifest says '%s'",
-          veb.display_name.c_str(), expected_version.c_str(),
-          shown_manifest_version.c_str());
+          "Version mismatch in '%s': %s says '%s' but manifest says '%s'",
+          veb.display_name.c_str(),
+          layout == VebLayout::kVersionDir ? "directory" : "filename",
+          expected_version.c_str(), shown_manifest_version.c_str());
       return VebResolveStatus::kError;
     }
     // {name}.veb holds some other version, so the requested one is missing.
     error_message =
         version_is_safe
             ? format_message("VEB file not found: %s (%s has version '%s')",
-                             make_veb_filename(name, version).c_str(),
-                             veb.display_name.c_str(),
+                             wanted_relpath.c_str(), veb.display_name.c_str(),
                              shown_manifest_version.c_str())
             : format_message("%s, which has version '%s'",
                              unsafe_version_note.c_str(),
@@ -753,6 +852,16 @@ VebResolveStatus resolve_veb(const std::string &name,
   veb.version = std::move(manifest_version);
   LogVSQL(INFORMATION_LEVEL, "Extension '%s' has version '%s' in '%s'",
           name.c_str(), veb.version.c_str(), veb.display_name.c_str());
+
+  // TODO(villagesql-general): Raise this to a warning once everything that
+  // writes VEB files uses the new layout, then remove the old layouts.
+  if (layout != VebLayout::kVersionDir) {
+    LogVSQL(
+        INFORMATION_LEVEL,
+        "VEB file '%s' uses a deprecated layout; move it to '%s'",
+        veb.display_name.c_str(),
+        make_veb_relpath(name, veb.version, VebLayout::kVersionDir).c_str());
+  }
   resolved = std::move(veb);
   return VebResolveStatus::kFound;
 }

@@ -1,6 +1,6 @@
 # INSTALL with wrong VERSION fails and installs nothing
 INSTALL EXTENSION vsql_simple VERSION '9.9.9';
-ERROR HY000: VEB file not found: vsql_simple-9.9.9.veb (vsql_simple.veb has version '0.0.2')
+ERROR HY000: VEB file not found: vsql_simple/9.9.9/vsql_simple.veb (vsql_simple.veb has version '0.0.2')
 SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS;
 EXTENSION_NAME	EXTENSION_VERSION
 # INSTALL with matching VERSION succeeds

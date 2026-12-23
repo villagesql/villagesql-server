@@ -14,7 +14,7 @@ SET GLOBAL clone_autotune_concurrency = OFF;
 SET GLOBAL clone_max_concurrency = 8;
 SET GLOBAL clone_valid_donor_list = 'HOST:PORT';
 CLONE INSTANCE FROM USER@HOST:PORT IDENTIFIED BY '' DATA DIRECTORY = 'CLONE_DATADIR';
-ERROR HY000: VillageSQL: VEB file not found: vsql_complex-0.0.2.veb
+ERROR HY000: VillageSQL: VEB file not found: vsql_complex/0.0.2/vsql_complex.veb
 select ID, STATE, ERROR_NO from performance_schema.clone_status;
 ID	STATE	ERROR_NO
 1	Failed	3219

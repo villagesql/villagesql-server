@@ -1,0 +1,55 @@
+# INSTALL and ALTER EXTENSION find a VEB in veb_dir/{name}/{version}/{name}.veb
+# ahead of the older {name}-{version}.veb and {name}.veb layouts.
+
+--let $veb_dir = `SELECT @@veb_dir`
+
+--mkdir $veb_dir/update_test
+--mkdir $veb_dir/update_test/1.0.0
+--mkdir $veb_dir/update_test/2.0.0
+--move_file $veb_dir/update_test-1.0.0.veb $veb_dir/update_test/1.0.0/update_test.veb
+--move_file $veb_dir/update_test-2.0.0.veb $veb_dir/update_test/2.0.0/update_test.veb
+
+--echo # Without VERSION, two version directories are ambiguous
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION update_test;
+
+--echo # The new layout is used ahead of {name}-{version}.veb, which here holds
+--echo # the wrong version
+--copy_file $veb_dir/update_test/2.0.0/update_test.veb $veb_dir/update_test-1.0.0.veb
+INSTALL EXTENSION update_test VERSION '1.0.0';
+--remove_file $veb_dir/update_test-1.0.0.veb
+SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS
+  WHERE extension_name = 'update_test';
+
+--echo # ALTER EXTENSION finds the target in the new layout, and restart applies it
+ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
+--source include/restart_mysqld.inc
+SELECT extension_name, extension_version, pending_version, pending_last_error
+  FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+UNINSTALL EXTENSION update_test;
+
+--echo # Without VERSION, the only version directory is used, ahead of the older
+--echo # layouts
+--move_file $veb_dir/update_test/2.0.0/update_test.veb $veb_dir/update_test-2.0.0.veb
+--rmdir $veb_dir/update_test/2.0.0
+INSTALL EXTENSION update_test;
+SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS
+  WHERE extension_name = 'update_test';
+UNINSTALL EXTENSION update_test;
+
+--echo # The directory name must match the manifest version
+--mkdir $veb_dir/update_test/9.9.9
+--copy_file $veb_dir/update_test/1.0.0/update_test.veb $veb_dir/update_test/9.9.9/update_test.veb
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION update_test VERSION '9.9.9';
+--remove_file $veb_dir/update_test/9.9.9/update_test.veb
+--rmdir $veb_dir/update_test/9.9.9
+
+--echo # A missing version is reported with the new layout's path
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION update_test VERSION '8.8.8';
+
+--move_file $veb_dir/update_test/1.0.0/update_test.veb $veb_dir/update_test-1.0.0.veb
+--rmdir $veb_dir/update_test/1.0.0
+--rmdir $veb_dir/update_test

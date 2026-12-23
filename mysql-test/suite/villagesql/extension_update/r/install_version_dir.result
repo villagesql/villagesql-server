@@ -1,0 +1,32 @@
+# Without VERSION, two version directories are ambiguous
+INSTALL EXTENSION update_test;
+ERROR HY000: Multiple versions of extension 'update_test' found in 'MYSQLTEST_VARDIR/mysqld.1/veb/update_test'; specify a version with INSTALL EXTENSION update_test VERSION 'x.y.z'
+# The new layout is used ahead of {name}-{version}.veb, which here holds
+# the wrong version
+INSTALL EXTENSION update_test VERSION '1.0.0';
+SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name = 'update_test';
+EXTENSION_NAME	EXTENSION_VERSION
+update_test	1.0.0
+# ALTER EXTENSION finds the target in the new layout, and restart applies it
+ALTER EXTENSION update_test VERSION '2.0.0' AT RESTART;
+# restart
+SELECT extension_name, extension_version, pending_version, pending_last_error
+FROM INFORMATION_SCHEMA.EXTENSIONS WHERE extension_name = 'update_test';
+EXTENSION_NAME	EXTENSION_VERSION	PENDING_VERSION	PENDING_LAST_ERROR
+update_test	2.0.0	NULL	NULL
+UNINSTALL EXTENSION update_test;
+# Without VERSION, the only version directory is used, ahead of the older
+# layouts
+INSTALL EXTENSION update_test;
+SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name = 'update_test';
+EXTENSION_NAME	EXTENSION_VERSION
+update_test	1.0.0
+UNINSTALL EXTENSION update_test;
+# The directory name must match the manifest version
+INSTALL EXTENSION update_test VERSION '9.9.9';
+ERROR HY000: Version mismatch in 'update_test/9.9.9/update_test.veb': directory says '9.9.9' but manifest says '1.0.0'
+# A missing version is reported with the new layout's path
+INSTALL EXTENSION update_test VERSION '8.8.8';
+ERROR HY000: VEB file not found: update_test/8.8.8/update_test.veb
