@@ -98,7 +98,7 @@
 SET debug = '+d,skip_dd_table_access_check';
 
 # Total number of system views in MySQL server.
-let $expected_system_view_count = 45;
+let $expected_system_view_count = 47;
 
 --echo ########################################################################
 --echo # PART 1
@@ -322,10 +322,10 @@ INSERT INTO I_S_published_schema
         '043975d2bcbbf7eed996b8917c41b14363c2c2904658355a414d3ebbb96a8f2b');
 INSERT INTO I_S_published_schema
   VALUES ('80400', '80400', 0,
-        '9475a2c67b5e1692ac2bc7e9c8889a693db686abca9ab3e233dae14cf2c20ac8');
+        '18192e01f101750cf3b1dda234950a18ac6b1e18f130ff23fb31b49ef129e827');
 INSERT INTO I_S_published_schema
   VALUES ('80400', '80400', 1,
-        '2eb80ee0dde7fb83ca9f7b9747e9542424d77ee6d6544d513f958f6a2a5969c9');
+        '4dbdad3e3f1d1226a25eb3c820580c54e5aef62e5ad1e449be4858ba8c0ed6bb');
 
 LET $checksum_version = `SELECT IF(ISNULL(mysqld_version), "0", i_s_version)
                   FROM I_S_published_schema i RIGHT OUTER JOIN whole_schema w

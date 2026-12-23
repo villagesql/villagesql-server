@@ -1,0 +1,49 @@
+# INFORMATION_SCHEMA.CUSTOM_INDEXES for a custom index without a mapping index.
+#
+# The index type in std_data/no_mapping_index.cc declares HAS_ROW_REF alone, so
+# InnoDB creates no mapping B-tree for its indexes and keeps FIL_NULL as their
+# root page. MAPPING_INDEX_SPACE and MAPPING_INDEX_ROOT_PAGE must then both be
+# NULL.
+#
+# TODO(villagesql-indexing): Remove have_debug.inc and the debug flag below once
+# custom index execution is fully implemented and the guard in
+# PT_custom_index_type::do_contextualize() is removed.
+--source include/have_debug.inc
+
+--let $extension_name = no_mapping_index
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/no_mapping_index.cc
+--let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/index_build_common.h $MYSQL_TEST_DIR/suite/villagesql/std_data/type_build_common.h
+--source include/villagesql/create_extension_sdk.inc
+
+INSTALL EXTENSION no_mapping_index;
+SET SESSION debug='+d,villagesql_custom_index_proceed';
+
+--echo # --- The index type declares only HAS_ROW_REF ---
+SELECT INDEX_TYPE_NAME, HAS_COLUMN_REF, HAS_ROW_REF, SUPPORTS_REF_LOOKUP
+FROM INFORMATION_SCHEMA.EXTENSION_INDEX_TYPES
+WHERE INDEX_TYPE_EXTENSION_NAME = 'no_mapping_index';
+
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  v no_mapping_type,
+  INDEX idx_v (v) USING EXTENDED(no_mapping_index)
+);
+
+--echo # --- Both mapping index columns are NULL ---
+SELECT TABLE_NAME, INDEX_NAME, INDEX_TYPE_NAME, STORAGE_REF,
+       MAPPING_INDEX_SPACE, MAPPING_INDEX_ROOT_PAGE
+FROM INFORMATION_SCHEMA.CUSTOM_INDEXES
+WHERE TABLE_SCHEMA = 'test';
+
+--echo # --- DML on the index runs without a mapping index ---
+INSERT INTO t VALUES (1, 'a'), (2, 'b');
+DELETE FROM t WHERE id = 1;
+SELECT id FROM t ORDER BY id;
+
+DROP TABLE t;
+SELECT COUNT(*) AS rows_after_drop FROM INFORMATION_SCHEMA.CUSTOM_INDEXES
+WHERE TABLE_SCHEMA = 'test';
+
+SET SESSION debug='-d,villagesql_custom_index_proceed';
+UNINSTALL EXTENSION no_mapping_index;
+--remove_file $veb_dir/no_mapping_index.veb
