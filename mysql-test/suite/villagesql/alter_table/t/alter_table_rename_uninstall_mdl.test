@@ -33,7 +33,7 @@ connection default;
 --echo # Connection default: Wait for UNINSTALL to block on MDL
 SET DEBUG_SYNC='now WAIT_FOR uninstall_waiting';
 
---echo # Connection default: Check MDL locks - RENAME holds SHARED, UNINSTALL waits for EXCLUSIVE
+--echo # Connection default: Check MDL locks - RENAME holds INTENTION_EXCLUSIVE, UNINSTALL waits for EXCLUSIVE
 SELECT OBJECT_TYPE, OBJECT_SCHEMA, OBJECT_NAME, LOCK_TYPE, LOCK_STATUS
 FROM performance_schema.metadata_locks
 WHERE OBJECT_TYPE = 'EXTENSION' AND OBJECT_NAME = 'vsql_complex'
@@ -92,7 +92,7 @@ connection default;
 --echo # Connection default: Wait for UNINSTALL to block on MDL
 SET DEBUG_SYNC='now WAIT_FOR uninstall_waiting';
 
---echo # Connection default: Check MDL locks - RENAME holds SHARED, UNINSTALL waits for EXCLUSIVE
+--echo # Connection default: Check MDL locks - RENAME holds INTENTION_EXCLUSIVE, UNINSTALL waits for EXCLUSIVE
 SELECT OBJECT_TYPE, OBJECT_SCHEMA, OBJECT_NAME, LOCK_TYPE, LOCK_STATUS
 FROM performance_schema.metadata_locks
 WHERE OBJECT_TYPE = 'EXTENSION' AND OBJECT_NAME = 'vsql_complex'
