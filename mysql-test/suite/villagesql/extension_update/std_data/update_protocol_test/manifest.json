@@ -1,0 +1,7 @@
+{
+  "name": "update_protocol_test",
+  "version": "1.0.0",
+  "description": "Extension update across protocols test extension",
+  "author": "VillageSQL Contributors",
+  "license": "GPL-2.0"
+}

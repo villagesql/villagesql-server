@@ -1,0 +1,26 @@
+Found VillageSQL SDK paths
+Creating extension update_protocol_test using SDK...
+Created update_protocol_test-1.1.0.veb
+INSTALL EXTENSION update_protocol_test VERSION '1.0.0';
+SELECT NEGOTIATED_PROTOCOL FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'update_protocol_test';
+NEGOTIATED_PROTOCOL
+5
+SET NAMES utf8mb4;
+# A column's parameters outside utf8mb3 block the update
+CREATE TABLE t (id INT PRIMARY KEY, v PTYPE('len=8,label=😀'));
+ALTER EXTENSION update_protocol_test VERSION '1.1.0' AT RESTART;
+ERROR HY000: Cannot update extension 'update_protocol_test': type 'PTYPE' rejects the parameters of column test.t.v: type parameters must be valid utf8mb3
+DROP TABLE t;
+# A stored procedure parameter's parameters outside utf8mb3 block it
+CREATE PROCEDURE p (IN v PTYPE('len=8,label=😀')) SELECT 1;
+ALTER EXTENSION update_protocol_test VERSION '1.1.0' AT RESTART;
+ERROR HY000: Cannot update extension 'update_protocol_test': type 'PTYPE' rejects the parameters of stored procedure parameter test.p.v: type parameters must be valid utf8mb3
+DROP PROCEDURE p;
+# Parameters within utf8mb3 do not block it
+CREATE TABLE t (id INT PRIMARY KEY, v PTYPE('len=8,label=漢字'));
+CREATE PROCEDURE p (IN v PTYPE('len=8,label=漢字')) SELECT 1;
+ALTER EXTENSION update_protocol_test VERSION '1.1.0' AT RESTART;
+DROP PROCEDURE p;
+DROP TABLE t;
+UNINSTALL EXTENSION update_protocol_test;
