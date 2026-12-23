@@ -44,6 +44,7 @@
 #include "sql/item_sum.h"
 #include "sql/key.h"
 #include "sql/key_spec.h"
+#include "sql/mysqld_cs.h"
 #include "sql/parse_tree_column_attrs.h"
 #include "sql/psi_memory_key.h"
 #include "sql/sp_pcontext.h"
@@ -123,6 +124,28 @@ static bool CheckFieldLengthMatchesType(const Field *field,
         "check server log for details",
         MYF(0), field->field_name, tc->qualified_name().c_str());
     return true;
+  }
+  return false;
+}
+
+// Whether the statement drops db_name.table_name. DROP TABLE and DROP DATABASE
+// never read the table's values; InnoDB loads its definition only to delete
+// it, and does not cache what it loads.
+static bool IsDroppingTable(const THD *thd, const std::string &db_name,
+                            const std::string &table_name) {
+  const LEX *lex = thd->lex;
+  if (lex == nullptr) return false;
+  if (lex->sql_command == SQLCOM_DROP_DB)
+    return lex->name.str != nullptr &&
+           my_strcasecmp(table_alias_charset, lex->name.str, db_name.c_str()) ==
+               0;
+  if (lex->sql_command != SQLCOM_DROP_TABLE) return false;
+  for (const Table_ref *table = lex->query_tables; table != nullptr;
+       table = table->next_global) {
+    if (my_strcasecmp(table_alias_charset, table->db, db_name.c_str()) == 0 &&
+        my_strcasecmp(table_alias_charset, table->table_name,
+                      table_name.c_str()) == 0)
+      return true;
   }
   return false;
 }
@@ -242,6 +265,9 @@ bool MaybeInjectCustomType(THD *thd, TABLE_SHARE &share, Field *field) {
       TypeParameters::from_json(column_entry->type_parameters);
   const std::string validation_error = parameters.validation_error();
   if (!validation_error.empty()) {
+    // Dropping the table is the only way to remove a column whose stored
+    // parameters are invalid, so let the drop go ahead without its type.
+    if (IsDroppingTable(thd, db_name, table_name)) return false;
     villagesql_error("Invalid stored type parameters: %s", MYF(0),
                      validation_error.c_str());
     return true;
