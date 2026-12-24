@@ -5323,6 +5323,12 @@ void dispatch_sql_command(THD *thd, Parser_state *parser_state) {
   thd->reset_rewritten_query();
   lex_start(thd);
 
+  // If execution is skipped, release locks acquired during parsing while
+  // preserving locks already held by the transaction.
+  const MDL_savepoint mdl_savepoint = thd->mdl_context.mdl_savepoint();
+  auto parse_lock_guard = create_scope_guard(
+      [&] { thd->mdl_context.rollback_to_savepoint(mdl_savepoint); });
+
   thd->m_parser_state = parser_state;
   invoke_pre_parse_rewrite_plugins(thd);
   thd->m_parser_state = nullptr;
@@ -5442,6 +5448,7 @@ void dispatch_sql_command(THD *thd, Parser_state *parser_state) {
           const bool switched = mgr_ptr->switch_resource_group_if_needed(
               thd, &src_res_grp, &dest_res_grp, &ticket, &cur_ticket);
 
+          parse_lock_guard.release();
           error = mysql_execute_command(thd, true);
 
           if (switched)

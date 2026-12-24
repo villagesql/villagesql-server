@@ -254,7 +254,8 @@ bool PTI_function_call_generic_ident_sys::do_itemize(Parse_context *pc,
     names are resolved with the following order:
     - MySQL native functions,
     - User Defined Functions,
-    - Stored Functions (assuming the current <use> database)
+    - Stored Functions (assuming the current <use> database),
+    - VillageSQL extension functions (VDFs)
 
     This will be revised with WL#2128 (SQL PATH)
   */
@@ -269,8 +270,8 @@ bool PTI_function_call_generic_ident_sys::do_itemize(Parse_context *pc,
 
       *res = Create_udf_func::s_singleton.create(thd, udf, opt_udf_expr_list);
     } else {
-      // Try unqualified VDF lookup before stored functions
-      // TODO(villagesql-beta): Move VDF resolution after stored functions?
+      // The helper defers to a stored function in the default schema before
+      // resolving an unqualified VDF.
       bool vdf_error = false;
       if (try_itemize_unqualified_vdf(pc, ident, opt_udf_expr_list, res,
                                       &vdf_error)) {
@@ -299,8 +300,8 @@ void PTI_function_call_generic_2d::add_json_info(Json_object *obj) {
 bool PTI_function_call_generic_2d::do_itemize(Parse_context *pc, Item **res) {
   if (super::do_itemize(pc, res)) return true;
 
-  // First, try to resolve as a custom VDF (extension.function)
-  // TODO(villagesql-beta): Move VDF resolution after stored functions?
+  // Explicit extension.function qualification prefers the VDF even when a
+  // schema with the same name contains a stored function.
   bool vdf_error;
   if (try_itemize_custom_vdf(pc, db, func, opt_expr_list, res, &vdf_error)) {
     return vdf_error;  // Handled as VDF

@@ -1,0 +1,111 @@
+call mtr.add_suppression("Orphaned expansion directory found but not removed");
+# restart: --veb-dir=MYSQLTEST_VARDIR/veb
+Creating extension test_vdf_ext using SDK...
+Created test_vdf_ext.veb
+INSTALL EXTENSION test_vdf_ext;
+SELECT simple_int_func() AS vdf;
+vdf
+42
+START TRANSACTION;
+PREPARE bound_vdf FROM 'SELECT simple_int_func() AS value';
+SET SESSION lock_wait_timeout = 2;
+CREATE FUNCTION simple_int_func() RETURNS INT DETERMINISTIC RETURN 100;
+EXECUTE bound_vdf;
+value
+42
+SELECT simple_int_func() AS value;
+value
+100
+DEALLOCATE PREPARE bound_vdf;
+COMMIT;
+SELECT simple_int_func() AS stored_result, test_vdf_ext.simple_int_func() AS vdf;
+stored_result	vdf
+100	42
+SELECT SIMPLE_INT_FUNC() AS stored_case_insensitive;
+stored_case_insensitive
+100
+SELECT simple_int_func(1);
+ERROR 42000: Incorrect number of arguments for FUNCTION test.simple_int_func; expected 0, got 1
+CREATE USER precedence_user@localhost;
+SELECT simple_int_func();
+ERROR 42000: execute command denied to user 'precedence_user'@'localhost' for routine 'test.simple_int_func'
+SELECT test_vdf_ext.simple_int_func() AS vdf;
+vdf
+42
+DROP USER precedence_user@localhost;
+CREATE DATABASE test_vdf_ext;
+CREATE FUNCTION test_vdf_ext.simple_int_func() RETURNS INT DETERMINISTIC RETURN 200;
+SELECT test_vdf_ext.simple_int_func() AS vdf;
+vdf
+42
+USE test_vdf_ext;
+SELECT simple_int_func() AS stored_result, test_vdf_ext.simple_int_func() AS vdf;
+stored_result	vdf
+200	42
+USE test;
+Creating extension test_vdf_alt using SDK...
+Created test_vdf_alt.veb
+INSTALL EXTENSION test_vdf_alt;
+SELECT simple_int_func() AS stored_result;
+stored_result
+100
+SELECT test_vdf_ext.simple_int_func() AS first_vdf,
+test_vdf_alt.simple_int_func() AS second_vdf;
+first_vdf	second_vdf
+42	99
+CREATE VIEW precedence_view AS SELECT simple_int_func() AS value;
+SELECT * FROM precedence_view;
+value
+100
+PREPARE ps FROM 'SELECT simple_int_func() AS value';
+EXECUTE ps;
+value
+100
+DROP VIEW precedence_view;
+DROP FUNCTION simple_int_func;
+SELECT simple_int_func();
+ERROR HY000: Ambiguous VDF 'simple_int_func' - provided by multiple extensions: test_vdf_alt, test_vdf_ext. Use qualified name (extension.function).
+CREATE FUNCTION simple_int_func() RETURNS INT DETERMINISTIC RETURN 101;
+DROP FUNCTION simple_int_func;
+UNINSTALL EXTENSION test_vdf_alt;
+EXECUTE ps;
+value
+42
+DEALLOCATE PREPARE ps;
+CREATE FUNCTION test_vdf_ext.simple_string_func() RETURNS VARCHAR(32)
+DETERMINISTIC RETURN 'stored string';
+CREATE PROCEDURE test_vdf_ext.call_local() SELECT simple_string_func() AS value;
+CALL test_vdf_ext.call_local();
+value
+stored string
+SELECT simple_string_func() AS vdf;
+vdf
+Hello from UDF
+DROP DATABASE test_vdf_ext;
+SELECT DATABASE(), simple_int_func() AS vdf;
+DATABASE()	vdf
+NULL	42
+START TRANSACTION;
+SELECT simple_int_func() AS vdf;
+vdf
+42
+CREATE FUNCTION simple_int_func() RETURNS INT DETERMINISTIC RETURN 300;
+COMMIT;
+SELECT simple_int_func() AS stored_result;
+stored_result
+300
+DROP FUNCTION simple_int_func;
+SELECT simple_int_func() AS vdf;
+vdf
+42
+CREATE FUNCTION ordinary_func() RETURNS INT DETERMINISTIC RETURN 7;
+START TRANSACTION;
+SELECT ordinary_func() AS ordinary_result;
+ordinary_result
+7
+DROP FUNCTION ordinary_func;
+SET SESSION lock_wait_timeout = 2;
+CREATE PROCEDURE call_ordinary() SELECT ordinary_func();
+COMMIT;
+DROP PROCEDURE call_ordinary;
+UNINSTALL EXTENSION test_vdf_ext;

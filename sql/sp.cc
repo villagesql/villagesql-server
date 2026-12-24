@@ -293,6 +293,20 @@ static bool lock_routine_name(THD *thd, enum_sp_type type, const sp_name *name,
   return false;
 }
 
+bool sp_function_exists(THD *thd, const sp_name *name, bool *exists) {
+  *exists = false;
+  if (lock_routine_name(thd, enum_sp_type::FUNCTION, name, MDL_SHARED))
+    return true;
+
+  const dd::cache::Dictionary_client::Auto_releaser releaser(thd->dd_client());
+  const dd::Function *function = nullptr;
+  if (thd->dd_client()->acquire<dd::Function>(name->m_db.str, name->m_name.str,
+                                              &function))
+    return true;
+  *exists = function != nullptr;
+  return false;
+}
+
 /**
   Return appropriate error about recursion limit reaching
 
