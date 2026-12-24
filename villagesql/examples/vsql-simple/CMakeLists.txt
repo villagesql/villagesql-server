@@ -27,7 +27,7 @@
 #   make
 #   make install DESTDIR=/path/to/villagesql/lib/veb
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.19)
 project(vsql_simple_extension)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -45,10 +45,15 @@ add_library(extension SHARED
 
 target_compile_options(extension PRIVATE -fPIC)
 
+VEF_GENERATE_MANIFEST(
+    DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/villagesql_extension.json
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/manifest.json
+)
+
 VEF_CREATE_VEB(
     NAME ${EXTENSION_NAME}
     LIBRARY_TARGET extension
-    MANIFEST ${CMAKE_CURRENT_SOURCE_DIR}/manifest.json
+    MANIFEST ${CMAKE_CURRENT_BINARY_DIR}/manifest.json
 )
 
 install(FILES ${VEB_OUTPUT} DESTINATION ".")
