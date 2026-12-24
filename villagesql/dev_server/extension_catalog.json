@@ -1,0 +1,286 @@
+[
+  {
+    "repo": "https://github.com/villagesql/vsql-ai",
+    "ref": "0.0.10",
+    "sha": "8da9a599e005f0e7b8e512a13b92815853b74fd3",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-boolean",
+    "ref": "0.0.3",
+    "sha": "ce2b3ce98037e5a328961e78ed8b10d9e03d2d1d",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-crypto",
+    "ref": "0.0.9",
+    "sha": "3278b8e2670ac1262c2e3da3f13579a8140359bb",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-cube",
+    "ref": "0.0.9",
+    "sha": "53eaa66d6a5967db9bb0926b6dd84a13a5539674",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-fuzzystrmatch",
+    "ref": "0.0.3",
+    "sha": "38325deb164f6a1733d31defae3345c4cc7757f1",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-http",
+    "ref": "0.0.5",
+    "sha": "363311d857e5f9d3eea3616233aa187f8bb151e5",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-network-address",
+    "ref": "0.0.9",
+    "sha": "12388f40624ce01eebb4d571de875d0ec6641625",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-oauth2",
+    "ref": "0.0.6",
+    "sha": "419fd1bf8af609dfbade9e2389ca81cbec9ea5b8",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rest",
+    "ref": "0.0.12",
+    "sha": "fa1ebc046af6d44f280a71a248a6a8ac71bb72ef",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-trgm",
+    "ref": "0.0.5",
+    "sha": "030fb2af4d13b57438a1fbd780de16cd2845912f",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-uuid",
+    "ref": "0.0.10",
+    "sha": "8b18b156fd8e360fcf3beb0c0b7df74fee66a2a1",
+    "path": ".",
+    "channel": "core"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-branch",
+    "ref": "0.0.1",
+    "sha": "ab27d33c5147aa944b4b8e2995b63b63c5860285",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-clickhouse",
+    "ref": "0.0.1",
+    "sha": "890def42890f082e122330e3f43d89b81e6986c0",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-currency",
+    "ref": "0.0.2",
+    "sha": "de4cde28f7cd0bab08b2eb2bab4908290dc44935",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-duckdb",
+    "ref": "0.0.6",
+    "sha": "15373cb3631ab18ee1b55892df85b78f1f8e90f7",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-mcp",
+    "ref": "0.0.12",
+    "sha": "7cb98a21a8be2c86c0d049e5dd5a1db64f517e32",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-metrics-otel-exporter",
+    "ref": "0.0.2",
+    "sha": "1d13c2cf0d5febb8cda174ac53e2a91c98459df8",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-stat-ch",
+    "ref": "0.0.4",
+    "sha": "c0ed21e919a55a291a07f21511a0a246d4040288",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-stat-otel",
+    "ref": "0.0.1",
+    "sha": "d2085237f9eb1c16a26561d80c281f70d1407428",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-textsearch",
+    "ref": "0.0.3",
+    "sha": "187316f6e55bc26f1eeb683c998234e3f9deb348",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-vector",
+    "ref": "0.0.1",
+    "sha": "94fa58bb246c8b52342116c056d45ec75e01dbae",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-vector-pk",
+    "ref": "0.0.4",
+    "sha": "3c798c74cd75608f6237aa142532845a30a04f01",
+    "path": ".",
+    "channel": "community"
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_agg_sum",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_call_index",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_keyring",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_ping",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_postrun_order",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_rational",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_rot13",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_sql_query",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_status_var",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_sys_var",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_thread_worker",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "examples/vsql_varargs",
+    "channel": "community",
+    "tags": [
+      "example"
+    ]
+  },
+  {
+    "repo": "https://github.com/villagesql/vsql-rust-sdk",
+    "ref": "v0.0.7",
+    "sha": "e934fad7a2cc18829be46ab2998a19c82df28ba8",
+    "path": "tests/sdk_coverage",
+    "channel": "community",
+    "tags": [
+      "test"
+    ]
+  }
+]
