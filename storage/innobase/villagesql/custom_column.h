@@ -65,6 +65,17 @@ struct Arena {
   static constexpr uint32_t MIN_ALIGNMENT = VEF_STORAGE_MIN_ALLOCATOR_ALIGNMENT;
 };
 
+class Custom_type_compare_failure_check {
+ public:
+  Custom_type_compare_failure_check();
+
+  // True if a custom-type compare failed on this thread since construction.
+  [[nodiscard]] bool failed() const;
+
+ private:
+  uint64_t start_;
+};
+
 class Custom_column {
  public:
   using Ref = vef_storage_col_ref_t;

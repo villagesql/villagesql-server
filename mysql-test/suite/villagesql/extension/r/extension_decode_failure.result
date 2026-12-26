@@ -78,10 +78,38 @@ SELECT id, val FROM t1 ORDER BY id;
 ERROR HY000: Invalid value in column 'val' of type 'vsql_test_only.FAULT_BLOB' at row 1: check server log for details
 # Verify the failure was logged
 VillageSQL: Invalid value in column 'val' of type 'vsql_test_only.FAULT_BLOB' at row 1 (value: DECODE_FAIL\x00\x00\x00\x00\x00): failed to decode value
-# CREATE INDEX sorts with the throwing compare
+# CREATE INDEX sorts with the throwing compare: the build fails and the
+# index is not kept
 CREATE INDEX idx_compare_throw ON t1 (val, id);
-Warnings:
-Error	3219	compare VDF 'FAULT_BLOB::compare' returned error: VDF threw an exception (fault_blob_compare throw)
+ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+SELECT DISTINCT index_name FROM information_schema.statistics
+WHERE table_schema = 'test' AND table_name = 't1' ORDER BY index_name;
+INDEX_NAME
+PRIMARY
+# A UNIQUE index fails with the compare error, not a duplicate key error.
+# A failed compare returns 0, which looks like two equal keys.
+CREATE UNIQUE INDEX idx_compare_throw ON t1 (val);
+ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+# ALTER TABLE ADD INDEX uses the same index build
+ALTER TABLE t1 ADD INDEX idx_compare_throw (val), ALGORITHM=INPLACE;
+ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+# The build also fails with a single DDL thread
+SET SESSION innodb_ddl_threads = 1;
+CREATE INDEX idx_compare_throw ON t1 (val, id);
+ERROR HY000: InnoDB: Custom type operation failed. See server error log for details.
+SET SESSION innodb_ddl_threads = DEFAULT;
+SELECT DISTINCT index_name FROM information_schema.statistics
+WHERE table_schema = 'test' AND table_name = 't1' ORDER BY index_name;
+INDEX_NAME
+PRIMARY
+# Without the COMPARE_THROW row the index builds
+DELETE FROM t1 WHERE id = 7;
+CREATE INDEX idx_compare_throw ON t1 (val, id);
+SELECT DISTINCT index_name FROM information_schema.statistics
+WHERE table_schema = 'test' AND table_name = 't1' ORDER BY index_name;
+INDEX_NAME
+idx_compare_throw
+PRIMARY
 # Clean up
 DROP TABLE t1;
 # ENCODE_FAIL: INSERT is rejected with an error, nothing is stored
