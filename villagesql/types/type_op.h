@@ -91,7 +91,9 @@ class CompareOp {
   const TypeParameters &params_;
 };
 
-// Returns how many compare VDF calls have failed on the calling thread. Reads this count before and after its compares; if the count changed, the order it built is not valid.
+// Returns how many compare VDF calls have failed on the calling thread. Reads
+// this count before and after its compares; if the count changed, the order it
+// built is not valid.
 uint64_t custom_type_compare_failures_on_thread();
 
 class HashOp {

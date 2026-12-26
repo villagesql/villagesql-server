@@ -48,7 +48,7 @@ thread_local uint64_t custom_type_compare_failures = 0;
 // its later failures are skipped since the statement already failed. With no
 // client (no THD, a background THD whose diagnostics area nobody reads or
 // clears, or a THD owned by another thread), it goes to the error log,
-// throttled. 
+// throttled.
 void report_vdf_error(Error_log_throttle &throttle, const char *op,
                       const char *name, const char *msg) {
   THD *thd = current_thd;
