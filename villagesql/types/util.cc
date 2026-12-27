@@ -28,6 +28,7 @@
 #include "lex_string.h"
 #include "my_alloc.h"
 #include "my_base.h"
+#include "my_dbug.h"
 #include "mysql/components/services/log_builtins.h"
 #include "mysql_com.h"
 #include "mysqld_error.h"
@@ -2192,13 +2193,23 @@ bool AnnotateCustomColumnsInTmpTable(THD *thd, TABLE *table,
   assert(table->s->tmp_table != NO_TMP_TABLE);
   List_iterator_fast<Create_field> it(create_fields);
   Create_field *cdef;
+  [[maybe_unused]] uint annotated = 0;
   for (uint i = 0; i < table->s->fields && (cdef = it++); i++) {
     if (cdef->custom_type_context == nullptr) continue;
+    // Fails on the second custom column, after the first one is annotated.
+    DBUG_EXECUTE_IF("villagesql_annotate_tmp_table_fail", {
+      if (annotated > 0) {
+        villagesql_error("Injected failure annotating a temporary table",
+                         MYF(0));
+        return true;
+      }
+    });
     ColumnKey key(table->s->db.str, table->s->table_name.str,
                   table->field[i]->field_name);
     if (insert_tmp_metadata_for_thd(thd, key, cdef->custom_type_context->key(),
                                     table->field[i]))
       return true;
+    annotated++;
   }
   return false;
 }
@@ -2212,6 +2223,21 @@ void RemoveTmpTableMetadata(THD *thd, const std::string &db,
 void RemoveTmpTableMetadata(THD *thd, TABLE *table) {
   if (!table) return;
   RemoveTmpTableMetadata(thd, table->s->db.str, table->s->table_name.str);
+}
+
+void RenameTmpTableMetadata(THD *thd, const char *db, const char *from_name,
+                            TABLE *table) {
+  if (thd->villagesql_tmp_metadata == nullptr) return;
+  TmpMetadata::Columns columns =
+      thd->villagesql_tmp_metadata->extract_table(db, from_name);
+  for (uint i = 0; i < table->s->fields; i++) {
+    const char *field_name = table->field[i]->field_name;
+    auto it = columns.find(ColumnKey(db, from_name, field_name).str());
+    if (it == columns.end()) continue;
+    thd->villagesql_tmp_metadata->insert(
+        ColumnKey(table->s->db.str, table->s->table_name.str, field_name),
+        std::move(it->second));
+  }
 }
 
 TmpMetadata::Columns TakeTmpTableMetadata(THD *thd, TABLE *table) {

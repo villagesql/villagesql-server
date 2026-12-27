@@ -1,0 +1,23 @@
+CREATE TEMPORARY TABLE tt (id INT, a COMPLEX, b COMPLEX);
+INSERT INTO tt VALUES (1, '(1,2)', '(3,4)');
+SET SESSION debug = '+d,villagesql_annotate_tmp_table_fail';
+ALTER TABLE tt ADD COLUMN c INT, ALGORITHM=COPY;
+ERROR HY000: Injected failure annotating a temporary table
+SET SESSION debug = '-d,villagesql_annotate_tmp_table_fail';
+SELECT id, a, b FROM tt;
+id	a	b
+1	(1,2)	(3,4)
+ALTER TABLE tt ADD COLUMN c INT, RENAME TO tt2, ALGORITHM=COPY;
+INSERT INTO tt2 VALUES (2, '(5,6)', '(7,8)', 9);
+SELECT id, a, b, c FROM tt2;
+id	a	b	c
+1	(1,2)	(3,4)	NULL
+2	(5,6)	(7,8)	9
+UNINSTALL EXTENSION vsql_complex;
+ERROR HY000: Cannot uninstall extension 'vsql_complex': type 'COMPLEX' is currently in use
+DROP TEMPORARY TABLE tt2;
+CREATE TEMPORARY TABLE tt (id INT, a COMPLEX, b COMPLEX);
+SET SESSION debug = '+d,villagesql_annotate_tmp_table_fail';
+ALTER TABLE tt ADD COLUMN c INT, ALGORITHM=COPY;
+ERROR HY000: Injected failure annotating a temporary table
+UNINSTALL EXTENSION vsql_complex;
