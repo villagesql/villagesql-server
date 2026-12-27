@@ -1,0 +1,58 @@
+INSTALL EXTENSION vsql_simple;
+SELECT vsql_simple.rot13('abc') AS r;
+r
+nop     
+#
+# Qualified call
+#
+SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
+UNINSTALL EXTENSION vsql_simple;
+SET DEBUG_SYNC = 'now WAIT_FOR checked';
+SELECT vsql_simple.rot13('abc') AS r;
+SET DEBUG_SYNC = 'now SIGNAL go';
+ERROR 42000: FUNCTION vsql_simple.rot13 does not exist
+SET DEBUG_SYNC = 'RESET';
+INSTALL EXTENSION vsql_simple;
+#
+# Unqualified call
+#
+SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
+UNINSTALL EXTENSION vsql_simple;
+SET DEBUG_SYNC = 'now WAIT_FOR checked';
+SELECT rot13('abc') AS r;
+SET DEBUG_SYNC = 'now SIGNAL go';
+ERROR 42000: FUNCTION test.rot13 does not exist
+SELECT COUNT(*) AS installed FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE EXTENSION_NAME = 'vsql_simple';
+installed
+0
+SET DEBUG_SYNC = 'RESET';
+INSTALL EXTENSION vsql_simple;
+#
+# UNINSTALL fails after its checks: the waiting call goes on
+#
+SET SESSION DEBUG = '+d,uninstall_fail_write';
+SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
+UNINSTALL EXTENSION vsql_simple;
+SET DEBUG_SYNC = 'now WAIT_FOR checked';
+SELECT vsql_simple.rot13('abc') AS r, rot13('xyz') AS u;
+SET DEBUG_SYNC = 'now SIGNAL go';
+ERROR HY000: Failed to delete extension 'vsql_simple'
+SET SESSION DEBUG = '-d,uninstall_fail_write';
+r	u
+nop     	klm     
+SET DEBUG_SYNC = 'RESET';
+#
+# A lookup that took the function before the checks makes the UNINSTALL
+# refuse
+#
+SET DEBUG_SYNC = 'victionary_acquire_before_closing_check SIGNAL acquired WAIT_FOR resume';
+SELECT vsql_simple.rot13('abc') AS r;
+SET DEBUG_SYNC = 'now WAIT_FOR acquired';
+UNINSTALL EXTENSION vsql_simple;
+ERROR HY000: Cannot uninstall extension 'vsql_simple': VDF 'rot13' is currently in use
+SET DEBUG_SYNC = 'now SIGNAL resume';
+r
+nop     
+SET DEBUG_SYNC = 'RESET';
+UNINSTALL EXTENSION vsql_simple;

@@ -742,6 +742,9 @@ bool check_for_sp_params_of_extension(
 // If the transaction commits, then `to_unregister` is used to unregister the
 // .so file.
 //
+// Marks the extension closing in `closing` before the in-use checks; the
+// caller keeps it until the UNINSTALL has ended.
+//
 // If `expected_version` is non-empty, the installed extension's version must
 // match exactly or uninstall is rejected. Callers pass an empty string when no
 // VERSION clause was specified, falling back to whichever version is currently
@@ -749,7 +752,8 @@ bool check_for_sp_params_of_extension(
 bool remove_extension_from_victionary(
     THD *thd, VictionaryClient &victionary, const std::string &extension_name,
     const std::string &expected_version,
-    std::optional<veb::ExtensionRegistration> &to_unregister) {
+    std::optional<veb::ExtensionRegistration> &to_unregister,
+    std::optional<ExtensionClosing> &closing) {
   // The in-use checks below read entry use counts, which are exact only
   // while no older snapshot is alive.
   auto guard = victionary.get_write_guard_alone();
@@ -794,6 +798,11 @@ bool remove_extension_from_victionary(
                                                  all_index_columns)) {
     return true;
   }
+
+  // From here on, a lookup of the extension's functions or types waits for
+  // this UNINSTALL to end, or has already taken the reference that the checks
+  // below count.
+  closing.emplace(extension_name);
 
   // Check for active references to VDFs, TypeContexts, TypeDescriptors, and
   // IndexContexts. A use_count > 1 means something other than Victionary holds
@@ -991,9 +1000,13 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
   // .so must stay loaded.
 
   std::optional<villagesql::veb::ExtensionRegistration> to_unregister;
+  // Lookups of the extension's functions and types wait while this holds a
+  // value: until the UNINSTALL has unloaded the extension, or failed.
+  std::optional<villagesql::ExtensionClosing> closing;
   // Phase 1: Do all lookups and mark operations while holding lock
   if (villagesql::remove_extension_from_victionary(
-          thd, victionary, extension_name, expected_version, to_unregister)) {
+          thd, victionary, extension_name, expected_version, to_unregister,
+          closing)) {
     return end_transaction(thd, true);
   }
 

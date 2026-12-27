@@ -17,6 +17,7 @@
 #include "villagesql/sql/func_lookup.h"
 
 #include <cstring>
+#include <memory>
 #include <string>
 
 #include "my_alloc.h"
@@ -44,9 +45,14 @@ const FuncDescriptor *find_func(std::string_view ext_name,
 
   FuncKey key{std::string{func_name}, std::string{ext_name}};
 
-  auto guard = victionary.get_read_guard();
-
-  return guard.funcs().acquire(key, cleanup_scope);
+  const FuncDescriptor *func = nullptr;
+  Acquire(
+      [&](auto &guard, std::shared_ptr<const FuncDescriptor> &found) {
+        found = guard.funcs().acquire_client_managed(key);
+        return false;
+      },
+      cleanup_scope, func);
+  return func;
 }
 
 bool func_exists(const VictionaryReadView &view, std::string_view ext_name,
@@ -100,20 +106,23 @@ const FuncDescriptor *find_func_unqualified(
   }
 
   FuncKeyPrefix prefix{std::string{func_name}};
-  auto guard = victionary.get_read_guard();
-  auto results = guard.funcs().get_prefix_committed(prefix);
 
-  if (results.empty()) {
-    return nullptr;
-  }
-  if (results.size() > 1) {
-    for (const auto *result : results) {
-      ambiguous_extensions->emplace_back(result->extension_name());
-    }
-    return nullptr;
-  }
-
-  return guard.funcs().acquire(results[0]->key(), cleanup_scope);
+  const FuncDescriptor *func = nullptr;
+  Acquire(
+      [&](auto &guard, std::shared_ptr<const FuncDescriptor> &found) {
+        auto results = guard.funcs().get_prefix_committed(prefix);
+        if (results.size() > 1) {
+          for (const auto *result : results) {
+            ambiguous_extensions->emplace_back(result->extension_name());
+          }
+        }
+        if (results.size() == 1) {
+          found = guard.funcs().acquire_client_managed(results[0]->key());
+        }
+        return false;
+      },
+      cleanup_scope, func);
+  return func;
 }
 
 udf_func *make_udf_func_from_vdf(const FuncDescriptor *desc,

@@ -113,6 +113,10 @@ bool try_itemize_custom_vdf(Parse_context *pc, const LEX_STRING &extension_name,
   // Look up function (reference tied to statement mem_root lifetime)
   const villagesql::FuncDescriptor *func_desc = villagesql::find_func(
       to_string_view(extension_name), to_string_view(func), *pc->thd->mem_root);
+  if (func_desc == nullptr && pc->thd->is_error()) {
+    *error = true;  // Waiting for an UNINSTALL of the extension failed
+    return true;
+  }
   if (func_desc == nullptr) {
     // If this looks like a '::' type method call, emit a targeted error.
     if (func.str && func.length >= 3) {
@@ -165,6 +169,10 @@ bool try_itemize_unqualified_vdf(Parse_context *pc, const LEX_STRING &func,
       villagesql::find_func_unqualified(
           to_string_view(func), *pc->thd->mem_root, &ambiguous_extensions);
 
+  if (vdf_desc == nullptr && pc->thd->is_error()) {
+    *error = true;  // Waiting for an UNINSTALL of the extension failed
+    return true;
+  }
   if (vdf_desc == nullptr) {
     if (!ambiguous_extensions.empty()) {
       const std::string head = "Ambiguous VDF '" +

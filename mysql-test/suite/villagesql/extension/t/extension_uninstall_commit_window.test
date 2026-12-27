@@ -1,8 +1,11 @@
 # UNINSTALL EXTENSION holds an X lock on the extension from its start to its
 # commit. Statements that use the extension's types or functions take an S
 # lock on it, so a statement that starts while UNINSTALL runs its checks,
-# writes the system tables and commits waits for it. It then fails if the
-# UNINSTALL committed, and goes on if it rolled back. The
+# writes the system tables and commits waits for it. A statement that calls
+# the extension's functions or names its types already waits while it is
+# parsed, since the extension is closing once UNINSTALL is past its in-use
+# checks. It then fails if the UNINSTALL committed, and goes on if it rolled
+# back. The
 # uninstall_after_victionary_checks sync point parks UNINSTALL after its
 # in-use and dependency checks.
 #
@@ -21,7 +24,9 @@
 
 connect (con_uninstall,localhost,root,,test);
 connect (con_ddl,localhost,root,,test);
+let $ddl_id = `SELECT CONNECTION_ID()`;
 connect (con_ps,localhost,root,,test);
+let $ps_id = `SELECT CONNECTION_ID()`;
 connect (con_lock,localhost,root,,test);
 
 --echo #
@@ -41,8 +46,7 @@ connection con_ddl;
 connection default;
 let $wait_condition =
   SELECT COUNT(*) = 1 FROM information_schema.processlist
-  WHERE state = 'Waiting for extension metadata lock'
-    AND info LIKE 'CREATE FUNCTION f_arg%';
+  WHERE state = 'Waiting for extension uninstall' AND id = $ddl_id;
 --source include/wait_condition.inc
 SET DEBUG_SYNC = 'now SIGNAL go';
 
@@ -50,8 +54,7 @@ connection con_uninstall;
 --reap
 
 connection con_ddl;
---replace_regex /version '[^']*'/version 'VERSION'/
---error ER_VILLAGESQL_GENERIC_ERROR
+--error ER_PARSE_ERROR
 --reap
 
 connection default;
@@ -79,8 +82,7 @@ connection con_ps;
 connection default;
 let $wait_condition =
   SELECT COUNT(*) = 1 FROM information_schema.processlist
-  WHERE state = 'Waiting for extension metadata lock'
-    AND info LIKE 'PREPARE s%';
+  WHERE state = 'Waiting for extension uninstall' AND id = $ps_id;
 --source include/wait_condition.inc
 SET DEBUG_SYNC = 'now SIGNAL go';
 
@@ -88,7 +90,6 @@ connection con_uninstall;
 --reap
 
 connection con_ps;
---replace_regex /custom function '[^']*'/custom function 'FUNCTION'/
 --error ER_VILLAGESQL_GENERIC_ERROR
 --reap
 --error ER_UNKNOWN_STMT_HANDLER
@@ -128,7 +129,8 @@ LOCK TABLES t1 READ;
 connection default;
 let $wait_condition =
   SELECT COUNT(*) = 3 FROM information_schema.processlist
-  WHERE state = 'Waiting for extension metadata lock';
+  WHERE state IN ('Waiting for extension metadata lock',
+                  'Waiting for extension uninstall');
 --source include/wait_condition.inc
 SET DEBUG_SYNC = 'now SIGNAL go';
 
@@ -136,17 +138,14 @@ connection con_uninstall;
 --reap
 
 connection con_ddl;
---replace_regex /version '[^']*'/version 'VERSION'/
---error ER_VILLAGESQL_GENERIC_ERROR
+--error ER_PARSE_ERROR
 --reap
 
 connection con_ps;
---replace_regex /version '[^']*'/version 'VERSION'/
---error ER_VILLAGESQL_GENERIC_ERROR
+--error ER_PARSE_ERROR
 --reap
 
 connection con_lock;
---replace_regex /custom function '[^']*'/custom function 'FUNCTION'/
 --error ER_VILLAGESQL_GENERIC_ERROR
 --reap
 UNLOCK TABLES;
@@ -158,10 +157,9 @@ SET DEBUG_SYNC = 'RESET';
 INSTALL EXTENSION vsql_complex;
 
 --echo #
---echo # An INSTALL of the same version queued behind the UNINSTALL gets its X
---echo # lock before the waiting CREATE FUNCTION gets its S lock. The CREATE
---echo # FUNCTION fails: its type is gone, though one with the same name is
---echo # installed again.
+--echo # An INSTALL of the same version queued behind the UNINSTALL. The
+--echo # waiting CREATE FUNCTION looks again once the UNINSTALL ends, before the
+--echo # INSTALL commits, and fails.
 --echo #
 connection con_uninstall;
 SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
@@ -176,11 +174,11 @@ connection con_ddl;
 connection default;
 let $wait_condition =
   SELECT COUNT(*) = 1 FROM information_schema.processlist
-  WHERE state = 'Waiting for extension metadata lock'
-    AND info LIKE 'CREATE FUNCTION f_arg%';
+  WHERE state = 'Waiting for extension uninstall' AND id = $ddl_id;
 --source include/wait_condition.inc
 
 connection con_lock;
+SET DEBUG_SYNC = 'install_extension_before_commit SIGNAL installing WAIT_FOR install_go';
 --send INSTALL EXTENSION vsql_complex
 
 connection default;
@@ -194,12 +192,15 @@ SET DEBUG_SYNC = 'now SIGNAL go';
 connection con_uninstall;
 --reap
 
-connection con_lock;
+connection con_ddl;
+--error ER_PARSE_ERROR
 --reap
 
-connection con_ddl;
---replace_regex /version '[^']*'/version 'VERSION'/
---error ER_VILLAGESQL_GENERIC_ERROR
+connection default;
+SET DEBUG_SYNC = 'now WAIT_FOR installing';
+SET DEBUG_SYNC = 'now SIGNAL install_go';
+
+connection con_lock;
 --reap
 
 connection default;
@@ -230,7 +231,8 @@ connection con_ps;
 connection default;
 let $wait_condition =
   SELECT COUNT(*) = 2 FROM information_schema.processlist
-  WHERE state = 'Waiting for extension metadata lock';
+  WHERE state IN ('Waiting for extension metadata lock',
+                  'Waiting for extension uninstall');
 --source include/wait_condition.inc
 SET DEBUG_SYNC = 'now SIGNAL go';
 
