@@ -1,0 +1,49 @@
+# CREATE TABLE ... SELECT where the SELECT gives a declared custom column a
+# value of another type. The column keeps its declared type, and values are
+# converted as INSERT ... SELECT converts them: a value of another custom
+# type, or of the same type with other parameters, is an error.
+
+--source include/villagesql/install_tvector_extension.inc
+INSTALL EXTENSION vsql_simple;
+
+CREATE TABLE t1 (id INT PRIMARY KEY, v3 TVECTOR(3), v4 TVECTOR(4),
+                 s VARCHAR(40), b vsql_simple.bytearray);
+INSERT INTO t1 VALUES (1, '[1,2,3]', '[1,2,3,4]', '[5,6,7]', 'abc');
+
+# Same type with other parameters
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3)) SELECT id, v4 AS v FROM t1;
+--error ER_NO_SUCH_TABLE
+SELECT * FROM t2;
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(4)) SELECT id, v3 AS v FROM t1;
+
+# Another custom type
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3)) SELECT id, b AS v FROM t1;
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TABLE t2 (id INT PRIMARY KEY, v vsql_simple.bytearray)
+  SELECT id, v3 AS v FROM t1;
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TEMPORARY TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3))
+  SELECT id, v4 AS v FROM t1;
+--error ER_NO_SUCH_TABLE
+SELECT * FROM t2;
+
+# The same type and parameters, and a string, are converted
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3)) SELECT id, v3 AS v FROM t1;
+SHOW CREATE TABLE t2;
+SELECT id, v FROM t2;
+DROP TABLE t2;
+
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3)) SELECT id, s AS v FROM t1;
+SHOW CREATE TABLE t2;
+SELECT id, v FROM t2;
+DROP TABLE t2;
+
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_simple;
+--source include/villagesql/uninstall_tvector_extension.inc
