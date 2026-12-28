@@ -147,7 +147,8 @@ bool wide_blob_create(StoreCtx *ctx, storage::Space::Ref space,
                       storage::Segment::TrxRef trx, uint32_t /*col_len*/,
                       char *err, uint32_t err_len) {
   storage::Segment::PageRef root_page;
-  if (storage::Segment::create(space, 1, trx, root_page) !=
+  storage::Segment::RootInfo info;
+  if (storage::Segment::create(space, 1, trx, root_page, info) !=
       storage::Error::SUCCESS) {
     snprintf(err, err_len, "wide_blob create: %s",
              storage::last_error().data());
@@ -198,9 +199,10 @@ bool wide_blob_insert(StoreCtx *ctx, storage::MtrCtx::Ref mctx,
     return true;
   }
 
-  storage::Segment::Ref seg = storage::Segment::get_header(root, 0);
-  if (seg == nullptr) {
-    snprintf(err, err_len, "wide_blob insert: segment header not found");
+  storage::Segment::Ref seg;
+  if (storage::Segment::get_header(root, 0, seg) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "wide_blob insert: get segment header failed: %s",
+             storage::last_error().data());
     return true;
   }
 

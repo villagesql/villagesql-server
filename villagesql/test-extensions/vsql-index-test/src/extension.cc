@@ -272,7 +272,8 @@ static bool dummy_col_create(ColCtx *ctx, storage::Space::Ref space,
                              storage::Segment::TrxRef trx, uint32_t /*col_len*/,
                              char *err, uint32_t err_len) {
   storage::Segment::PageRef root_page;
-  if (storage::Segment::create(space, 1, trx, root_page) !=
+  storage::Segment::RootInfo info;
+  if (storage::Segment::create(space, 1, trx, root_page, info) !=
       storage::Error::SUCCESS) {
     snprintf(err, err_len, "dummy column create: %s",
              storage::last_error().data());
@@ -324,9 +325,10 @@ static bool dummy_col_insert(ColCtx *ctx, storage::MtrCtx::Ref mctx,
              storage::last_error().data());
     return true;
   }
-  storage::Segment::Ref seg = storage::Segment::get_header(root, 0);
-  if (seg == nullptr) {
-    snprintf(err, err_len, "dummy column insert: segment header not found");
+  storage::Segment::Ref seg;
+  if (storage::Segment::get_header(root, 0, seg) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "dummy column insert: get segment header failed: %s",
+             storage::last_error().data());
     return true;
   }
   storage::Page data_page;

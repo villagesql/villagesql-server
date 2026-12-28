@@ -176,8 +176,8 @@ static double cosine_distance_floats(const unsigned char *a,
 //
 // Purge puts a value's page on a free list, and insert takes the first page of
 // the list before it allocates a new one. The root page holds the first free
-// page (0 = empty list) after the segment header. Page 0 is the tablespace
-// header, never a data page.
+// page (0 = empty list) at the start of the extension data. Page 0 is the
+// tablespace header, never a data page.
 // ============================================================================
 
 constexpr storage::Page::Offset kColOff = storage::Page::HEADER_SIZE;
@@ -185,11 +185,6 @@ constexpr storage::Page::Offset kTrxOff = kColOff + kVecBytes;
 constexpr storage::Page::Offset kDelTrxOff = kTrxOff + 8;
 constexpr storage::Page::Offset kFreeOff = kDelTrxOff + 8;
 constexpr storage::Page::Offset kNextFreeOff = kFreeOff + 1;
-
-// Offset of the first free page within the DATA area of the root page.
-constexpr storage::Page::Offset kFreeHeadOff =
-    storage::Page::HEADER_SIZE + storage::Segment::NUM_SEGMENTS_SIZE +
-    storage::Segment::HEADER_SIZE + storage::Segment::MARKER_SIZE;
 
 struct KVecColCtx {
   storage::Space::Ref space = 0;
@@ -208,7 +203,8 @@ static bool kvec_col_create(ColCtx *ctx, storage::Space::Ref space,
                             storage::Segment::TrxRef trx, uint32_t /*col_len*/,
                             char *err, uint32_t err_len) {
   storage::Segment::PageRef root_page;
-  if (storage::Segment::create(space, 1, trx, root_page) !=
+  storage::Segment::RootInfo info;
+  if (storage::Segment::create(space, 1, trx, root_page, info) !=
       storage::Error::SUCCESS) {
     snprintf(err, err_len, "kvector create: %s", storage::last_error().data());
     return true;
@@ -257,13 +253,23 @@ static bool kvec_col_insert(ColCtx *ctx, storage::MtrCtx::Ref mctx,
              storage::last_error().data());
     return true;
   }
-  storage::Segment::Ref seg = storage::Segment::get_header(root, 0);
-  if (seg == nullptr) {
-    snprintf(err, err_len, "kvector insert: segment header not found");
+  storage::Segment::Ref seg;
+  if (storage::Segment::get_header(root, 0, seg) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "kvector insert: get segment header failed: %s",
+             storage::last_error().data());
     return true;
   }
+  storage::Segment::RootInfo info;
+  if (storage::Segment::get_root_info(root, info) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "kvector insert: get root info failed: %s",
+             storage::last_error().data());
+    return true;
+  }
+  // Offset of the first free page number on the root page.
+  const storage::Page::Offset free_head_off = info.data_offset;
   storage::Page data_page;
-  const storage::Segment::PageRef free_page = root.read_integer_4(kFreeHeadOff);
+  const storage::Segment::PageRef free_page =
+      root.read_integer_4(free_head_off);
   if (free_page != 0) {
     if (data_page.load(ctx->user()->space, free_page,
                        storage::Page::Latch::EXCLUSIVE,
@@ -278,7 +284,7 @@ static bool kvec_col_insert(ColCtx *ctx, storage::MtrCtx::Ref mctx,
                free_page);
       return true;
     }
-    root.write_integer_4(kFreeHeadOff, data_page.read_integer_4(kNextFreeOff),
+    root.write_integer_4(free_head_off, data_page.read_integer_4(kNextFreeOff),
                          mctx);
     data_page.write_integer_1(kFreeOff, 0, mctx);
     data_page.write_integer_4(kNextFreeOff, 0, mctx);
@@ -364,6 +370,14 @@ static bool kvec_col_purge(ColCtx *ctx, storage::MtrCtx::Ref mctx,
              storage::last_error().data());
     return true;
   }
+  storage::Segment::RootInfo info;
+  if (storage::Segment::get_root_info(root, info) != storage::Error::SUCCESS) {
+    snprintf(err, err_len, "kvector purge: get root info failed: %s",
+             storage::last_error().data());
+    return true;
+  }
+  // Offset of the first free page number on the root page.
+  const storage::Page::Offset free_head_off = info.data_offset;
   storage::Page page;
   if (page.load(ctx->user()->space, page_num, storage::Page::Latch::EXCLUSIVE,
                 mctx) != storage::Error::SUCCESS) {
@@ -386,8 +400,8 @@ static bool kvec_col_purge(ColCtx *ctx, storage::MtrCtx::Ref mctx,
   page.write_integer_8(kTrxOff, 0, mctx);
   page.clear_trx_id(kDelTrxOff, mctx);
   page.write_integer_1(kFreeOff, 1, mctx);
-  page.write_integer_4(kNextFreeOff, root.read_integer_4(kFreeHeadOff), mctx);
-  root.write_integer_4(kFreeHeadOff, page_num, mctx);
+  page.write_integer_4(kNextFreeOff, root.read_integer_4(free_head_off), mctx);
+  root.write_integer_4(free_head_off, page_num, mctx);
   return false;
 }
 
@@ -549,7 +563,7 @@ static std::atomic<uint64_t> g_next_key_ref{1};
 struct KVecCursor {
   struct Result {
     IndexScanKey::KeyPartRef ref;  // vector column reference
-    PrimaryKey pkey;  // owning row's primary key (copied, all parts)
+    PrimaryKey pkey;      // owning row's primary key (copied, all parts)
     uint64_t key_ref;     // entry reference of a REF_LOOKUP index, else 0
     Segment::TrxRef trx;  // transaction that inserted the entry
     std::shared_ptr<std::atomic<uint64_t>> delete_trx;  // entry's delete mark

@@ -574,12 +574,16 @@ dberr_t Custom_column::drop(const dict_table_t *table, trx_id_t trx_id) {
   if (!table->has_extended_storage) {
     return DB_SUCCESS;
   }
+  // Errors are ignored here, so they must not be raised to the client.
+  Background_guard background;
   for (uint i = 0; i < table->n_def; i++) {
     const dict_col_t *col = table->get_col(i);
     dberr_t err = drop_column_storage(col, trx_id);
 
     if (err != DB_SUCCESS) {
       // Log error and continue dropping other columns.
+      // TODO(villagesql-indexing): Return the error once drop no longer
+      // releases the storage context.
       log_extended_error("Drop", table, nullptr, i);
       continue;
     }

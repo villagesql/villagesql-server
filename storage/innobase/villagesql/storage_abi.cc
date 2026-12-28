@@ -33,6 +33,7 @@
 #include "mtr0log.h"
 #include "mtr0mtr.h"
 #include "page0page.h"
+#include "srv0srv.h"
 #include "trx0trx.h"
 #include "ut0dbg.h"
 
@@ -118,23 +119,65 @@ extern "C" void vef_storage_mtr_commit(vef_storage_mtr_ref_t ref) {
 
 // Storage Segment Interface Implementation
 
-// Segment root page layout: |N|seg-1..seg-N|marker|DATA|. The marker holds the
-// FSEG_ID of the first segment, which is unique and never reused in a
-// tablespace. It identifies the owner of the root page for DDL log replay and
-// is zero once the segments are freed. The headers of segments not yet created
-// are zeroed, so a drop after a partial create skips them.
+// Reserved area at the start of the DATA area of a segment root page. Offsets
+// are from the start of the DATA area and integers are big-endian.
+//
+//   Offset  Size    Field         Primary root            Secondary root
+//   0       1       version       1                       1
+//   1       1       flags         SECONDARY bit clear     SECONDARY bit set
+//   2       8       marker        FSEG_ID of segment 0    0
+//   10      1       num_segments  1-255                   1
+//   11      10 * N  headers       N segment headers       1 copied header
+//
+// Extension data follows the last header.
+//
+// A root page has page type FIL_PAGE_TYPE_SYS. A secondary root owns no
+// segments, so dropping it does nothing. The marker is unique and never reused
+// in a tablespace. It identifies the owner of a primary root page for DDL log
+// replay and is zero once the segments are freed. The headers of segments not
+// yet created are zero, so a drop after a partial create skips them.
+static constexpr uint8_t kRootVersion = 1;
+
+// Bit positions in the flags field.
+static constexpr uint8_t kRootFlagSecondaryBit = 0;
+
+// Page offsets of the reserved area fields.
+static constexpr uint16_t kRootVersionOffset = VEF_STORAGE_PAGE_HEADER_SIZE;
+static constexpr uint16_t kRootFlagsOffset = kRootVersionOffset + 1;
+static constexpr uint16_t kRootMarkerOffset = kRootFlagsOffset + 1;
+static constexpr uint16_t kRootNumSegmentsOffset = kRootMarkerOffset + 8;
+static constexpr uint16_t kRootHeadersOffset = kRootNumSegmentsOffset + 1;
+
 static uint16_t vef_segment_header_offset(uint8_t seg_no) {
-  return VEF_STORAGE_PAGE_HEADER_SIZE + VEF_STORAGE_SEGMENT_NUM_SEGMENTS_SIZE +
-         seg_no * VEF_STORAGE_SEGMENT_HEADER_SIZE;
+  return kRootHeadersOffset + seg_no * VEF_STORAGE_SEGMENT_HEADER_SIZE;
 }
 
-static uint16_t vef_segment_marker_offset(uint8_t num_segments) {
-  return vef_segment_header_offset(num_segments);
+// Fills the layout of a root page with num_segments headers. Offsets are from
+// the start of the DATA area. The version is set by the caller.
+static void vef_fill_root_info(uint8_t num_segments,
+                               vef_storage_root_info_t *info) {
+  info->reserved_size =
+      vef_segment_header_offset(num_segments) - VEF_STORAGE_PAGE_HEADER_SIZE;
+  info->headers_offset = kRootHeadersOffset - VEF_STORAGE_PAGE_HEADER_SIZE;
+  info->num_segments = num_segments;
 }
 
-static constexpr uint32_t kMaxSegmentHeadersSize =
-    255 * VEF_STORAGE_SEGMENT_HEADER_SIZE;
-static const unsigned char kZeroHeaders[kMaxSegmentHeadersSize] = {};
+static bool vef_is_secondary_root(const unsigned char *page) {
+  const uint8_t flags = mach_read_from_1(page + kRootFlagsOffset);
+  return (flags & (1U << kRootFlagSecondaryBit)) != 0;
+}
+
+// Returns the marker of a primary root page, or 0 if the page is not a primary
+// root page or its segments are already freed.
+static uint64_t vef_primary_root_marker(const unsigned char *page) {
+  if (mach_read_from_2(page + FIL_PAGE_TYPE) != FIL_PAGE_TYPE_SYS ||
+      mach_read_from_1(page + kRootVersionOffset) != kRootVersion ||
+      vef_is_secondary_root(page) ||
+      mach_read_from_1(page + kRootNumSegmentsOffset) == 0) {
+    return 0;
+  }
+  return mach_read_from_8(page + kRootMarkerOffset);
+}
 
 // Starts an mtr for page work in the tablespace. Temporary tablespaces are not
 // redo logged.
@@ -143,6 +186,43 @@ static void vef_segment_mtr_start(mtr_t *mtr, space_id_t space_id) {
   if (fsp_is_system_temporary(space_id) || fsp_is_session_temporary(space_id)) {
     mtr->set_log_mode(MTR_LOG_NO_REDO);
   }
+}
+
+// Sets up the caller's mtr for page work in the tablespace. Temporary
+// tablespaces are not redo logged, so one mtr must not mix them with other
+// tablespaces. Returns false if the mtr cannot be used for this tablespace.
+static bool vef_mtr_set_log_mode(mtr_t *mtr, space_id_t space_id) {
+  const bool no_redo = mtr->get_log_mode() == MTR_LOG_NO_REDO;
+
+  if (!fsp_is_system_temporary(space_id)) {
+    // Writes to this tablespace may skip redo only if the server asked for it,
+    // as a table rebuild does, or if redo logging is off globally. Otherwise
+    // the mtr was switched for a temporary tablespace.
+    return !no_redo || mtr->get_flush_observer() != nullptr ||
+           !mtr_t::s_logging.is_enabled();
+  }
+
+  if (no_redo) return true;
+  // Switch only an mtr that holds nothing, so no other page is in use under it.
+  if (mtr->get_savepoint() != 0) return false;
+  mtr->set_log_mode(MTR_LOG_NO_REDO);
+  return true;
+}
+
+// Extensions are guaranteed that the page links and DATA area of a new page are
+// zero. InnoDB does not zero new pages of temporary tablespaces, so do it here,
+// without redo. The DATA area bytes [keep_offset, keep_offset + keep_len) are
+// preserved.
+static void vef_clear_new_page(
+    unsigned char *page, space_id_t space_id,
+    size_t keep_offset = VEF_STORAGE_PAGE_HEADER_SIZE, size_t keep_len = 0) {
+  if (!fsp_is_system_temporary(space_id)) return;
+
+  const size_t data_end = UNIV_PAGE_SIZE - VEF_STORAGE_PAGE_TRAILER_SIZE;
+  memset(page + FIL_PAGE_PREV, 0, FIL_PAGE_NEXT + 4 - FIL_PAGE_PREV);
+  memset(page + VEF_STORAGE_PAGE_HEADER_SIZE, 0,
+         keep_offset - VEF_STORAGE_PAGE_HEADER_SIZE);
+  memset(page + keep_offset + keep_len, 0, data_end - keep_offset - keep_len);
 }
 
 // The trx of the current statement, used for DDL logging. Null if the caller
@@ -158,11 +238,12 @@ static trx_t *vef_ddl_trx(vef_storage_trx_ref_t trx_ref [[maybe_unused]]) {
 extern "C" int vef_storage_segment_create(
     vef_storage_space_ref_t space_ref, uint8_t num_segments,
     vef_storage_trx_ref_t trx_ref, vef_storage_page_num_t *root_page_num_p,
-    char *error_msg, uint32_t error_msg_len) {
-  if (root_page_num_p == nullptr || num_segments == 0) {
+    vef_storage_root_info_t *info, char *error_msg, uint32_t error_msg_len) {
+  if (root_page_num_p == nullptr || info == nullptr || num_segments == 0) {
     if (error_msg != nullptr && error_msg_len > 0) {
       snprintf(error_msg, error_msg_len, "Invalid argument: %s",
                root_page_num_p == nullptr ? "root_page_num_p is null"
+               : info == nullptr          ? "info is null"
                                           : "num_segments is 0");
     }
     return VEF_STORAGE_ERROR_INVALID_ARGUMENT;
@@ -195,22 +276,21 @@ extern "C" int vef_storage_segment_create(
 
   unsigned char *page_data = buf_block_get_frame(block);
 
-  // Zero the headers of the segments yet to be created.
-  if (num_segments > 1) {
-    mlog_write_string(page_data + vef_segment_header_offset(1), kZeroHeaders,
-                      (num_segments - 1) * VEF_STORAGE_SEGMENT_HEADER_SIZE,
-                      &mtr);
-  }
+  // Keep the header of the first segment, written by fseg_create.
+  vef_clear_new_page(page_data, space_ref, seg_offset,
+                     VEF_STORAGE_SEGMENT_HEADER_SIZE);
 
-  // Write the marker and the number of segments.
+  // Write the reserved area. The flags of a primary root are zero, like the
+  // rest of the new page.
   const page_size_t page_size(UNIV_PAGE_SIZE, UNIV_PAGE_SIZE, false);
   fseg_inode_t *inode = fseg_inode_get(page_data + seg_offset, space_ref,
                                        page_size, &mtr, nullptr);
   const uint64_t marker = mach_read_from_8(inode + FSEG_ID);
-  mlog_write_ull(page_data + vef_segment_marker_offset(num_segments), marker,
-                 &mtr);
-  mlog_write_ulint(page_data + VEF_STORAGE_PAGE_HEADER_SIZE, num_segments,
-                   MLOG_1BYTE, &mtr);
+  mlog_write_ulint(page_data + kRootVersionOffset, kRootVersion, MLOG_1BYTE,
+                   &mtr);
+  mlog_write_ull(page_data + kRootMarkerOffset, marker, &mtr);
+  mlog_write_ulint(page_data + kRootNumSegmentsOffset, num_segments, MLOG_1BYTE,
+                   &mtr);
   num_allocated = 1;
   mtr.commit();
 
@@ -223,6 +303,7 @@ extern "C" int vef_storage_segment_create(
         trx, space_ref, root_page_num, marker, false, &logged);
     if (derr != DB_SUCCESS) {
       (void)villagesql::innodb::segment_free(space_ref, root_page_num, marker);
+      *root_page_num_p = VEF_STORAGE_PAGE_NUM_INVALID;
       if (error_msg != nullptr && error_msg_len > 0) {
         snprintf(error_msg, error_msg_len, "Failed to write DDL log");
       }
@@ -239,7 +320,11 @@ extern "C" int vef_storage_segment_create(
 
     block = fseg_create(space_ref, root_page_num, seg_offset, &mtr);
 
-    if (block == nullptr) {
+    // On inode allocation failure fseg_create still returns the root block,
+    // without writing the segment header.
+    if (block == nullptr ||
+        mach_read_from_4(buf_block_get_frame(block) + seg_offset +
+                         FSEG_HDR_PAGE_NO) == 0) {
       ib::warn(ER_VILLAGESQL_GENERIC_MESSAGE)
           << "InnoDB: Segment allocation failed after allocating "
           << num_allocated << " of " << num_segments << " segments.";
@@ -255,11 +340,13 @@ extern "C" int vef_storage_segment_create(
         (void)villagesql::innodb::segment_free(space_ref, root_page_num,
                                                marker);
       }
+      *root_page_num_p = VEF_STORAGE_PAGE_NUM_INVALID;
       return VEF_STORAGE_ERROR_OUT_OF_SPACE;
     }
     num_allocated++;
     mtr.commit();
   }
+  vef_fill_root_info(num_segments, info);
   return VEF_STORAGE_SUCCESS;
 }
 
@@ -310,6 +397,9 @@ static int vef_drop_one_segment(vef_storage_space_ref_t space_ref,
   if (seg_no == 0)
     while (!fseg_free_step(seg_header, false, mtr));
 
+  // The segment is freed. Clear the header in the same mtr as the last free
+  // step, so that a replay skips this segment.
+  mlog_write_ulint(seg_header + FSEG_HDR_PAGE_NO, 0, MLOG_4BYTES, mtr);
   return VEF_STORAGE_SUCCESS;
 }
 
@@ -318,6 +408,17 @@ extern "C" int vef_storage_segment_drop(vef_storage_space_ref_t space_ref,
                                         vef_storage_page_num_t root_page_num,
                                         char *error_msg,
                                         uint32_t error_msg_len) {
+  // Not a root page, so there is nothing to drop.
+  if (root_page_num == VEF_STORAGE_PAGE_NUM_INVALID) {
+    return VEF_STORAGE_SUCCESS;
+  }
+
+  // The segments are gone with the tablespace, for example after DISCARD
+  // TABLESPACE.
+  if (fil_space_get_flags(space_ref) == UINT32_UNDEFINED) {
+    return VEF_STORAGE_SUCCESS;
+  }
+
   // Read the marker identifying the segments.
   mtr_t mtr;
   mtr.start();
@@ -342,17 +443,10 @@ extern "C" int vef_storage_segment_drop(vef_storage_space_ref_t space_ref,
   }
 
   const unsigned char *page_data = buf_block_get_frame(block);
-  const uint8_t num_segments =
-      mach_read_from_1(page_data + VEF_STORAGE_PAGE_HEADER_SIZE);
-  const uint64_t marker =
-      mach_read_from_2(page_data + FIL_PAGE_TYPE) != FIL_PAGE_TYPE_SYS ||
-              num_segments == 0
-          ? 0
-          : mach_read_from_8(page_data +
-                             vef_segment_marker_offset(num_segments));
+  const uint64_t marker = vef_primary_root_marker(page_data);
   mtr.commit();
 
-  // Not a segment root or already dropped.
+  // Not a primary segment root or already dropped.
   if (marker == 0) {
     return VEF_STORAGE_SUCCESS;
   }
@@ -410,6 +504,14 @@ extern "C" int vef_storage_page_load(
 
   mtr_t *mtr = static_cast<mtr_t *>(mtr_ref);
 
+  if (!vef_mtr_set_log_mode(mtr, space_ref)) {
+    if (error_msg != nullptr && error_msg_len > 0) {
+      snprintf(error_msg, error_msg_len,
+               "Invalid argument: mtr mixes temporary and other tablespaces");
+    }
+    return VEF_STORAGE_ERROR_INVALID_ARGUMENT;
+  }
+
   page_size_t page_size(UNIV_PAGE_SIZE, UNIV_PAGE_SIZE, false);
   page_id_t page_id(space_ref, page_num);
 
@@ -453,11 +555,21 @@ extern "C" int vef_storage_page_allocate_and_load(
 
   mtr_t *mtr = static_cast<mtr_t *>(mtr_ref);
 
-  // Allocate in a separate redo-logged mtr, latching/initializing the page in
-  // the caller's content mtr, so allocation is crash-recoverable even when the
-  // contents are written no-redo. Mirrors Page_load::init in btr0load.cc.
+  const space_id_t space_id = page_get_space_id(page_align(segment_header));
+  if (!vef_mtr_set_log_mode(mtr, space_id)) {
+    if (error_msg != nullptr && error_msg_len > 0) {
+      snprintf(error_msg, error_msg_len,
+               "Invalid argument: mtr mixes temporary and other tablespaces");
+    }
+    return VEF_STORAGE_ERROR_INVALID_ARGUMENT;
+  }
+
+  // Allocate in a separate mtr, latching/initializing the page in the caller's
+  // content mtr, so allocation is crash-recoverable even when the contents are
+  // written no-redo. Mirrors Page_load::init in btr0load.cc. Temporary
+  // tablespaces are not redo logged.
   mtr_t alloc_mtr;
-  alloc_mtr.start();
+  vef_segment_mtr_start(&alloc_mtr, space_id);
   buf_block_t *buf_block = fseg_alloc_free_page_general(
       segment_header, 0, FSP_NO_DIR, false, &alloc_mtr, mtr);
   alloc_mtr.commit();
@@ -471,8 +583,10 @@ extern "C" int vef_storage_page_allocate_and_load(
     return VEF_STORAGE_ERROR_OUT_OF_SPACE;
   }
 
-  // Set page type
   unsigned char *page_data = buf_block_get_frame(buf_block);
+  vef_clear_new_page(page_data, space_id);
+
+  // Set page type
   mlog_write_ulint(page_data + FIL_PAGE_TYPE, FIL_PAGE_TYPE_BLOB, MLOG_2BYTES,
                    mtr);
 
@@ -598,6 +712,96 @@ extern "C" void vef_storage_page_write_string(vef_storage_block_ref_t block,
   mlog_write_string(loc, str, len, mtr);
 }
 
+extern "C" int vef_storage_segment_root_info(vef_storage_block_ref_t block,
+                                             vef_storage_root_info_t *info,
+                                             char *error_msg,
+                                             uint32_t error_msg_len) {
+  if (block == nullptr || info == nullptr) {
+    if (error_msg != nullptr && error_msg_len > 0) {
+      snprintf(error_msg, error_msg_len, "Invalid argument: null pointer");
+    }
+    return VEF_STORAGE_ERROR_INVALID_ARGUMENT;
+  }
+
+  const unsigned char *page_data =
+      buf_block_get_frame(static_cast<buf_block_t *>(block));
+
+  const auto type = mach_read_from_2(page_data + FIL_PAGE_TYPE);
+  const uint8_t version = mach_read_from_1(page_data + kRootVersionOffset);
+  const uint8_t num_segments =
+      mach_read_from_1(page_data + kRootNumSegmentsOffset);
+
+  const bool secondary = vef_is_secondary_root(page_data);
+  const bool primary = !secondary && num_segments > 0;
+
+  if (type != FIL_PAGE_TYPE_SYS || version != kRootVersion ||
+      !(primary || secondary)) {
+    if (error_msg != nullptr && error_msg_len > 0) {
+      snprintf(error_msg, error_msg_len,
+               "Invalid argument: not a segment root page");
+    }
+    return VEF_STORAGE_ERROR_INVALID_ARGUMENT;
+  }
+
+  vef_fill_root_info(num_segments, info);
+  return VEF_STORAGE_SUCCESS;
+}
+
+extern "C" int vef_storage_segment_format_secondary_root(
+    vef_storage_block_ref_t block, const unsigned char *segment_header,
+    vef_storage_mtr_ref_t mtr_ref, vef_storage_root_info_t *info,
+    char *error_msg, uint32_t error_msg_len) {
+  if (block == nullptr || segment_header == nullptr || mtr_ref == nullptr ||
+      info == nullptr) {
+    if (error_msg != nullptr && error_msg_len > 0) {
+      snprintf(error_msg, error_msg_len, "Invalid argument: null pointer");
+    }
+    return VEF_STORAGE_ERROR_INVALID_ARGUMENT;
+  }
+
+  if (mach_read_from_4(segment_header + FSEG_HDR_PAGE_NO) == 0) {
+    if (error_msg != nullptr && error_msg_len > 0) {
+      snprintf(error_msg, error_msg_len,
+               "Invalid argument: segment header is not initialized");
+    }
+    return VEF_STORAGE_ERROR_INVALID_ARGUMENT;
+  }
+
+  mtr_t *mtr = static_cast<mtr_t *>(mtr_ref);
+  unsigned char *page_data =
+      buf_block_get_frame(static_cast<buf_block_t *>(block));
+  ut_ad(mtr->memo_contains_page_flagged(page_data, MTR_MEMO_PAGE_X_FIX));
+
+  // Root pages, which have this type, must not be reformatted.
+  const bool is_sys =
+      mach_read_from_2(page_data + FIL_PAGE_TYPE) == FIL_PAGE_TYPE_SYS;
+  const bool same_space = page_get_space_id(page_data) ==
+                          page_get_space_id(page_align(segment_header));
+  if (is_sys || !same_space) {
+    if (error_msg != nullptr && error_msg_len > 0) {
+      snprintf(error_msg, error_msg_len, "Invalid argument: %s",
+               is_sys ? "block is already a root or system page"
+                      : "block and segment_header are in different "
+                        "tablespaces");
+    }
+    return VEF_STORAGE_ERROR_INVALID_ARGUMENT;
+  }
+
+  mlog_write_ulint(page_data + FIL_PAGE_TYPE, FIL_PAGE_TYPE_SYS, MLOG_2BYTES,
+                   mtr);
+  mlog_write_ulint(page_data + kRootVersionOffset, kRootVersion, MLOG_1BYTE,
+                   mtr);
+  mlog_write_ulint(page_data + kRootFlagsOffset, 1U << kRootFlagSecondaryBit,
+                   MLOG_1BYTE, mtr);
+  mlog_write_ull(page_data + kRootMarkerOffset, 0, mtr);
+  mlog_write_ulint(page_data + kRootNumSegmentsOffset, 1, MLOG_1BYTE, mtr);
+  mlog_write_string(page_data + vef_segment_header_offset(0), segment_header,
+                    VEF_STORAGE_SEGMENT_HEADER_SIZE, mtr);
+
+  vef_fill_root_info(1, info);
+  return VEF_STORAGE_SUCCESS;
+}
+
 // Force the linker to retain this translation unit so all vef_storage_*
 // symbols remain visible in mysqld for extensions loaded at runtime.
 using fn_ptr = void (*)();
@@ -614,6 +818,8 @@ static fn_ptr vef_storage_symbols[] = {
     (fn_ptr)&vef_storage_page_get_size,
     (fn_ptr)&vef_storage_page_write_integer,
     (fn_ptr)&vef_storage_page_write_string,
+    (fn_ptr)&vef_storage_segment_root_info,
+    (fn_ptr)&vef_storage_segment_format_secondary_root,
 };
 
 void vef_storage_api_wrapper_init() { (void)vef_storage_symbols; }
@@ -643,22 +849,14 @@ int segment_free(space_id_t space_id, page_no_t root_page_num,
 
   unsigned char *page_data = buf_block_get_frame(block);
 
-  // The root page is no longer a segment root if it was freed and reused.
-  if (mach_read_from_2(page_data + FIL_PAGE_TYPE) != FIL_PAGE_TYPE_SYS) {
+  // Already dropped, or the page was freed and reused.
+  if (marker == 0 || vef_primary_root_marker(page_data) != marker) {
     mtr.commit();
     return VEF_STORAGE_SUCCESS;
   }
 
   const uint8_t num_segments =
-      mach_read_from_1(page_data + VEF_STORAGE_PAGE_HEADER_SIZE);
-  const uint16_t marker_offset = vef_segment_marker_offset(num_segments);
-
-  // Already dropped, or the page was reused by another segment root.
-  if (num_segments == 0 || marker == 0 ||
-      mach_read_from_8(page_data + marker_offset) != marker) {
-    mtr.commit();
-    return VEF_STORAGE_SUCCESS;
-  }
+      mach_read_from_1(page_data + kRootNumSegmentsOffset);
 
   for (uint8_t seg_no = num_segments; seg_no > 0;) {
     --seg_no;
@@ -677,8 +875,14 @@ int segment_free(space_id_t space_id, page_no_t root_page_num,
 
   // Stamp the marker in the mtr that frees the root page.
   page_data = buf_block_get_frame(block);
-  mlog_write_ull(page_data + marker_offset, 0, &mtr);
+  mlog_write_ull(page_data + kRootMarkerOffset, 0, &mtr);
   mtr.commit();
+
+  if (srv_print_ddl_logs) {
+    ib::info(ER_VILLAGESQL_GENERIC_MESSAGE)
+        << "InnoDB: Freed " << static_cast<uint32_t>(num_segments)
+        << " storage segments with root page " << page_id;
+  }
   return VEF_STORAGE_SUCCESS;
 }
 

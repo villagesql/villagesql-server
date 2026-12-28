@@ -43,7 +43,8 @@ SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
 ddl_log_rows
 0
 SET SESSION debug = '-d,skip_dd_table_access_check';
-FREE SEGMENTS replays since start: 1
+Segment frees: 1
+  freed 3 segments
 # The tablespace is usable and the table can be created again
 CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
 INSERT INTO t1 VALUES (1, '111'), (2, '222');
@@ -73,7 +74,7 @@ SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
 ddl_log_rows
 0
 SET SESSION debug = '-d,skip_dd_table_access_check';
-FREE SEGMENTS replays since start: 1
+Segment frees: 0
 #
 # Crash after DROP TABLE committed, before the post DDL step: the
 # segments are freed by the replay at startup.
@@ -89,7 +90,8 @@ SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
 ddl_log_rows
 0
 SET SESSION debug = '-d,skip_dd_table_access_check';
-FREE SEGMENTS replays since start: 2
+Segment frees: 1
+  freed 3 segments
 # The tablespace is usable after the replay
 CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
 INSERT INTO t1 VALUES (3, '333');
@@ -99,6 +101,79 @@ id	n
 CHECK TABLE t1;
 Table	Op	Msg_type	Msg_text
 test.t1	check	status	OK
+#
+# Crash during CREATE TABLE before the log is written. Only the first
+# segment exists and nothing refers to it, so it stays allocated.
+#
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_before_free_segments_log_1';
+CREATE TABLE t2 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+ERROR HY000: Lost connection to MySQL server during query
+# restart: --innodb-print-ddl-logs=ON
+SHOW TABLES LIKE 't2';
+Tables_in_test (t2)
+Segment frees: 0
+#
+# Crash during CREATE TABLE after the log record was deleted by the
+# uncommitted transaction: the delete is rolled back and the replay
+# frees the segments.
+#
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_after_free_segments_delete_1';
+CREATE TABLE t2 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+ERROR HY000: Lost connection to MySQL server during query
+# restart: --innodb-print-ddl-logs=ON
+SHOW TABLES LIKE 't2';
+Tables_in_test (t2)
+Segment frees: 1
+  freed 3 segments
+#
+# Crash after the replay freed the segments, before the log record is
+# deleted: the record is replayed again at startup.
+#
+CREATE TABLE t2 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_after_free_segments_replay_1';
+DROP TABLE t2;
+ERROR HY000: Lost connection to MySQL server during query
+# restart: --innodb-print-ddl-logs=ON
+SHOW TABLES LIKE 't2';
+Tables_in_test (t2)
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+ddl_log_rows
+0
+SET SESSION debug = '-d,skip_dd_table_access_check';
+Segments freed: yes
+#
+# ADD and DROP INDEX leave the column store in place
+#
+ALTER TABLE t1 ADD INDEX k (id);
+ALTER TABLE t1 DROP INDEX k;
+SELECT id, n FROM t1 ORDER BY id;
+id	n
+3	333
+Segment frees: 0
+#
+# A COPY rebuild frees the segments of the old table
+#
+ALTER TABLE t1 FORCE, ALGORITHM=COPY;
+SELECT id, n FROM t1 ORDER BY id;
+id	n
+3	333
+CHECK TABLE t1;
+Table	Op	Msg_type	Msg_text
+test.t1	check	status	OK
+Segment frees: 1
+  freed 3 segments
+#
+# DROP TABLE in a file-per-table tablespace removes the tablespace, so
+# the segments are not freed
+#
+CREATE TABLE t2 (id INT PRIMARY KEY, n STORED_INT);
+INSERT INTO t2 VALUES (1, '111');
+DROP TABLE t2;
+Segment frees: 0
 # Cleanup
 DROP TABLE t1;
 DROP TABLESPACE ts1;
