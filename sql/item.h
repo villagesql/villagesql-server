@@ -1795,6 +1795,8 @@ class Item : public Parse_tree_node {
     max_length = item->max_length;
     decimals = item->decimals;
     unsigned_flag = item->unsigned_flag;
+    // VillageSQL: a custom type is part of the data type.
+    set_type_context(item->get_type_context());
   }
 
   /**
