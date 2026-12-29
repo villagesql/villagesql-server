@@ -150,16 +150,12 @@ class Custom_index {
   static void load_all(dict_table_t *table, const dd::Table *dd_table,
                        const TABLE_SHARE *ts);
 
-  // Reports an error and returns true if table has a custom index. Called for
-  // a table with compressed pages, which custom indexes do not support.
-  static bool check_compressed(const TABLE *table);
+  // Checks whether the index definitions are compatible with custom indexes.
+  // Reports an error and returns true if they are not.
+  static bool check_for_ddl(const TABLE *table, bool compressed);
 
   // Returns true if index has Custom_index runtime state.
   static bool is_custom(const dict_index_t *index);
-
-  // @return true if the index keys on column references, so that every key
-  // column must use column storage.
-  static bool has_column_ref(const dict_index_t *index);
 
   // Returns true if index's root page is consistent with its storage
   // properties: a custom index has a root page exactly when it has a mapping

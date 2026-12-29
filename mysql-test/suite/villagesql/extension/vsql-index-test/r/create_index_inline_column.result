@@ -4,17 +4,17 @@ CREATE TABLE t_full (id INT PRIMARY KEY, a dummy_type_inline);
 INSERT INTO t_full VALUES (1, '[1,2,3,4]'), (2, '[5,6,7,8]');
 # --- CREATE INDEX on an empty table ---
 CREATE INDEX idx ON t_empty (a) USING EXTENDED(dummy_index_hnsw);
-ERROR HY000: InnoDB: Custom index requires column storage for the key column.
+ERROR HY000: Custom index: Index `idx` requires column store for key column `a`
 # --- CREATE INDEX on a populated table ---
 CREATE INDEX idx ON t_full (a) USING EXTENDED(dummy_index_hnsw);
-ERROR HY000: InnoDB: Custom index requires column storage for the key column.
+ERROR HY000: Custom index: Index `idx` requires column store for key column `a`
 # --- ALTER TABLE ADD INDEX ---
 ALTER TABLE t_full ADD INDEX idx (a) USING EXTENDED(dummy_index_hnsw);
-ERROR HY000: InnoDB: Custom index requires column storage for the key column.
+ERROR HY000: Custom index: Index `idx` requires column store for key column `a`
 # --- CREATE TABLE with the index ---
 CREATE TABLE t_create (id INT PRIMARY KEY, a dummy_type_inline,
 INDEX idx (a) USING EXTENDED(dummy_index_hnsw));
-ERROR HY000: Custom index `idx` of table `test`.`t_create` requires column storage for key column `a`
+ERROR HY000: Custom index: Index `idx` requires column store for key column `a`
 # --- The tables have no index and the rows are intact ---
 SHOW CREATE TABLE t_empty;
 Table	Create Table

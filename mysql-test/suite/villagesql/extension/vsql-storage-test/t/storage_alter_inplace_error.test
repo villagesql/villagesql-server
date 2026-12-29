@@ -58,8 +58,54 @@ ALTER TABLE t1 MODIFY n STORED_INT, ALGORITHM=INPLACE;
 SHOW CREATE TABLE t1;
 SELECT id, n, i, c FROM t1 ORDER BY id;
 
+# The server refuses the next three changes itself, for every algorithm, before
+# InnoDB is asked.
+
+--echo #
+--echo # Plain column to extended storage
+--echo #
+CREATE TABLE t3 (id INT PRIMARY KEY, v VARCHAR(20));
+INSERT INTO t3 VALUES (1, '5'), (2, '6');
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t3 MODIFY v STORED_INT, ALGORITHM=INPLACE;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t3 MODIFY v STORED_INT, ALGORITHM=COPY;
+SHOW CREATE TABLE t3;
+SELECT id, v FROM t3 ORDER BY id;
+
+--echo #
+--echo # One extended storage type to another
+--echo #
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t2 MODIFY a STORED_INT_2, ALGORITHM=INPLACE;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t2 MODIFY a STORED_INT_2, ALGORITHM=COPY;
+SHOW CREATE TABLE t2;
+SELECT id, a, b FROM t2 ORDER BY id;
+
+--echo #
+--echo # Change of type parameters
+--echo #
+CREATE TABLE t4 (id INT PRIMARY KEY, p STORED_INT_P(1));
+INSERT INTO t4 VALUES (1, '7'), (2, '8');
+
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t4 MODIFY p STORED_INT_P(2), ALGORITHM=INPLACE;
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t4 MODIFY p STORED_INT_P(2), ALGORITHM=COPY;
+SHOW CREATE TABLE t4;
+SELECT id, p FROM t4 ORDER BY id;
+
+--echo #
+--echo # ALGORITHM=DEFAULT falls back to COPY
+--echo #
+ALTER TABLE t1 MODIFY n VARBINARY(100), ALGORITHM=DEFAULT;
+SHOW CREATE TABLE t1;
+SELECT id, n, i, c FROM t1 ORDER BY id;
+
 --echo # Cleanup
-DROP TABLE t1, t2;
+DROP TABLE t1, t2, t3, t4;
 
 --echo # Uninstall extension
 UNINSTALL EXTENSION vsql_storage_test;

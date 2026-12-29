@@ -76,7 +76,7 @@ ALTER TABLE t_readd DROP COLUMN a, ADD COLUMN a dummy_type_vector,
 DROP TABLE t_readd;
 
 --echo # --- Custom index on partitioned table ---
-CREATE TABLE t_part (id INT PRIMARY KEY, a dummy_type_vector)
+CREATE TABLE t_part (id INT PRIMARY KEY, a dummy_type_inline)
   PARTITION BY RANGE (id) (
     PARTITION p0 VALUES LESS THAN (100),
     PARTITION p1 VALUES LESS THAN MAXVALUE);
@@ -86,11 +86,19 @@ DROP TABLE t_part;
 
 --echo # --- Custom index on partitioned table via CREATE TABLE ---
 --error ER_VILLAGESQL_GENERIC_ERROR
-CREATE TABLE t_part (id INT PRIMARY KEY, a dummy_type_vector,
+CREATE TABLE t_part (id INT PRIMARY KEY, a dummy_type_inline,
   INDEX idx (a) USING EXTENDED(dummy_index_hnsw))
   PARTITION BY RANGE (id) (
     PARTITION p0 VALUES LESS THAN (100),
     PARTITION p1 VALUES LESS THAN MAXVALUE);
+
+--echo # --- Partitioning a table that has a custom index ---
+# dummy_type_plain is stored in the row, so only the custom index refuses it.
+CREATE TABLE t_part (id INT PRIMARY KEY, a dummy_type_plain,
+  INDEX idx (a) USING EXTENDED(dummy_index_row));
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t_part PARTITION BY HASH (id) PARTITIONS 2;
+DROP TABLE t_part;
 
 --echo # --- UNINSTALL blocked by existing custom type ---
 # Default: column check fires first.

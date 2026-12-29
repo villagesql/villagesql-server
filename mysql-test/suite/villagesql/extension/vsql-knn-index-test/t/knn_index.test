@@ -1,8 +1,7 @@
 # KNN query over the InnoDB-resident custom-index surface. The index declares
 # HAS_COLUMN_REF, so the query exercises the full path: insert
 # (Custom_index::insert), profile-helper distance dispatch, col_ref_to_data
-# resolution, rowid_prefix persistence, and the col_ref -> row read path
-# (handler::custom_index_ref_to_row).
+# resolution, and the col_ref -> row read path.
 #
 
 INSTALL EXTENSION vsql_knn_index_test;

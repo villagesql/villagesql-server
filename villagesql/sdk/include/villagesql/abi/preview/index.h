@@ -92,7 +92,7 @@ typedef uint32_t vef_index_storage_t;
 // Opaque index descriptor reference from MySQL/InnoDB
 typedef void *vef_index_ref_t;
 
-// InnoDB ReadView reference for MVCC
+// Opaque reference to the reading transaction for MVCC
 typedef const void *vef_readview_ref_t;
 
 // Naming convention for function pointer typedefs in this header:
@@ -271,11 +271,11 @@ typedef struct {
   // determined by its profile function.
   vef_index_scan_key_t *keys;
 
-  // MVCC read view the scan must be consistent with. It remains valid during
-  // the entire duration of the scan.
+  // Opaque reference to the reading transaction, for MVCC visibility checks. It
+  // remains valid during the entire duration of the scan.
   // Non-NULL for a consistent read. The extension must return only entries
-  // visible under the read view, accounting for both insertion and deletion
-  // transactions.
+  // visible to this reference, as reported by trx_is_visible_fn, accounting for
+  // both insertion and deletion transactions.
   // NULL for a locking read. The extension must not filter entries based on
   // transaction visibility, as the server may need to wait for an active
   // transaction. It may skip entries whose deleting transaction has committed.

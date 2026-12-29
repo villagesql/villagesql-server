@@ -12400,16 +12400,6 @@ inline int create_index(
   innodb_session_t *&priv = thd_to_innodb_session(trx->mysql_thd);
   dict_table_t *handler = priv->lookup_table_handler(table_name);
 
-  // TODO(villagesql-indexing): Support custom indexes on partitioned tables.
-  if (key->custom_index_context != nullptr &&
-      dd_table_is_partitioned(*dd_table)) {
-    villagesql_error(
-        "InnoDB: Custom index is not supported on partitioned tables", MYF(0));
-    dict_mem_index_free(index);
-    error = HA_ERR_GENERIC;
-    goto do_cleanup;
-  }
-
   // Record the custom index descriptor carried on the KEY before the index is
   // added to the dictionary cache.
   using villagesql::innodb::Custom_index;
@@ -12458,19 +12448,6 @@ inline int create_index(
     form->field. */
     Field *field = form->field[key_part->field->field_index()];
     if (field == nullptr) ut_error;
-
-    // TODO(villagesql-indexing): Support indexing for types with column store.
-    if (field->has_type_context() &&
-        field->get_type_context()->storage_intf() &&
-        !Custom_index::is_custom(index)) {
-      villagesql_error(
-          "InnoDB: Indexing for types with column storage is supported only "
-          "with custom index.",
-          MYF(0));
-      dict_mem_index_free(index);
-      error = HA_ERR_GENERIC;
-      goto do_cleanup;
-    }
 
     const char *field_name = key_part->field->field_name;
     if (handler != nullptr && handler->is_intrinsic()) {
@@ -13776,11 +13753,11 @@ bool create_table_info_t::innobase_table_flags() {
     zip_ssize = 0;
   }
 
-  // VillageSQL: custom column stores and custom indexes do not support
-  // compressed pages.
-  if (zip_ssize != 0 &&
-      (villagesql::innodb::Custom_column::check_compressed(m_form) ||
-       villagesql::innodb::Custom_index::check_compressed(m_form))) {
+  // VillageSQL: check the columns and indexes of custom column stores and
+  // custom indexes.
+  const bool compressed = zip_ssize != 0;
+  if (villagesql::innodb::Custom_column::check_for_ddl(m_form, compressed) ||
+      villagesql::innodb::Custom_index::check_for_ddl(m_form, compressed)) {
     return false;
   }
 

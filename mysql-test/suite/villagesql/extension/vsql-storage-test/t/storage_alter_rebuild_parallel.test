@@ -1,0 +1,28 @@
+# Rebuild of a table with many clustered index pages and a column store column.
+# Changing the primary key makes the rows be sorted again, which lets the scan
+# use innodb_parallel_read_threads (more than one by default). The column store
+# insert is then called from several scan threads of the same transaction.
+
+INSTALL EXTENSION vsql_storage_test;
+
+CREATE TABLE d (n INT PRIMARY KEY);
+INSERT INTO d VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9);
+
+# The filler column spreads the rows over several clustered index pages.
+CREATE TABLE t1 (id INT PRIMARY KEY, k INT, n STORED_INT, f CHAR(200));
+INSERT INTO t1 (id, k, f)
+SELECT a.n * 100 + b.n * 10 + c.n, 1000 - (a.n * 100 + b.n * 10 + c.n), 'x'
+FROM d a, d b, d c;
+UPDATE t1 SET n = '7' WHERE id % 2 = 0;
+UPDATE t1 SET n = '8' WHERE id % 2 = 1;
+
+--echo # --- Change the primary key, INPLACE ---
+ALTER TABLE t1 DROP PRIMARY KEY, ADD PRIMARY KEY (k), ALGORITHM=INPLACE;
+SELECT COUNT(*) FROM t1;
+SELECT COUNT(*) AS even_ok FROM t1 WHERE id % 2 = 0 AND n = '7';
+SELECT COUNT(*) AS odd_ok FROM t1 WHERE id % 2 = 1 AND n = '8';
+CHECK TABLE t1;
+
+DROP TABLE t1, d;
+
+UNINSTALL EXTENSION vsql_storage_test;

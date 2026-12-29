@@ -66,11 +66,13 @@ Custom_column::storage_interface() const {
   return type_context_->storage_intf();
 }
 
-bool Custom_column::alter_add_drop_with_extended_storage(
-    const Alter_inplace_info *ha_alter_info, const TABLE *table) {
+bool Custom_column::check_add_drop(const Alter_inplace_info *ha_alter_info,
+                                   const TABLE *table, bool raise_error) {
   auto has_extended = [](const TypeContext *tc) {
     return tc != nullptr && tc->storage_intf().has_value();
   };
+
+  const char *column = nullptr;
 
   // Build set of old Field* objects being kept; also check any added column.
   std::unordered_set<const Field *> kept;
@@ -78,27 +80,50 @@ bool Custom_column::alter_add_drop_with_extended_storage(
     if (f.field != nullptr)
       kept.insert(f.field);
     else if (has_extended(f.custom_type_context))
-      return true;  // ADD of extended-storage column
+      column = f.field_name;  // ADD of extended-storage column
   }
 
   // Any old field absent from kept is being dropped.
-  for (uint i = 0; table->field[i]; i++) {
+  for (uint i = 0; column == nullptr && table->field[i]; i++) {
     const Field *f = table->field[i];
-    if (!kept.count(f) && has_extended(f->get_type_context())) return true;
+    if (!kept.count(f) && has_extended(f->get_type_context())) {
+      column = f->field_name;
+    }
   }
-  return false;
+
+  // TODO(villagesql-indexing): Support INSTANT ALTER for custom columns with
+  // column store.
+  if (column != nullptr && raise_error) {
+    villagesql_error(
+        "Custom column: Column store is not supported for ALGORITHM=INSTANT, "
+        "as used by column '%s'.",
+        MYF(0), column);
+  }
+  return column != nullptr;
 }
 
-bool Custom_column::check_compressed(const TABLE *table) {
+bool Custom_column::check_for_ddl(const TABLE *table, bool compressed) {
+  const bool partitioned = table->part_info != nullptr;
+  if (!compressed && !partitioned) return false;
+
   for (uint i = 0; i < table->s->fields; i++) {
     const Field *f = table->field[i];
     const TypeContext *tc = f->get_type_context();
     // Only stored columns get extended storage, see load().
     if (f->is_virtual_gcol() || tc == nullptr || !tc->storage_intf()) continue;
-    villagesql_error(
-        "ROW_FORMAT=COMPRESSED is not supported for column '%s' in a custom "
-        "column store.",
-        MYF(0), f->field_name);
+    if (compressed) {
+      villagesql_error(
+          "Custom column: Column store is not supported for "
+          "ROW_FORMAT=COMPRESSED, as used by column '%s'.",
+          MYF(0), f->field_name);
+    } else {
+      // TODO(villagesql-indexing): Support column storage on partitioned
+      // tables. The storage reference is saved per table, not per partition.
+      villagesql_error(
+          "Custom column: Column store is not supported on partitioned "
+          "tables, as used by column '%s'.",
+          MYF(0), f->field_name);
+    }
     return true;
   }
   return false;
@@ -109,7 +134,7 @@ bool Custom_column::supports_online(Alter_inplace_info *ha_alter_info,
                                     const dict_table_t *dict_table) {
   // TODO(villagesql-indexing): Enable online DDL for column storage.
   if (!dict_table->has_extended_storage &&
-      !alter_add_drop_with_extended_storage(ha_alter_info, table)) {
+      !check_add_drop(ha_alter_info, table, false)) {
     return true;
   }
   ha_alter_info->unsupported_reason =
@@ -227,7 +252,7 @@ void Custom_column::load(dict_table_t *table, dict_col_t *col,
   error_msg[sizeof(error_msg) - 1] = '\0';
   if (err) {
     Report_error(Err_origin::BACKGROUND)
-        << "Error loading extended column store: " << error_msg;
+        << "Error loading custom column store: " << error_msg;
     col->custom_column->set_storage_ctx(nullptr);
   } else {
     custom_column->storage_ctx_->ref = storage_ref;
@@ -246,7 +271,7 @@ void Custom_column::free_all(dict_table_t *table) {
                                  sizeof(error_msg))) {
           error_msg[sizeof(error_msg) - 1] = '\0';
           Report_error(Err_origin::BACKGROUND)
-              << "Error unloading extended column store: " << error_msg;
+              << "Error unloading custom column store: " << error_msg;
         }
       }
       custom_column->~Custom_column();
@@ -978,6 +1003,7 @@ static dberr_t purge_in_column_store(const dict_col_t *col, mtr_t *mtr,
 // referring to freed (or reused) data. The data is then leaked, which is
 // acceptable as this is rare, and a warning is logged.
 // The caller must not hold any page latch.
+// TODO(villagesql-indexing): Reclaim the column store values leaked here.
 static bool purge_skip_indexed(const dict_table_t *table, const dict_col_t *col,
                                Custom_column::Ref ref) {
   if (!Custom_index::has_pending_entry(table, col, ref)) {
@@ -1122,9 +1148,8 @@ static dberr_t purge_impl(const dict_table_t *table, const upd_t *upd,
       }
     }
 
-    // Purge of a deleted row: wait for the custom index entries referring to
-    // the data to be purged first. No page latch is held here; the cursor is
-    // restored below.
+    // Purge of a deleted row: skip freeing data that custom index entries still
+    // refer to. No page latch is held here; the cursor is restored below.
     if (check_index_entries) {
       if (purge_skip_indexed(table, ind_field->col, ref_val)) {
         continue;
@@ -1306,7 +1331,7 @@ dberr_t Custom_column::rollback_inserted(const dict_table_t *table,
 
   // The row removed here can be a delete marked record that the rolled back
   // transaction reused. The purge of its delete may not have removed the custom
-  // index entries yet, so wait for them like purge does.
+  // index entries yet, so skip the data they refer to, as purge does.
   DBUG_EXECUTE_IF("villagesql_rollback_before_free", {
     const char act[] =
         "now SIGNAL rollback_free_reached WAIT_FOR rollback_free_continue";

@@ -2,25 +2,25 @@ INSTALL EXTENSION vsql_index_test;
 # CREATE TABLE with compressed pages
 CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_plain,
 INDEX idx_a (a) USING EXTENDED(dummy_index_row)) ROW_FORMAT=COMPRESSED;
-ERROR HY000: ROW_FORMAT=COMPRESSED is not supported for custom index 'idx_a'.
+ERROR HY000: Custom index: ROW_FORMAT=COMPRESSED is not supported for index 'idx_a'.
 SHOW WARNINGS;
 Level	Code	Message
-Error	3219	ROW_FORMAT=COMPRESSED is not supported for custom index 'idx_a'.
+Error	3219	Custom index: ROW_FORMAT=COMPRESSED is not supported for index 'idx_a'.
 Error	1031	Table storage engine for 't1' doesn't have this option
 CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_plain,
 INDEX idx_a (a) USING EXTENDED(dummy_index_row)) KEY_BLOCK_SIZE=8;
-ERROR HY000: ROW_FORMAT=COMPRESSED is not supported for custom index 'idx_a'.
+ERROR HY000: Custom index: ROW_FORMAT=COMPRESSED is not supported for index 'idx_a'.
 # CREATE INDEX on a compressed table
 CREATE TABLE t2 (id INT PRIMARY KEY, a dummy_type_plain) ROW_FORMAT=COMPRESSED;
 INSERT INTO t2 VALUES (1, '[1,2,3,4]');
 CREATE INDEX idx_a ON t2 (a) USING EXTENDED(dummy_index_row);
-ERROR HY000: ROW_FORMAT=COMPRESSED is not supported for custom index 'idx_a'.
+ERROR HY000: Custom index: ROW_FORMAT=COMPRESSED is not supported for index 'idx_a'.
 ALTER TABLE t2 ADD INDEX idx_a (a) USING EXTENDED(dummy_index_row),
 ALGORITHM=INPLACE;
-ERROR HY000: ROW_FORMAT=COMPRESSED is not supported for custom index 'idx_a'.
+ERROR HY000: Custom index: ROW_FORMAT=COMPRESSED is not supported for index 'idx_a'.
 ALTER TABLE t2 ADD INDEX idx_a (a) USING EXTENDED(dummy_index_row),
 ALGORITHM=COPY;
-ERROR HY000: ROW_FORMAT=COMPRESSED is not supported for custom index 'idx_a'.
+ERROR HY000: Custom index: ROW_FORMAT=COMPRESSED is not supported for index 'idx_a'.
 SHOW CREATE TABLE t2;
 Table	Create Table
 t2	CREATE TABLE `t2` (
@@ -34,13 +34,13 @@ CREATE TABLE t1 (id INT PRIMARY KEY, a dummy_type_plain,
 INDEX idx_a (a) USING EXTENDED(dummy_index_row));
 INSERT INTO t1 VALUES (1, '[1,2,3,4]');
 ALTER TABLE t1 ROW_FORMAT=COMPRESSED;
-ERROR HY000: ROW_FORMAT=COMPRESSED is not supported for custom index 'idx_a'.
+ERROR HY000: Custom index: ROW_FORMAT=COMPRESSED is not supported for index 'idx_a'.
 ALTER TABLE t1 ROW_FORMAT=COMPRESSED, ALGORITHM=INPLACE;
-ERROR HY000: ROW_FORMAT=COMPRESSED is not supported for custom index 'idx_a'.
+ERROR HY000: Custom index: ROW_FORMAT=COMPRESSED is not supported for index 'idx_a'.
 ALTER TABLE t1 ROW_FORMAT=COMPRESSED, ALGORITHM=COPY;
-ERROR HY000: ROW_FORMAT=COMPRESSED is not supported for custom index 'idx_a'.
+ERROR HY000: Custom index: ROW_FORMAT=COMPRESSED is not supported for index 'idx_a'.
 ALTER TABLE t1 KEY_BLOCK_SIZE=4;
-ERROR HY000: ROW_FORMAT=COMPRESSED is not supported for custom index 'idx_a'.
+ERROR HY000: Custom index: ROW_FORMAT=COMPRESSED is not supported for index 'idx_a'.
 SHOW CREATE TABLE t1;
 Table	Create Table
 t1	CREATE TABLE `t1` (
