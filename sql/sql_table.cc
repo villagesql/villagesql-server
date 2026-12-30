@@ -1035,14 +1035,15 @@ static bool rea_create_tmp_table(
     return true;
   }
 
-  if (villagesql::AnnotateCustomColumnsInTmpTable(thd, table, create_fields)) {
-    (void)rm_temporary_table(thd, create_info->db_type, path,
-                             tmp_table_ptr.get());
-    return true;
-  }
-
   // Transfer ownership of dd::Table object to TABLE_SHARE.
   table->s->tmp_table_def = tmp_table_ptr.release();
+
+  // VillageSQL: The table is open and in THD::temporary_tables, so on error
+  // close it before it is dropped.
+  if (villagesql::AnnotateCustomColumnsInTmpTable(thd, table, create_fields)) {
+    close_temporary_table(thd, table, true, true);
+    return true;
+  }
 
   thd->thread_specific_used = true;
 
@@ -18179,6 +18180,13 @@ bool mysql_alter_table(THD *thd, const char *new_db, const char *new_name,
     }
     if (!new_table) goto err_new_table_cleanup;
 
+    // VillageSQL: Annotate the new temporary table while the old one still
+    // exists, so that an error leaves the old table in place.
+    if (table->s->tmp_table != NO_TMP_TABLE &&
+        villagesql::AnnotateCustomColumnsInTmpTable(thd, new_table,
+                                                    alter_info->create_list))
+      goto err_new_table_cleanup;
+
     /*
       Note: In case of MERGE table, we do not attach children. We do not
       copy data for MERGE tables. Only the children have data.
@@ -18250,11 +18258,10 @@ bool mysql_alter_table(THD *thd, const char *new_db, const char *new_name,
                                alter_ctx.new_name))
       goto err_new_table_cleanup;
     // VillageSQL: Copy-alter success path for temporary tables. new_table is
-    // renamed rather than closed; re-register under the final name in
-    // TmpMetadata to keep the extension refcount elevated.
-    if (villagesql::AnnotateCustomColumnsInTmpTable(thd, new_table,
-                                                    alter_info->create_list))
-      goto err_new_table_cleanup;
+    // renamed rather than closed; move its TmpMetadata entries to the final
+    // name to keep the extension refcount elevated.
+    villagesql::RenameTmpTableMetadata(thd, alter_ctx.new_db,
+                                       alter_ctx.tmp_name, new_table);
     /*
       We don't replicate alter table statement on temporary tables
       in RBR mode.

@@ -1,0 +1,33 @@
+# When CREATE TEMPORARY TABLE fails to record the custom type of a column
+# after the table is created and opened, the statement fails, the table is
+# dropped and the types of the columns recorded before the failure are
+# released, so UNINSTALL succeeds.
+
+--source include/have_debug.inc
+--source include/count_sessions.inc
+--source include/villagesql/install_complex_extension.inc
+
+SET SESSION debug = '+d,villagesql_annotate_tmp_table_fail';
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TEMPORARY TABLE tt (id INT, a COMPLEX, b COMPLEX);
+SET SESSION debug = '-d,villagesql_annotate_tmp_table_fail';
+
+--error ER_NO_SUCH_TABLE
+SELECT * FROM tt;
+
+# The name can be used again
+CREATE TEMPORARY TABLE tt (id INT, a COMPLEX, b COMPLEX);
+INSERT INTO tt VALUES (1, '(1,2)', '(3,4)');
+SELECT id, a, b FROM tt;
+DROP TEMPORARY TABLE tt;
+
+# The same failure in a session that then ends
+connect (con1,localhost,root,,test);
+SET SESSION debug = '+d,villagesql_annotate_tmp_table_fail';
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE TEMPORARY TABLE tt (id INT, a COMPLEX, b COMPLEX);
+disconnect con1;
+connection default;
+--source include/wait_until_count_sessions.inc
+
+UNINSTALL EXTENSION vsql_complex;

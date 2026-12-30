@@ -287,6 +287,11 @@ extern void RemoveTmpTableMetadata(THD *thd, const std::string &db,
                                    const std::string &table_name);
 extern void RemoveTmpTableMetadata(THD *thd, TABLE *table);
 
+// Move the session metadata entries of a temporary table renamed from
+// db.from_name to the table's current name.
+extern void RenameTmpTableMetadata(THD *thd, const char *db,
+                                   const char *from_name, TABLE *table);
+
 // Take the session metadata entries of a temporary table out of the session
 // map, keeping their references, so that closing the table does not remove
 // them. Put them back with RestoreTmpTableMetadata before reopening the table.

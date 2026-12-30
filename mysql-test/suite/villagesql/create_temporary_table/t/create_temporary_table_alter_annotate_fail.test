@@ -1,0 +1,38 @@
+# When ALTER TABLE on a temporary table fails to record the custom type of a
+# column of the new table, the statement fails and the table keeps its rows.
+# No type stays in use once the table is dropped, so UNINSTALL succeeds.
+
+--source include/have_debug.inc
+--source include/count_sessions.inc
+--source include/villagesql/install_complex_extension.inc
+
+CREATE TEMPORARY TABLE tt (id INT, a COMPLEX, b COMPLEX);
+INSERT INTO tt VALUES (1, '(1,2)', '(3,4)');
+
+SET SESSION debug = '+d,villagesql_annotate_tmp_table_fail';
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE tt ADD COLUMN c INT, ALGORITHM=COPY;
+SET SESSION debug = '-d,villagesql_annotate_tmp_table_fail';
+
+SELECT id, a, b FROM tt;
+
+# A successful ALTER moves the types to the table's new name, and they are
+# released when the table is dropped
+ALTER TABLE tt ADD COLUMN c INT, RENAME TO tt2, ALGORITHM=COPY;
+INSERT INTO tt2 VALUES (2, '(5,6)', '(7,8)', 9);
+SELECT id, a, b, c FROM tt2;
+--error ER_VILLAGESQL_GENERIC_ERROR
+UNINSTALL EXTENSION vsql_complex;
+DROP TEMPORARY TABLE tt2;
+
+# The same failure in a session that then ends
+connect (con1,localhost,root,,test);
+CREATE TEMPORARY TABLE tt (id INT, a COMPLEX, b COMPLEX);
+SET SESSION debug = '+d,villagesql_annotate_tmp_table_fail';
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE tt ADD COLUMN c INT, ALGORITHM=COPY;
+disconnect con1;
+connection default;
+--source include/wait_until_count_sessions.inc
+
+UNINSTALL EXTENSION vsql_complex;
