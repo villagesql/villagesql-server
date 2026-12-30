@@ -12,6 +12,9 @@
 INSTALL EXTENSION vdf_postrun_error;
 
 --let $assert_file = $MYSQLTEST_VARDIR/log/mysqld.1.err
+# A retry appends to the same error log, so count only the lines after the
+# CURRENT_TEST marker MTR writes at the start of each attempt.
+--let $assert_only_after = CURRENT_TEST: villagesql.extension.extension_vdf_postrun_error
 call mtr.add_suppression("postrun of function .* failed");
 
 --echo # SELECT
