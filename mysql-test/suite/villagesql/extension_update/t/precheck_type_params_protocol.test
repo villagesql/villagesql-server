@@ -3,8 +3,9 @@
 # parameters with parameters that fail to load. From VEF_PROTOCOL_6, type
 # parameters must be utf8mb3.
 #
-# update_protocol_test 1.0.0 is built against the stable v5 SDK and 1.1.0
-# against the dev SDK, from the same source.
+# update_protocol_test 1.0.0 is built against the stable v5 SDK, from
+# abi_v5/std_data/abi_v5_update_params. 1.1.0 is built against the dev SDK from
+# update_params_test_1_0.cc. Both define PTYPE the same way.
 #
 # Requires: cmake in PATH, C++ compiler in PATH
 
@@ -17,14 +18,14 @@
 --exec rm -rf $test_dir
 --exec mkdir -p $test_dir/build
 # unset LD_PRELOAD for the sanitizer builds; see abi_v5_bin_compat.test.
---exec sh -c "unset LD_PRELOAD && stable_sdk=\$(cat $MYSQLTEST_VARDIR/tmp/vsql_stable_sdk.txt) && cmake -S $MYSQL_TEST_DIR/suite/villagesql/extension_update/std_data/update_protocol_test -B $test_dir/build -DCMAKE_PREFIX_PATH=\$stable_sdk > $test_dir/cmake_out.txt 2>&1"
+--exec sh -c "unset LD_PRELOAD && stable_sdk=\$(cat $MYSQLTEST_VARDIR/tmp/vsql_stable_sdk.txt) && cmake -S $MYSQL_TEST_DIR/suite/villagesql/abi_v5/std_data/abi_v5_update_params -B $test_dir/build -DCMAKE_PREFIX_PATH=\$stable_sdk > $test_dir/cmake_out.txt 2>&1"
 --exec sh -c "unset LD_PRELOAD && cmake --build $test_dir/build > $test_dir/make_out.txt 2>&1"
 --exec cp $test_dir/build/update_protocol_test.veb $veb_dir/update_protocol_test-1.0.0.veb
 
 --let $extension_name = update_protocol_test
 --let $extension_version = 1.1.0
 --let $extension_versioned = 1
---let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/extension_update/std_data/update_protocol_test/src/extension.cc
+--let $extension_source = $MYSQL_TEST_DIR/suite/villagesql/std_data/update_params_test_1_0.cc
 --let $extension_common_header = $MYSQL_TEST_DIR/suite/villagesql/std_data/update_params_test.h
 --source include/villagesql/create_extension_sdk.inc
 

@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_test_only;
 INSTALL EXTENSION vsql_index_test;
 SET NAMES utf8mb4;
@@ -106,5 +105,3 @@ DROP FUNCTION f_param_reload;
 DROP TABLE t_param_reload, t_index_reload;
 UNINSTALL EXTENSION vsql_index_test;
 UNINSTALL EXTENSION vsql_test_only;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

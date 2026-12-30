@@ -1,5 +1,4 @@
 # Custom index parameters use utf8mb3, independently of the indexed data.
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_index_test;
 SET NAMES utf8mb4;
 CREATE TABLE t (id INT PRIMARY KEY, v dummy_type_vector);
@@ -24,5 +23,3 @@ SELECT COUNT(*) FROM t;
 SHOW CREATE TABLE t;
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_index_test;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

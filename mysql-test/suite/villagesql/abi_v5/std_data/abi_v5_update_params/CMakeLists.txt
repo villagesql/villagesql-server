@@ -14,8 +14,8 @@
 # Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA
 
 # update_protocol_test 1.0.0, built against the stable v5 SDK. The test builds
-# 1.1.0 from the same source with the dev SDK, so an update moves PTYPE to a
-# newer protocol.
+# 1.1.0 from update_params_test_1_0.cc with the dev SDK, so an update moves PTYPE
+# to a newer protocol.
 
 cmake_minimum_required(VERSION 3.16)
 project(update_protocol_test)
@@ -26,7 +26,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(VillageSQLExtensionFramework REQUIRED)
 
 include_directories(${VillageSQLExtensionFramework_INCLUDE_DIR})
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../../std_data)
 
 add_library(update_protocol_test_lib SHARED src/extension.cc)
 
