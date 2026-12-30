@@ -2672,6 +2672,11 @@ bool Prepared_statement::check_parameter_types() {
         item->param_state() == Item_param::NULL_VALUE)
       continue;
 
+    // VillageSQL: a value whose custom type is not the type the parameter was
+    // resolved with needs a repreparation, which gives the parameter the type
+    // of the value.
+    if (villagesql::ParamTypeDiffersFromValue(item)) return false;
+
     /*
       It is expected that all string values may be cast to the desired data
       type (but errors may be reported during this conversion).

@@ -4983,6 +4983,15 @@ class Item_param final : public Item, private Settable_routine_parameter {
   */
   bool m_json_as_scalar{false};
 
+  // VillageSQL: the custom type of the value, when the value comes from a user
+  // variable that holds a value of that type. The value is then already
+  // encoded for the type. Valid until the end of the current execution.
+  const villagesql::TypeContext *m_value_type_context{nullptr};
+
+  // VillageSQL: true when the custom type of the parameter was set from its
+  // value at a repreparation, not from the parameter's context.
+  bool m_type_from_value{false};
+
   /*
     data_type() is used when this item is used in a temporary table.
     This is NOT placeholder metadata sent to client, as this value
@@ -5080,6 +5089,15 @@ class Item_param final : public Item, private Settable_routine_parameter {
   bool set_longdata(const char *str, ulong length);
   void set_time(MYSQL_TIME *tm, enum_mysql_timestamp_type type);
   bool set_from_user_var(THD *thd, const user_var_entry *entry);
+  // VillageSQL: see m_value_type_context and m_type_from_value.
+  const villagesql::TypeContext *value_type_context() const {
+    return m_value_type_context;
+  }
+  void set_value_type_context(const villagesql::TypeContext *tc) {
+    m_value_type_context = tc;
+  }
+  bool is_type_from_value() const { return m_type_from_value; }
+  void set_type_from_value() { m_type_from_value = true; }
   void copy_param_actual_type(Item_param *from);
   void reset();
 

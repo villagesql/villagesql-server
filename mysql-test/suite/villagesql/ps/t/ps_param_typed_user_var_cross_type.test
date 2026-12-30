@@ -1,0 +1,51 @@
+# A user variable that holds a value of one custom type, given to a `?` where
+# another custom type is expected. It is rejected, as the variable is in the
+# place of the `?`. The `?` has the value's type, so its error names both
+# types.
+
+--source include/villagesql/install_complex_extension.inc
+INSTALL EXTENSION vsql_binary_type_test;
+
+CREATE TABLE c (id INT PRIMARY KEY, v COMPLEX);
+CREATE TABLE b (id INT PRIMARY KEY, v BVECTOR(2));
+INSERT INTO c VALUES (1, '(1,2)');
+INSERT INTO b VALUES (1, BVECTOR::from_string('[1,2]'));
+SET @v = (SELECT v FROM c WHERE id = 1);
+SET @w = (SELECT v FROM b WHERE id = 1);
+SET @id = 5;
+
+--echo # Stored
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO b VALUES (5, @v);
+PREPARE s FROM 'INSERT INTO b VALUES (?, ?)';
+--error ER_VILLAGESQL_GENERIC_ERROR
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSERT INTO c VALUES (5, @w);
+PREPARE s FROM 'INSERT INTO c VALUES (?, ?)';
+--error ER_VILLAGESQL_GENERIC_ERROR
+EXECUTE s USING @id, @w;
+DEALLOCATE PREPARE s;
+
+--echo # Compared
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT id FROM b WHERE v = @v;
+PREPARE s FROM 'SELECT id FROM b WHERE v = ?';
+--error ER_VILLAGESQL_GENERIC_ERROR
+EXECUTE s USING @v;
+DEALLOCATE PREPARE s;
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT id FROM c WHERE v = @w;
+PREPARE s FROM 'SELECT id FROM c WHERE v = ?';
+--error ER_VILLAGESQL_GENERIC_ERROR
+EXECUTE s USING @w;
+DEALLOCATE PREPARE s;
+
+SELECT id FROM b ORDER BY id;
+SELECT id FROM c ORDER BY id;
+
+SET @id = NULL, @v = NULL, @w = NULL;
+DROP TABLE b, c;
+UNINSTALL EXTENSION vsql_binary_type_test;
+--source include/villagesql/uninstall_complex_extension.inc

@@ -1,0 +1,55 @@
+INSTALL EXTENSION vsql_binary_type_test;
+CREATE TABLE c (id INT PRIMARY KEY, v COMPLEX);
+CREATE TABLE b (id INT PRIMARY KEY, v BVECTOR(2));
+INSERT INTO c VALUES (1, '(1,2)');
+INSERT INTO b VALUES (1, BVECTOR::from_string('[1,2]'));
+SET @v = (SELECT v FROM c WHERE id = 1);
+SET @w = (SELECT v FROM b WHERE id = 1);
+# Selected
+SELECT @v;
+@v
+(1,2)
+PREPARE s FROM 'SELECT ?';
+EXECUTE s USING @v;
+?
+(1,2)
+DEALLOCATE PREPARE s;
+# A string function rejects the type
+SELECT CONCAT(@v);
+ERROR HY000: Incorrect usage of concat and COMPLEX
+PREPARE s FROM 'SELECT CONCAT(?)';
+EXECUTE s USING @v;
+ERROR HY000: Incorrect usage of concat and COMPLEX
+DEALLOCATE PREPARE s;
+SELECT HEX(@w);
+ERROR HY000: Incorrect usage of hex and BVECTOR
+PREPARE s FROM 'SELECT HEX(?)';
+EXECUTE s USING @w;
+ERROR HY000: Incorrect usage of hex and BVECTOR
+DEALLOCATE PREPARE s;
+# CREATE TABLE ... SELECT gives the column the type
+CREATE TABLE u AS SELECT @v AS x;
+SHOW CREATE TABLE u;
+Table	Create Table
+u	CREATE TABLE `u` (
+  `x` vsql_complex.COMPLEX DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT x FROM u;
+x
+(1,2)
+DROP TABLE u;
+PREPARE s FROM 'CREATE TABLE u AS SELECT ? AS x';
+EXECUTE s USING @v;
+DEALLOCATE PREPARE s;
+SHOW CREATE TABLE u;
+Table	Create Table
+u	CREATE TABLE `u` (
+  `x` vsql_complex.COMPLEX DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT x FROM u;
+x
+(1,2)
+DROP TABLE u;
+SET @v = NULL, @w = NULL;
+DROP TABLE b, c;
+UNINSTALL EXTENSION vsql_binary_type_test;

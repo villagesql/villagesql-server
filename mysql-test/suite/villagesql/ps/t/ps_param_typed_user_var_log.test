@@ -1,0 +1,39 @@
+# EXECUTE writes its statement with the parameter values filled in to the
+# general log, and the binary log in statement format uses the same text. With
+# a user variable that holds a custom type value, the logged statement gives
+# the same value when it runs again.
+
+--source include/villagesql/install_complex_extension.inc
+
+CREATE TABLE c (id INT PRIMARY KEY, v COMPLEX);
+INSERT INTO c VALUES (1, '(1,2)');
+SET @v = (SELECT v FROM c WHERE id = 1);
+SET @id = 3;
+
+SET @old_log_output = @@global.log_output;
+SET @old_general_log = @@global.general_log;
+SET GLOBAL log_output = 'TABLE';
+TRUNCATE TABLE mysql.general_log;
+SET GLOBAL general_log = ON;
+PREPARE s FROM 'INSERT INTO c VALUES (?, ?)';
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+SET GLOBAL general_log = OFF;
+
+--echo # Run the logged statement again
+DELETE FROM c WHERE id = 3;
+# The statement is sent as logged, so the result does not depend on how the
+# value is written there.
+--let $q = query_get_value(SELECT argument FROM mysql.general_log WHERE command_type = 'Execute' AND argument LIKE 'INSERT INTO c %', argument, 1)
+--disable_query_log
+--eval $q
+--enable_query_log
+SELECT id, v FROM c ORDER BY id;
+
+SET GLOBAL log_output = @old_log_output;
+SET GLOBAL general_log = @old_general_log;
+TRUNCATE TABLE mysql.general_log;
+SET @id = NULL, @v = NULL;
+SET @old_log_output = NULL, @old_general_log = NULL;
+DROP TABLE c;
+--source include/villagesql/uninstall_complex_extension.inc

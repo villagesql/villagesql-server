@@ -1,0 +1,69 @@
+# A prepared statement parameter given as a user variable that holds a custom
+# type value. The parameter takes the value with its type, as the variable
+# does when a statement uses it directly.
+
+--source include/villagesql/install_complex_extension.inc
+INSTALL EXTENSION vsql_binary_type_test;
+
+--echo # BVECTOR, whose input is its binary form
+CREATE TABLE b (id INT PRIMARY KEY, v BVECTOR(2));
+INSERT INTO b VALUES (1, BVECTOR::from_string('[1,2]'));
+SET @w = (SELECT v FROM b WHERE id = 1);
+--echo # Used directly
+INSERT INTO b VALUES (2, @w);
+--echo # As a parameter
+PREPARE s FROM 'INSERT INTO b VALUES (?, ?)';
+SET @id = 3;
+EXECUTE s USING @id, @w;
+--echo # A variable set from a function result
+SET @w = BVECTOR::from_string('[1,2]');
+SET @id = 4;
+EXECUTE s USING @id, @w;
+DEALLOCATE PREPARE s;
+SELECT id, BVECTOR::to_string(v) FROM b ORDER BY id;
+
+--echo # COMPLEX, whose input is text
+CREATE TABLE c (id INT PRIMARY KEY, v COMPLEX);
+INSERT INTO c VALUES (1, '(1,2)');
+SET @v = (SELECT v FROM c WHERE id = 1);
+--echo # Used directly
+INSERT INTO c VALUES (2, @v);
+SELECT id FROM c WHERE v = @v ORDER BY id;
+--echo # As a parameter
+PREPARE s FROM 'INSERT INTO c VALUES (?, ?)';
+SET @id = 3;
+EXECUTE s USING @id, @v;
+--echo # A variable set from a function result
+SET @v = vsql_complex.complex_add('(1,1)', '(0,1)');
+SET @id = 4;
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+SELECT id, v FROM c ORDER BY id;
+PREPARE s FROM 'SELECT id FROM c WHERE v = ? ORDER BY id';
+EXECUTE s USING @v;
+DEALLOCATE PREPARE s;
+--echo # A function argument
+SELECT vsql_complex.complex_add(@v, '(0,1)');
+PREPARE s FROM 'SELECT vsql_complex.complex_add(?, ''(0,1)'')';
+EXECUTE s USING @v;
+EXECUTE s USING @v;
+DEALLOCATE PREPARE s;
+--echo # In a stored procedure, called twice
+DELIMITER |;
+CREATE PROCEDURE p()
+BEGIN
+  PREPARE s FROM 'INSERT INTO c VALUES (?, ?)';
+  SET @id = (SELECT MAX(id) + 1 FROM c);
+  EXECUTE s USING @id, @v;
+  DEALLOCATE PREPARE s;
+END|
+DELIMITER ;|
+CALL p();
+CALL p();
+DROP PROCEDURE p;
+SELECT id, v FROM c ORDER BY id;
+
+SET @id = NULL, @v = NULL, @w = NULL;
+DROP TABLE b, c;
+UNINSTALL EXTENSION vsql_binary_type_test;
+--source include/villagesql/uninstall_complex_extension.inc

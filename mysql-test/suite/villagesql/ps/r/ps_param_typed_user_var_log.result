@@ -1,0 +1,25 @@
+CREATE TABLE c (id INT PRIMARY KEY, v COMPLEX);
+INSERT INTO c VALUES (1, '(1,2)');
+SET @v = (SELECT v FROM c WHERE id = 1);
+SET @id = 3;
+SET @old_log_output = @@global.log_output;
+SET @old_general_log = @@global.general_log;
+SET GLOBAL log_output = 'TABLE';
+TRUNCATE TABLE mysql.general_log;
+SET GLOBAL general_log = ON;
+PREPARE s FROM 'INSERT INTO c VALUES (?, ?)';
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+SET GLOBAL general_log = OFF;
+# Run the logged statement again
+DELETE FROM c WHERE id = 3;
+SELECT id, v FROM c ORDER BY id;
+id	v
+1	(1,2)
+3	(1,2)
+SET GLOBAL log_output = @old_log_output;
+SET GLOBAL general_log = @old_general_log;
+TRUNCATE TABLE mysql.general_log;
+SET @id = NULL, @v = NULL;
+SET @old_log_output = NULL, @old_general_log = NULL;
+DROP TABLE c;
