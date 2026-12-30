@@ -1,0 +1,43 @@
+INSTALL EXTENSION vsql_binary_type_test;
+CREATE TABLE c (id INT PRIMARY KEY, v COMPLEX);
+CREATE TABLE b (id INT PRIMARY KEY, v BVECTOR(2));
+INSERT INTO c VALUES (1, '(1,2)');
+INSERT INTO b VALUES (1, BVECTOR::from_string('[1,2]'));
+SET @v = (SELECT v FROM c WHERE id = 1);
+SET @w = (SELECT v FROM b WHERE id = 1);
+SET @id = 5;
+# Stored
+INSERT INTO b VALUES (5, @v);
+ERROR HY000: Incorrect BVECTOR value: cannot implicitly cast string expression. Use explicit conversion for column 'v' at row 1
+PREPARE s FROM 'INSERT INTO b VALUES (?, ?)';
+EXECUTE s USING @id, @v;
+ERROR HY000: Cannot implicitly cast from vsql_complex.COMPLEX to vsql_binary_type_test.BVECTOR(2) for column 'v' at row 1
+DEALLOCATE PREPARE s;
+INSERT INTO c VALUES (5, @w);
+ERROR HY000: Incorrect COMPLEX value: cannot implicitly cast string expression. Use explicit conversion for column 'v' at row 1
+PREPARE s FROM 'INSERT INTO c VALUES (?, ?)';
+EXECUTE s USING @id, @w;
+ERROR HY000: Cannot implicitly cast from vsql_binary_type_test.BVECTOR(2) to vsql_complex.COMPLEX for column 'v' at row 1
+DEALLOCATE PREPARE s;
+# Compared
+SELECT id FROM b WHERE v = @v;
+ERROR HY000: Cannot compare types vsql_binary_type_test.BVECTOR(2) and vsql_complex.COMPLEX in =
+PREPARE s FROM 'SELECT id FROM b WHERE v = ?';
+EXECUTE s USING @v;
+ERROR HY000: Cannot compare types vsql_binary_type_test.BVECTOR(2) and vsql_complex.COMPLEX in =
+DEALLOCATE PREPARE s;
+SELECT id FROM c WHERE v = @w;
+ERROR HY000: Cannot compare types vsql_complex.COMPLEX and vsql_binary_type_test.BVECTOR(2) in =
+PREPARE s FROM 'SELECT id FROM c WHERE v = ?';
+EXECUTE s USING @w;
+ERROR HY000: Cannot compare types vsql_complex.COMPLEX and vsql_binary_type_test.BVECTOR(2) in =
+DEALLOCATE PREPARE s;
+SELECT id FROM b ORDER BY id;
+id
+1
+SELECT id FROM c ORDER BY id;
+id
+1
+SET @id = NULL, @v = NULL, @w = NULL;
+DROP TABLE b, c;
+UNINSTALL EXTENSION vsql_binary_type_test;

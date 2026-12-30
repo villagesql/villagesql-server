@@ -1,0 +1,89 @@
+INSTALL EXTENSION vsql_binary_type_test;
+# BVECTOR, whose input is its binary form
+CREATE TABLE b (id INT PRIMARY KEY, v BVECTOR(2));
+INSERT INTO b VALUES (1, BVECTOR::from_string('[1,2]'));
+SET @w = (SELECT v FROM b WHERE id = 1);
+# Used directly
+INSERT INTO b VALUES (2, @w);
+# As a parameter
+PREPARE s FROM 'INSERT INTO b VALUES (?, ?)';
+SET @id = 3;
+EXECUTE s USING @id, @w;
+# A variable set from a function result
+SET @w = BVECTOR::from_string('[1,2]');
+SET @id = 4;
+EXECUTE s USING @id, @w;
+DEALLOCATE PREPARE s;
+SELECT id, BVECTOR::to_string(v) FROM b ORDER BY id;
+id	BVECTOR::to_string(v)
+1	[1,2]
+2	[1,2]
+3	[1,2]
+4	[1,2]
+# COMPLEX, whose input is text
+CREATE TABLE c (id INT PRIMARY KEY, v COMPLEX);
+INSERT INTO c VALUES (1, '(1,2)');
+SET @v = (SELECT v FROM c WHERE id = 1);
+# Used directly
+INSERT INTO c VALUES (2, @v);
+SELECT id FROM c WHERE v = @v ORDER BY id;
+id
+1
+2
+# As a parameter
+PREPARE s FROM 'INSERT INTO c VALUES (?, ?)';
+SET @id = 3;
+EXECUTE s USING @id, @v;
+# A variable set from a function result
+SET @v = vsql_complex.complex_add('(1,1)', '(0,1)');
+SET @id = 4;
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+SELECT id, v FROM c ORDER BY id;
+id	v
+1	(1,2)
+2	(1,2)
+3	(1,2)
+4	(1,2)
+PREPARE s FROM 'SELECT id FROM c WHERE v = ? ORDER BY id';
+EXECUTE s USING @v;
+id
+1
+2
+3
+4
+DEALLOCATE PREPARE s;
+# A function argument
+SELECT vsql_complex.complex_add(@v, '(0,1)');
+vsql_complex.complex_add(@v, '(0,1)')
+(1,3)
+PREPARE s FROM 'SELECT vsql_complex.complex_add(?, ''(0,1)'')';
+EXECUTE s USING @v;
+vsql_complex.complex_add(?, '(0,1)')
+(1,3)
+EXECUTE s USING @v;
+vsql_complex.complex_add(?, '(0,1)')
+(1,3)
+DEALLOCATE PREPARE s;
+# In a stored procedure, called twice
+CREATE PROCEDURE p()
+BEGIN
+PREPARE s FROM 'INSERT INTO c VALUES (?, ?)';
+SET @id = (SELECT MAX(id) + 1 FROM c);
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+END|
+CALL p();
+CALL p();
+DROP PROCEDURE p;
+SELECT id, v FROM c ORDER BY id;
+id	v
+1	(1,2)
+2	(1,2)
+3	(1,2)
+4	(1,2)
+5	(1,2)
+6	(1,2)
+SET @id = NULL, @v = NULL, @w = NULL;
+DROP TABLE b, c;
+UNINSTALL EXTENSION vsql_binary_type_test;

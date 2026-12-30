@@ -3879,7 +3879,7 @@ bool Item_param::do_itemize(Parse_context *pc, Item **res) {
   return false;
 }
 
-bool Item_param::fix_fields(THD *, Item **) {
+bool Item_param::fix_fields(THD *thd, Item **) {
   assert(!fixed);
   if (param_state() == NO_VALUE) {
     // Parameter has no value, set data type from context
@@ -3924,6 +3924,8 @@ bool Item_param::fix_fields(THD *, Item **) {
     default:
       assert(false);
   }
+  // VillageSQL: a value of a custom type gives the parameter that type.
+  if (villagesql::SetParamTypeFromValue(thd, this)) return true;
   // Do not set result type until having a valid type type (i.e. keep original)
   if (data_type() != MYSQL_TYPE_INVALID)
     m_result_type = type_to_result(data_type());
@@ -4023,6 +4025,9 @@ void Item_param::sync_clones() {
     c->m_unsigned_actual = m_unsigned_actual;
     c->m_collation_source = m_collation_source;
     c->m_collation_actual = m_collation_actual;
+    // VillageSQL: the custom type of the value and where the type came from.
+    c->m_value_type_context = m_value_type_context;
+    c->m_type_from_value = m_type_from_value;
     // Class-type members:
     c->decimal_value = decimal_value;
     /*
@@ -4274,6 +4279,9 @@ bool Item_param::set_from_user_var(THD *thd [[maybe_unused]],
         break;
       case STRING_RESULT:
         if (set_str(entry->ptr(), entry->length())) return true;
+        // VillageSQL: keep the custom type of the variable's value.
+        if (villagesql::SetParamValueType(thd, this, entry->type_context()))
+          return true;
         break;
       case DECIMAL_RESULT: {
         const my_decimal *ent_value = (const my_decimal *)entry->ptr();
@@ -4312,6 +4320,8 @@ void Item_param::reset() {
   m_data_type_actual = MYSQL_TYPE_INVALID;
   null_value = false;
   villagesql::MaybeClearOutParamTypeContext(this);
+  // VillageSQL: the next value has its own custom type, if any.
+  m_value_type_context = nullptr;
 }
 
 type_conversion_status Item_param::save_in_field_inner(Field *field,
@@ -4543,6 +4553,9 @@ void Item_param::copy_param_actual_type(Item_param *from) {
   m_collation_source = from->m_collation_source;
   m_collation_actual = from->m_collation_actual;
   m_param_state = from->m_param_state;
+  // VillageSQL: the custom type of the value, which fix_fields() gives to the
+  // parameter.
+  m_value_type_context = from->m_value_type_context;
   /*
     In a repreparation, steps are:
     - parse, create new Item_param
@@ -4623,8 +4636,11 @@ const String *Item_param::query_val_str(const THD *thd, String *str) const {
     case STRING_VALUE:
     case LONG_DATA_VALUE: {
       str->length(0);
-      if (append_query_string(thd, thd->variables.character_set_client,
-                              &str_value, str))
+      // VillageSQL: a value of a custom type in the form its type reads.
+      String decoded;
+      if (append_query_string(
+              thd, thd->variables.character_set_client,
+              villagesql::ParamValueForQuery(this, str_value, &decoded), str))
         return nullptr;
       break;
     }
@@ -4994,6 +5010,8 @@ void Item_param::set_param_type_and_swap_value(Item_param *src) {
   m_unsigned_actual = src->m_unsigned_actual;
   m_collation_source = src->m_collation_source;
   m_collation_actual = src->m_collation_actual;
+  // VillageSQL: the custom type of the value.
+  m_value_type_context = src->m_value_type_context;
 
   null_value = src->null_value;
   assert(m_param_state == src->m_param_state);

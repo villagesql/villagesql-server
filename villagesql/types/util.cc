@@ -1764,12 +1764,19 @@ type_conversion_status EncodeAndStoreBinaryFormToCustomField(
 type_conversion_status ParamEncodeAndStoreCustomField(const Item_param *param,
                                                       const String &str_value,
                                                       Field *field) {
+  // Storing checked that the value's type is the field's, see
+  // CanStoreInCustomField.
+  if (param->value_type_context() != nullptr) {
+    return field->store(str_value.ptr(), str_value.length(), &my_charset_bin);
+  }
   return EncodeAndStoreToCustomField(ParamValueInItsCharset(param, str_value),
                                      ValueForm::kText, field);
 }
 
-String *EncodeStringForCustomParam(Item_param *param, const String &str_value,
+String *EncodeStringForCustomParam(Item_param *param, String &str_value,
                                    bool &null_value) {
+  // The parameter has the value's type, see ParamTypeDiffersFromValue.
+  if (param->value_type_context() != nullptr) return &str_value;
   const String value = ParamValueInItsCharset(param, str_value);
   EncodeStatus status = EncodeStatus::kBadValue;
   String converted;
@@ -1794,8 +1801,25 @@ String *EncodeStringForCustomParam(Item_param *param, const String &str_value,
   return encoded;
 }
 
+// Takes a reference to tc's type that lasts until thd->mem_root is cleared.
+// Returns nullptr, with an error raised, if the type is not available.
+static const TypeContext *HoldTypeContext(THD *thd, const TypeContext &tc) {
+  auto &vclient = VictionaryClient::instance();
+  auto guard = vclient.get_read_guard();
+  const TypeContext *held =
+      guard.type_contexts().acquire(tc.key(), *thd->mem_root);
+  if (held == nullptr && !thd->is_error()) {
+    villagesql_error("Type '%s' is not available", MYF(0),
+                     tc.qualified_name().c_str());
+  }
+  return held;
+}
+
 bool MaybeSetOutParamCustomType(THD *thd, Item_param *param, Item *proc_var,
                                 const CHARSET_INFO *text_cs) {
+  // The value replaces the one EXECUTE gave, and is in its type's primary
+  // form, not encoded.
+  param->set_value_type_context(nullptr);
   const TypeContext *tc = proc_var->get_type_context();
   if (tc == nullptr) return false;
 
@@ -1811,17 +1835,8 @@ bool MaybeSetOutParamCustomType(THD *thd, Item_param *param, Item *proc_var,
 
   // The procedure's own reference to the type ends with the procedure, so
   // take one that lasts until the end of the statement.
-  auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_read_guard();
-  const TypeContext *held =
-      guard.type_contexts().acquire(tc->key(), *thd->mem_root);
-  if (held == nullptr) {
-    if (!thd->is_error()) {
-      villagesql_error("Type '%s' is not available", MYF(0),
-                       tc->qualified_name().c_str());
-    }
-    return true;
-  }
+  const TypeContext *held = HoldTypeContext(thd, *tc);
+  if (held == nullptr) return true;
   param->set_type_context(held);
   return false;
 }
@@ -1830,6 +1845,48 @@ void MaybeClearOutParamTypeContext(Item_param *param) {
   // Only a CALL's OUT or INOUT `?` has the info, and its type comes only from
   // MaybeSetOutParamCustomType.
   if (param->get_out_param_info() != nullptr) param->set_type_context(nullptr);
+}
+
+bool SetParamValueType(THD *thd, Item_param *param, const TypeContext *tc) {
+  if (tc == nullptr) {
+    param->set_value_type_context(nullptr);
+    return false;
+  }
+  // The variable's reference to the type ends when the variable changes, so
+  // take one that lasts until the end of the statement.
+  const TypeContext *held = HoldTypeContext(thd, *tc);
+  if (held == nullptr) return true;
+  param->set_value_type_context(held);
+  return false;
+}
+
+bool SetParamTypeFromValue(THD *thd, Item_param *param) {
+  const TypeContext *tc = param->value_type_context();
+  if (tc == nullptr) return false;
+  // Resolution runs on the prepared statement's MEM_ROOT, so the reference
+  // lasts as long as the resolved statement.
+  const TypeContext *held = HoldTypeContext(thd, *tc);
+  if (held == nullptr) return true;
+  SetItemCustomType(param, held);
+  param->set_type_from_value();
+  return false;
+}
+
+bool ParamTypeDiffersFromValue(const Item_param *param) {
+  const TypeContext *value_tc = param->value_type_context();
+  if (value_tc == nullptr) return param->is_type_from_value();
+  const TypeContext *tc = param->get_type_context();
+  return tc == nullptr || !tc->is_assignable_with(*value_tc);
+}
+
+const String *ParamValueForQuery(const Item_param *param, const String &value,
+                                 String *buffer) {
+  const TypeContext *tc = param->value_type_context();
+  if (tc == nullptr) return &value;
+  // A value that does not decode is written as it is: the statement that
+  // stored it reports the error.
+  if (DecodeStringUncached(*tc, value, buffer)) return &value;
+  return buffer;
 }
 
 type_conversion_status StoreCustomFieldIntrinsicDefault(Field *field) {

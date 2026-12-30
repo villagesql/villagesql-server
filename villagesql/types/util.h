@@ -577,21 +577,49 @@ extern type_conversion_status EncodeAndStoreBinaryFormToCustomField(
     const String &value, Field *field);
 
 // Encode and store a string value into a custom type field during EXECUTE,
-// reading the parameter's bytes in the charset they arrived in. Returns
-// appropriate type_conversion_status for the result.
+// reading the parameter's bytes in the charset they arrived in. A value that
+// is already encoded for the type (see SetParamValueType) is stored as it is.
+// Returns appropriate type_conversion_status for the result.
 extern type_conversion_status ParamEncodeAndStoreCustomField(
     const Item_param *param, const String &str_value, Field *field);
 
 // Encode a string value for a custom type parameter, reporting errors
 // appropriately. The TypeContext and item name are taken from the parameter
-// itself. Returns encoded String* on success, nullptr on error (with error
-// reported). Sets null_value to true on error.
-extern String *EncodeStringForCustomParam(Item_param *param,
-                                          const String &str_value,
+// itself. A value that is already encoded for the type (see
+// SetParamValueType) is returned as it is. Returns encoded String* on success,
+// nullptr on error (with error reported). Sets null_value to true on error.
+extern String *EncodeStringForCustomParam(Item_param *param, String &str_value,
                                           bool &null_value);
+
+// Called when EXECUTE gives a `?` the string value of a user variable. A
+// variable that holds a value of a custom type gives the value its type: the
+// value is then already encoded for the type. tc is the variable's type, or
+// nullptr. The `?` keeps the type until its statement ends. Returns true on
+// error.
+extern bool SetParamValueType(THD *thd, Item_param *param,
+                              const TypeContext *tc);
+
+// Called when a `?` that has a value is resolved, at a repreparation. A value
+// of a custom type gives the `?` that type, for as long as the prepared
+// statement keeps its resolution. Returns true on error.
+extern bool SetParamTypeFromValue(THD *thd, Item_param *param);
+
+// Called before EXECUTE runs a prepared statement. Returns true when the
+// custom type of a `?`'s value is not the type the `?` was resolved with, or
+// the `?` took its type from an earlier value and this value has none. The
+// statement is then reprepared, so the `?` has the type of its value.
+extern bool ParamTypeDiffersFromValue(const Item_param *param);
+
+// The value of a `?` as EXECUTE writes it in the statement it logs. A value
+// of a custom type is written in the form its type reads, so the logged
+// statement gives the same value. Any other value is written as it is.
+// buffer holds the written form if it is not the value.
+extern const String *ParamValueForQuery(const Item_param *param,
+                                        const String &value, String *buffer);
 
 // Called when a procedure hands an OUT or INOUT parameter back through a `?`.
 // If the procedure's variable has a custom type, the `?` gets that type too.
+// The value is not encoded, whatever value EXECUTE gave the `?`.
 //   thd      - the session; the `?` keeps the type until its statement ends.
 //   param    - the `?`.
 //   proc_var - the procedure's variable.
