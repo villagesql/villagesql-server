@@ -1385,27 +1385,23 @@ inline VictionaryWriteGuard VictionaryClient::get_write_guard_alone() {
 // and the UNINSTALL marks the extension before it reads the use counts. The
 // UNINSTALL sets the mark, and the lookup checks it, under one mutex. So
 // either the UNINSTALL counts the reference and refuses, or the lookup sees
-// the mark, drops the reference and waits for the UNINSTALL to end before it
-// looks again.
+// the mark, drops the reference and finds nothing. The lookup checks the mark
+// under its read guard, and the UNINSTALL waits for that guard before it
+// unloads the extension and removes the mark, so the mark is still there.
 class ExtensionClosing {
  public:
-  explicit ExtensionClosing(std::string extension_name);
+  explicit ExtensionClosing(const std::string &extension_name);
   ~ExtensionClosing();
 
   ExtensionClosing(const ExtensionClosing &) = delete;
   ExtensionClosing &operator=(const ExtensionClosing &) = delete;
 
  private:
-  std::string m_extension_name;
+  std::string m_canonical_name;
 };
 
 // Returns true if an UNINSTALL EXTENSION has marked extension_name closing.
 bool IsExtensionClosing(const std::string &extension_name);
-
-// If extension_name is closing, waits until it is not, at most
-// lock_wait_timeout seconds. Returns true with an error set if the wait timed
-// out or the statement was killed.
-bool WaitWhileExtensionClosing(const std::string &extension_name);
 
 // Ties a reference to context to cleanup_scope, as SystemTableMap::acquire()
 // does. Returns the context, or nullptr if it is null or on error.
@@ -1429,10 +1425,9 @@ const Context *AcquireForScope(std::shared_ptr<const Context> context,
 // Takes a reference to an entry that a statement uses after its read guard
 // ends, and ties it to cleanup_scope. lookup(guard, found) runs under a read
 // guard of its own, sets found to the entry or leaves it null, and returns
-// true on error. If the entry's extension is closing, drops the reference,
-// waits for the UNINSTALL to end and looks again: an entry of an extension
-// that is being uninstalled is either counted by the UNINSTALL or not handed
-// out.
+// true on error. If the entry's extension is closing, drops the reference
+// and reports the entry not found: an entry of an extension that is being
+// uninstalled is either counted by the UNINSTALL or not handed out.
 //
 // Must not be called while the thread holds a read guard: the UNINSTALL
 // waits for the readers of older snapshots before it ends.
@@ -1443,28 +1438,23 @@ template <class Entry, class Lookup>
 bool Acquire(Lookup lookup, MEM_ROOT &cleanup_scope, const Entry *&result) {
   VictionaryClient &victionary = VictionaryClient::instance();
   result = nullptr;
-  for (;;) {
-    std::shared_ptr<const Entry> found;
-    {
-      auto guard = victionary.get_read_guard();
-      if (lookup(guard, found)) return true;
-    }
+  std::shared_ptr<const Entry> found;
+  {
+    // The check is made under the read guard: the UNINSTALL waits for this
+    // guard before it unloads the extension and clears the mark.
+    auto guard = victionary.get_read_guard();
+    if (lookup(guard, found)) return true;
     if (found == nullptr) return false;
-
-    DEBUG_SYNC_C("victionary_acquire_before_closing_check");
-    const std::string extension_name = found->extension_name();
-    if (!IsExtensionClosing(extension_name)) {
-      result = AcquireForScope(std::move(found), cleanup_scope);
-      if (result != nullptr) return false;
-      THD *thd = current_thd;
-      if (thd == nullptr || !thd->is_error())
-        my_error(ER_OUT_OF_RESOURCES, MYF(0));
-      return true;
-    }
-
-    found = nullptr;
-    if (WaitWhileExtensionClosing(extension_name)) return true;
+    if (IsExtensionClosing(found->extension_name())) return false;
   }
+  result = AcquireForScope(std::move(found), cleanup_scope);
+  if (result != nullptr) {
+    DEBUG_SYNC_C("victionary_acquire_after_reference");
+    return false;
+  }
+  THD *thd = current_thd;
+  if (thd == nullptr || !thd->is_error()) my_error(ER_OUT_OF_RESOURCES, MYF(0));
+  return true;
 }
 
 // ===== Helper functions =====

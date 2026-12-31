@@ -49,6 +49,7 @@
 #include "sql_string.h"
 #include "villagesql/include/error.h"
 #include "villagesql/schema/descriptor/extension_descriptor.h"
+#include "villagesql/schema/identifier_names.h"
 #include "villagesql/schema/schema_manager.h"
 #include "villagesql/schema/systable/extensions.h"
 #include "villagesql/schema/victionary_client.h"
@@ -799,17 +800,23 @@ bool remove_extension_from_victionary(
     return true;
   }
 
-  // From here on, a lookup of the extension's functions or types waits for
-  // this UNINSTALL to end, or has already taken the reference that the checks
-  // below count.
+  // From here on, a lookup of the extension's functions or types finds
+  // nothing, or has already taken the reference that the checks below count.
   closing.emplace(extension_name);
+
+  // The entries carry the extension's name as it was installed, and the
+  // statement may spell it in another case.
+  const std::string canonical_name = canonical_extension_name(extension_name);
+  auto of_extension = [&](const std::string &name) {
+    return canonical_extension_name(name) == canonical_name;
+  };
 
   // Check for active references to VDFs, TypeContexts, TypeDescriptors, and
   // IndexContexts. A use_count > 1 means something other than Victionary holds
   // a reference (e.g., an executing query).
   const auto &all_funcs = guard.funcs().get_all_committed();
   for (const auto *func : all_funcs) {
-    if (func->extension_name() == extension_name &&
+    if (of_extension(func->extension_name()) &&
         func->extension_version() == ext_entry->extension_version) {
       long use_count = guard.funcs().get_use_count(func->key().str());
       if (use_count > 1) {
@@ -824,7 +831,7 @@ bool remove_extension_from_victionary(
 
   const auto &all_type_contexts = guard.type_contexts().get_all_committed();
   for (const auto *type_context : all_type_contexts) {
-    if (type_context->extension_name() == extension_name &&
+    if (of_extension(type_context->extension_name()) &&
         type_context->extension_version() == ext_entry->extension_version) {
       long use_count =
           guard.type_contexts().get_use_count(type_context->key().str());
@@ -839,7 +846,7 @@ bool remove_extension_from_victionary(
 
   const auto &all_type_descs = guard.type_descriptors().get_all_committed();
   for (const auto *type_desc : all_type_descs) {
-    if (type_desc->extension_name() == extension_name &&
+    if (of_extension(type_desc->extension_name()) &&
         type_desc->extension_version() == ext_entry->extension_version) {
       long use_count =
           guard.type_descriptors().get_use_count(type_desc->key().str());
@@ -854,7 +861,7 @@ bool remove_extension_from_victionary(
 
   const auto &all_index_contexts = guard.index_contexts().get_all_committed();
   for (const auto *index_context : all_index_contexts) {
-    if (index_context->extension_name() == extension_name &&
+    if (of_extension(index_context->extension_name()) &&
         index_context->extension_version() == ext_entry->extension_version) {
       long use_count =
           guard.index_contexts().get_use_count(index_context->key().str());
@@ -873,7 +880,7 @@ bool remove_extension_from_victionary(
   // since TypeContext holds a raw pointer to TypeDescriptor, but under the
   // lock, it doesn't really matter)
   for (const auto *type_context : all_type_contexts) {
-    if (type_context->extension_name() == extension_name &&
+    if (of_extension(type_context->extension_name()) &&
         type_context->extension_version() == ext_entry->extension_version) {
       guard.type_contexts().MarkForDeletion(*thd, type_context->key());
     }
@@ -881,7 +888,7 @@ bool remove_extension_from_victionary(
 
   // Delete TypeDescriptors for this extension
   for (const auto *type_desc : all_type_descs) {
-    if (type_desc->extension_name() == extension_name &&
+    if (of_extension(type_desc->extension_name()) &&
         type_desc->extension_version() == ext_entry->extension_version) {
       guard.type_descriptors().MarkForDeletion(*thd, type_desc->key());
     }
@@ -889,7 +896,7 @@ bool remove_extension_from_victionary(
 
   // Delete IndexContexts for this extension
   for (const auto *index_context : all_index_contexts) {
-    if (index_context->extension_name() == extension_name &&
+    if (of_extension(index_context->extension_name()) &&
         index_context->extension_version() == ext_entry->extension_version) {
       guard.index_contexts().MarkForDeletion(*thd, index_context->key());
     }
@@ -899,7 +906,7 @@ bool remove_extension_from_victionary(
   const auto &all_index_profiles =
       guard.index_profile_descriptors().get_all_committed();
   for (const auto *prof : all_index_profiles) {
-    if (prof->extension_name() == extension_name &&
+    if (of_extension(prof->extension_name()) &&
         prof->extension_version() == ext_entry->extension_version) {
       guard.index_profile_descriptors().MarkForDeletion(*thd, prof->key());
     }
@@ -909,7 +916,7 @@ bool remove_extension_from_victionary(
   const auto &all_index_types =
       guard.index_type_descriptors().get_all_committed();
   for (const auto *index_type : all_index_types) {
-    if (index_type->extension_name() == extension_name &&
+    if (of_extension(index_type->extension_name()) &&
         index_type->extension_version() == ext_entry->extension_version) {
       guard.index_type_descriptors().MarkForDeletion(*thd, index_type->key());
     }
@@ -917,7 +924,7 @@ bool remove_extension_from_victionary(
 
   // Delete VDFs for this extension
   for (const auto *func : all_funcs) {
-    if (func->extension_name() == extension_name &&
+    if (of_extension(func->extension_name()) &&
         func->extension_version() == ext_entry->extension_version) {
       guard.funcs().MarkForDeletion(*thd, func->key());
     }
@@ -1000,8 +1007,8 @@ bool Sql_cmd_uninstall_extension::execute(THD *thd) {
   // .so must stay loaded.
 
   std::optional<villagesql::veb::ExtensionRegistration> to_unregister;
-  // Lookups of the extension's functions and types wait while this holds a
-  // value: until the UNINSTALL has unloaded the extension, or failed.
+  // Lookups of the extension's functions and types find nothing while this
+  // holds a value: until the UNINSTALL has unloaded the extension, or failed.
   std::optional<villagesql::ExtensionClosing> closing;
   // Phase 1: Do all lookups and mark operations while holding lock
   if (villagesql::remove_extension_from_victionary(

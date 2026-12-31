@@ -1,16 +1,16 @@
 # UNINSTALL EXTENSION marks the extension's TypeContexts for deletion and then
 # writes the system tables and commits. A statement that parses one of the
-# extension's types in between creates a new TypeContext that UNINSTALL did not
-# mark. It stays in the victionary after the commit and points at the freed
-# TypeDescriptor. Once the extension is installed again, parsing the type finds
-# that TypeContext and reads the freed descriptor.
+# extension's types in between must not create a TypeContext that UNINSTALL
+# did not mark: it would stay in the victionary after the commit and point at
+# the freed TypeDescriptor, and once the extension is installed again,
+# parsing the type would find it and read the freed descriptor.
 #
 # The uninstall_extension_before_commit sync point parks UNINSTALL after it
 # marks its entries and writes the system tables. The CREATE PROCEDURE parses
-# DECLARE v COMPLEX, which creates the TypeContext, and then fails because the
-# procedure exists, so it leaves nothing behind.
+# DECLARE v COMPLEX and finds no type.
 #
-# Expected: after INSTALL, statements that use COMPLEX work.
+# Expected: the CREATE PROCEDURE fails to parse, and after INSTALL,
+# statements that use COMPLEX work.
 
 --source include/have_debug.inc
 --source include/have_debug_sync.inc
@@ -26,7 +26,7 @@ SET DEBUG_SYNC = 'uninstall_extension_before_commit SIGNAL checked WAIT_FOR go';
 connection default;
 SET DEBUG_SYNC = 'now WAIT_FOR checked';
 delimiter |;
---error ER_SP_ALREADY_EXISTS
+--error ER_PARSE_ERROR
 CREATE PROCEDURE p_decl() BEGIN DECLARE v COMPLEX; SET v = '(1,2)'; END|
 delimiter ;|
 SET DEBUG_SYNC = 'now SIGNAL go';

@@ -1,17 +1,16 @@
 # A statement that calls an extension's function looks the function up while
 # it is parsed. An UNINSTALL EXTENSION past its in-use checks marks the
-# extension closing, and a lookup that finds it closing waits for the
-# UNINSTALL to end: it then finds no function if the UNINSTALL committed, and
-# the function if it rolled back. A function found before the UNINSTALL
-# commits would point into the extension's library, which the UNINSTALL
-# unloads once it commits.
+# extension closing, and a lookup that finds it closing finds no function,
+# whether the UNINSTALL then commits or fails. A function found before the
+# UNINSTALL commits would point into the extension's library, which the
+# UNINSTALL unloads once it commits.
 #
 # Covers a qualified call (vsql_simple.rot13), an unqualified one (rot13), an
-# UNINSTALL that fails after its checks, and a lookup that took the function
-# before the checks, which makes the UNINSTALL refuse. The
+# UNINSTALL that fails after its checks, an UNINSTALL that spells the
+# extension's name in upper case, and a lookup that took the function before
+# the checks, which makes the UNINSTALL refuse. The
 # uninstall_after_victionary_checks sync point parks UNINSTALL after its
-# in-use checks. The waits are found by connection id: the processlist shows
-# a statement's text only once it is parsed.
+# in-use checks.
 
 --source include/have_debug.inc
 --source include/have_debug_sync.inc
@@ -25,41 +24,9 @@ SELECT vsql_simple.rot13('abc') AS r;
 
 connect (con_uninstall,localhost,root,,test);
 connect (con_call,localhost,root,,test);
-let $call_id = `SELECT CONNECTION_ID()`;
 
 --echo #
---echo # Qualified call
---echo #
-connection con_uninstall;
-SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
---send UNINSTALL EXTENSION vsql_simple
-
-connection default;
-SET DEBUG_SYNC = 'now WAIT_FOR checked';
-
-connection con_call;
---send SELECT vsql_simple.rot13('abc') AS r
-
-connection default;
-let $wait_condition =
-  SELECT COUNT(*) = 1 FROM information_schema.processlist
-  WHERE state = 'Waiting for extension uninstall' AND id = $call_id;
---source include/wait_condition.inc
-SET DEBUG_SYNC = 'now SIGNAL go';
-
-connection con_uninstall;
---reap
-
-connection con_call;
---error ER_SP_DOES_NOT_EXIST
---reap
-
-connection default;
-SET DEBUG_SYNC = 'RESET';
-INSTALL EXTENSION vsql_simple;
-
---echo #
---echo # Unqualified call
+--echo # UNINSTALL commits: qualified and unqualified calls find no function
 --echo #
 connection con_uninstall;
 SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
@@ -69,20 +36,15 @@ connection default;
 SET DEBUG_SYNC = 'now WAIT_FOR checked';
 
 connection con_call;
---send SELECT rot13('abc') AS r
+--error ER_SP_DOES_NOT_EXIST
+SELECT vsql_simple.rot13('abc') AS r;
+--error ER_SP_DOES_NOT_EXIST
+SELECT rot13('abc') AS r;
 
 connection default;
-let $wait_condition =
-  SELECT COUNT(*) = 1 FROM information_schema.processlist
-  WHERE state = 'Waiting for extension uninstall' AND id = $call_id;
---source include/wait_condition.inc
 SET DEBUG_SYNC = 'now SIGNAL go';
 
 connection con_uninstall;
---reap
-
-connection con_call;
---error ER_SP_DOES_NOT_EXIST
 --reap
 
 connection default;
@@ -92,7 +54,8 @@ SET DEBUG_SYNC = 'RESET';
 INSTALL EXTENSION vsql_simple;
 
 --echo #
---echo # UNINSTALL fails after its checks: the waiting call goes on
+--echo # UNINSTALL fails after its checks: calls during it find no function,
+--echo # calls after it find the function
 --echo #
 connection con_uninstall;
 SET SESSION DEBUG = '+d,uninstall_fail_write';
@@ -103,13 +66,10 @@ connection default;
 SET DEBUG_SYNC = 'now WAIT_FOR checked';
 
 connection con_call;
---send SELECT vsql_simple.rot13('abc') AS r, rot13('xyz') AS u
+--error ER_SP_DOES_NOT_EXIST
+SELECT vsql_simple.rot13('abc') AS r;
 
 connection default;
-let $wait_condition =
-  SELECT COUNT(*) = 1 FROM information_schema.processlist
-  WHERE state = 'Waiting for extension uninstall' AND id = $call_id;
---source include/wait_condition.inc
 SET DEBUG_SYNC = 'now SIGNAL go';
 
 connection con_uninstall;
@@ -118,17 +78,59 @@ connection con_uninstall;
 SET SESSION DEBUG = '-d,uninstall_fail_write';
 
 connection con_call;
---reap
+# Not prepared: an open prepared statement keeps the function in use.
+--disable_ps_protocol
+SELECT vsql_simple.rot13('abc') AS r, rot13('xyz') AS u;
+--enable_ps_protocol
 
 connection default;
 SET DEBUG_SYNC = 'RESET';
+
+--echo #
+--echo # UNINSTALL in upper case marks the extension closing
+--echo #
+connection con_uninstall;
+SET SESSION DEBUG = '+d,uninstall_fail_write';
+SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
+--send UNINSTALL EXTENSION VSQL_SIMPLE
+
+connection default;
+SET DEBUG_SYNC = 'now WAIT_FOR checked';
+
+connection con_call;
+--error ER_SP_DOES_NOT_EXIST
+SELECT vsql_simple.rot13('abc') AS r;
+
+connection default;
+SET DEBUG_SYNC = 'now SIGNAL go';
+
+connection con_uninstall;
+--error ER_VILLAGESQL_GENERIC_ERROR
+--reap
+SET SESSION DEBUG = '-d,uninstall_fail_write';
+
+connection default;
+SET DEBUG_SYNC = 'RESET';
+
+--echo #
+--echo # UNINSTALL in upper case counts a function in use
+--echo #
+connection con_call;
+PREPARE s FROM 'SELECT vsql_simple.rot13(?) AS r';
+
+connection con_uninstall;
+--error ER_VILLAGESQL_GENERIC_ERROR
+UNINSTALL EXTENSION VSQL_SIMPLE;
+
+connection con_call;
+DEALLOCATE PREPARE s;
 
 --echo #
 --echo # A lookup that took the function before the checks makes the UNINSTALL
 --echo # refuse
 --echo #
 connection con_call;
-SET DEBUG_SYNC = 'victionary_acquire_before_closing_check SIGNAL acquired WAIT_FOR resume';
+SET DEBUG_SYNC = 'victionary_acquire_after_reference SIGNAL acquired WAIT_FOR resume';
 --send SELECT vsql_simple.rot13('abc') AS r
 
 connection default;

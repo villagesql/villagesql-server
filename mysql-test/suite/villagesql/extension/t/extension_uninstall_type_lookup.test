@@ -1,8 +1,7 @@
 # A statement that names an extension's custom type looks the type up while
 # it is parsed. An UNINSTALL EXTENSION past its in-use checks marks the
-# extension closing, and a lookup that finds it closing waits for the
-# UNINSTALL to end, as a function lookup does
-# (extension_uninstall_vdf_lookup).
+# extension closing, and a lookup that finds it closing finds no type, as a
+# function lookup does (extension_uninstall_vdf_lookup).
 #
 # A temporary table is not a dependency of the extension and takes no lock
 # on it. One created with a type found before the UNINSTALL commits would
@@ -10,8 +9,7 @@
 #
 # Covers an UNINSTALL that commits, one that fails after its checks, and a
 # lookup that took the type before the checks, which makes the UNINSTALL
-# refuse. The waits are found by connection id: the processlist shows a
-# statement's text only once it is parsed.
+# refuse.
 
 --source include/have_debug.inc
 --source include/have_debug_sync.inc
@@ -20,7 +18,6 @@
 
 connect (con_uninstall,localhost,root,,test);
 connect (con_tmp,localhost,root,,test);
-let $tmp_id = `SELECT CONNECTION_ID()`;
 
 --echo #
 --echo # UNINSTALL commits: the CREATE finds no type
@@ -33,21 +30,16 @@ connection default;
 SET DEBUG_SYNC = 'now WAIT_FOR checked';
 
 connection con_tmp;
---send CREATE TEMPORARY TABLE tt (id INT, c COMPLEX)
+--error ER_PARSE_ERROR
+CREATE TEMPORARY TABLE tt (id INT, c COMPLEX);
 
 connection default;
-let $wait_condition =
-  SELECT COUNT(*) = 1 FROM information_schema.processlist
-  WHERE state = 'Waiting for extension uninstall' AND id = $tmp_id;
---source include/wait_condition.inc
 SET DEBUG_SYNC = 'now SIGNAL go';
 
 connection con_uninstall;
 --reap
 
 connection con_tmp;
---error ER_PARSE_ERROR
---reap
 --error ER_NO_SUCH_TABLE
 SELECT * FROM tt;
 
@@ -58,7 +50,8 @@ SET DEBUG_SYNC = 'RESET';
 INSTALL EXTENSION vsql_complex;
 
 --echo #
---echo # UNINSTALL fails after its checks: the waiting CREATE goes on
+--echo # UNINSTALL fails after its checks: a CREATE during it finds no type,
+--echo # one after it finds the type
 --echo #
 connection con_uninstall;
 SET SESSION DEBUG = '+d,uninstall_fail_write';
@@ -69,13 +62,10 @@ connection default;
 SET DEBUG_SYNC = 'now WAIT_FOR checked';
 
 connection con_tmp;
---send CREATE TEMPORARY TABLE tt (id INT, c COMPLEX)
+--error ER_PARSE_ERROR
+CREATE TEMPORARY TABLE tt (id INT, c COMPLEX);
 
 connection default;
-let $wait_condition =
-  SELECT COUNT(*) = 1 FROM information_schema.processlist
-  WHERE state = 'Waiting for extension uninstall' AND id = $tmp_id;
---source include/wait_condition.inc
 SET DEBUG_SYNC = 'now SIGNAL go';
 
 connection con_uninstall;
@@ -84,7 +74,7 @@ connection con_uninstall;
 SET SESSION DEBUG = '-d,uninstall_fail_write';
 
 connection con_tmp;
---reap
+CREATE TEMPORARY TABLE tt (id INT, c COMPLEX);
 INSERT INTO tt VALUES (1, '(1,2)');
 SELECT id, c FROM tt;
 
@@ -104,7 +94,7 @@ SET DEBUG_SYNC = 'RESET';
 --echo # refuse
 --echo #
 connection con_tmp;
-SET DEBUG_SYNC = 'victionary_acquire_before_closing_check SIGNAL acquired WAIT_FOR resume';
+SET DEBUG_SYNC = 'victionary_acquire_after_reference SIGNAL acquired WAIT_FOR resume';
 --send CREATE TEMPORARY TABLE tt (id INT, c COMPLEX)
 
 connection default;

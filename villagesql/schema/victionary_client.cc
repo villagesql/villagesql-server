@@ -19,7 +19,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -36,6 +35,7 @@
 #include "sql/sql_class.h"
 #include "sql/thd_raii.h"
 #include "villagesql/include/error.h"
+#include "villagesql/schema/identifier_names.h"
 #include "villagesql/schema/schema_manager.h"
 
 namespace villagesql {
@@ -786,70 +786,28 @@ const IndexContext *VictionaryReadGuard::acquire_or_create_index_context(
 
 namespace {
 
-// The extensions that an UNINSTALL EXTENSION has marked closing.
+// The canonical names of the extensions that an UNINSTALL EXTENSION has
+// marked closing.
 std::mutex g_closing_mutex;
-std::condition_variable g_closing_cond;
 std::set<std::string> g_closing;
-
-PSI_stage_info stage_waiting_for_extension_uninstall = {
-    0, "Waiting for extension uninstall", 0, PSI_DOCUMENT_ME};
 
 }  // namespace
 
-ExtensionClosing::ExtensionClosing(std::string extension_name)
-    : m_extension_name(std::move(extension_name)) {
+ExtensionClosing::ExtensionClosing(const std::string &extension_name)
+    : m_canonical_name(canonical_extension_name(extension_name)) {
   const std::lock_guard<std::mutex> lock(g_closing_mutex);
-  g_closing.insert(m_extension_name);
+  g_closing.insert(m_canonical_name);
 }
 
 ExtensionClosing::~ExtensionClosing() {
-  {
-    const std::lock_guard<std::mutex> lock(g_closing_mutex);
-    g_closing.erase(m_extension_name);
-  }
-  g_closing_cond.notify_all();
+  const std::lock_guard<std::mutex> lock(g_closing_mutex);
+  g_closing.erase(m_canonical_name);
 }
 
 bool IsExtensionClosing(const std::string &extension_name) {
+  const std::string canonical_name = canonical_extension_name(extension_name);
   const std::lock_guard<std::mutex> lock(g_closing_mutex);
-  return g_closing.count(extension_name) != 0;
-}
-
-bool WaitWhileExtensionClosing(const std::string &extension_name) {
-  std::unique_lock<std::mutex> lock(g_closing_mutex);
-  if (g_closing.count(extension_name) == 0) return false;
-
-  THD *thd = current_thd;
-  if (thd == nullptr) {
-    g_closing_cond.wait(lock,
-                        [&] { return g_closing.count(extension_name) == 0; });
-    return false;
-  }
-  PSI_stage_info old_stage;
-  thd->enter_stage(&stage_waiting_for_extension_uninstall, &old_stage, __func__,
-                   __FILE__, __LINE__);
-  const auto deadline = std::chrono::steady_clock::now() +
-                        std::chrono::seconds(thd->variables.lock_wait_timeout);
-  bool error = false;
-  // Wakes up now and then to notice a KILL.
-  while (g_closing.count(extension_name) != 0) {
-    if (thd->killed != THD::NOT_KILLED ||
-        std::chrono::steady_clock::now() >= deadline) {
-      error = true;
-      break;
-    }
-    g_closing_cond.wait_for(lock, std::chrono::milliseconds(100));
-  }
-  lock.unlock();
-  thd->enter_stage(&old_stage, nullptr, __func__, __FILE__, __LINE__);
-
-  if (error) {
-    if (thd->killed != THD::NOT_KILLED)
-      thd->send_kill_message();
-    else
-      my_error(ER_LOCK_WAIT_TIMEOUT, MYF(0));
-  }
-  return error;
+  return g_closing.count(canonical_name) != 0;
 }
 
 }  // namespace villagesql

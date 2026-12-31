@@ -1,103 +1,53 @@
-#
-# CREATE FUNCTION with a COMPLEX parameter waits for the UNINSTALL and
-# fails once it commits
-#
-SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
-UNINSTALL EXTENSION vsql_complex;
-SET DEBUG_SYNC = 'now WAIT_FOR checked';
-CREATE FUNCTION f_arg(x COMPLEX) RETURNS INT DETERMINISTIC RETURN 1;
-SET DEBUG_SYNC = 'now SIGNAL go';
-ERROR 42000: Expected a type or a custom type instead of "COMPLEX" near 'COMPLEX) RETURNS INT DETERMINISTIC RETURN 1' at line 1
-SELECT COUNT(*) AS routines FROM INFORMATION_SCHEMA.ROUTINES
-WHERE ROUTINE_SCHEMA = 'test' AND ROUTINE_NAME = 'f_arg';
-routines
-0
-SELECT COUNT(*) AS installed FROM INFORMATION_SCHEMA.EXTENSIONS
-WHERE EXTENSION_NAME = 'vsql_complex';
-installed
-0
-SET DEBUG_SYNC = 'RESET';
-INSTALL EXTENSION vsql_complex;
-#
-# PREPARE of a statement calling vsql_complex VDFs waits for the
-# UNINSTALL and fails once it commits
-#
-SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
-UNINSTALL EXTENSION vsql_complex;
-SET DEBUG_SYNC = 'now WAIT_FOR checked';
-PREPARE s FROM 'SELECT complex_abs(COMPLEX::from_string(''(3,4)'')) AS a';
-SET DEBUG_SYNC = 'now SIGNAL go';
-ERROR HY000: Unknown custom type 'COMPLEX'
-EXECUTE s;
-ERROR HY000: Unknown prepared statement handler (s) given to EXECUTE
-SELECT COUNT(*) AS installed FROM INFORMATION_SCHEMA.EXTENSIONS
-WHERE EXTENSION_NAME = 'vsql_complex';
-installed
-0
-SET DEBUG_SYNC = 'RESET';
-INSTALL EXTENSION vsql_complex;
-#
-# CREATE FUNCTION RETURNS COMPLEX, CREATE PROCEDURE with a COMPLEX
-# variable and a call under LOCK TABLES wait for the UNINSTALL and fail
-# once it commits
-#
 CREATE TABLE t1 (i INT);
 INSERT INTO t1 VALUES (1);
-SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
-UNINSTALL EXTENSION vsql_complex;
-SET DEBUG_SYNC = 'now WAIT_FOR checked';
-CREATE FUNCTION f_ret() RETURNS COMPLEX DETERMINISTIC RETURN '(1,2)';
-CREATE PROCEDURE p_decl() BEGIN DECLARE v COMPLEX; SET v = '(1,2)'; END;
-LOCK TABLES t1 READ;
-SELECT complex_abs(COMPLEX::from_string('(3,4)')) AS a FROM t1;
-SET DEBUG_SYNC = 'now SIGNAL go';
-ERROR 42000: Expected a type or a custom type instead of "COMPLEX" near 'COMPLEX DETERMINISTIC RETURN '(1,2)'' at line 1
-ERROR 42000: Expected a type or a custom type instead of "COMPLEX" near 'COMPLEX; SET v = '(1,2)'; END' at line 1
-ERROR HY000: Unknown custom type 'COMPLEX'
-UNLOCK TABLES;
-SELECT COUNT(*) AS routines FROM INFORMATION_SCHEMA.ROUTINES
-WHERE ROUTINE_SCHEMA = 'test' AND ROUTINE_NAME IN ('f_ret', 'p_decl');
-routines
-0
-SET DEBUG_SYNC = 'RESET';
-INSTALL EXTENSION vsql_complex;
 #
-# An INSTALL of the same version queued behind the UNINSTALL. The
-# waiting CREATE FUNCTION looks again once the UNINSTALL ends, before the
-# INSTALL commits, and fails.
+# UNINSTALL commits: the statements find no type or function
 #
 SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
 UNINSTALL EXTENSION vsql_complex;
 SET DEBUG_SYNC = 'now WAIT_FOR checked';
 CREATE FUNCTION f_arg(x COMPLEX) RETURNS INT DETERMINISTIC RETURN 1;
-SET DEBUG_SYNC = 'install_extension_before_commit SIGNAL installing WAIT_FOR install_go';
-INSTALL EXTENSION vsql_complex;
-SET DEBUG_SYNC = 'now SIGNAL go';
 ERROR 42000: Expected a type or a custom type instead of "COMPLEX" near 'COMPLEX) RETURNS INT DETERMINISTIC RETURN 1' at line 1
-SET DEBUG_SYNC = 'now WAIT_FOR installing';
-SET DEBUG_SYNC = 'now SIGNAL install_go';
+CREATE FUNCTION f_ret() RETURNS COMPLEX DETERMINISTIC RETURN '(1,2)';
+ERROR 42000: Expected a type or a custom type instead of "COMPLEX" near 'COMPLEX DETERMINISTIC RETURN '(1,2)'' at line 1
+CREATE PROCEDURE p_decl() BEGIN DECLARE v COMPLEX; SET v = '(1,2)'; END|
+ERROR 42000: Expected a type or a custom type instead of "COMPLEX" near 'COMPLEX; SET v = '(1,2)'; END' at line 1
+PREPARE s FROM 'SELECT complex_abs(COMPLEX::from_string(''(3,4)'')) AS a';
+ERROR HY000: Type 'COMPLEX' method 'from_string' does not support '::' syntax (not registered with a '::' name)
+EXECUTE s;
+ERROR HY000: Unknown prepared statement handler (s) given to EXECUTE
+LOCK TABLES t1 READ;
+SELECT complex_abs(COMPLEX::from_string('(3,4)')) AS a FROM t1;
+ERROR HY000: Type 'COMPLEX' method 'from_string' does not support '::' syntax (not registered with a '::' name)
+UNLOCK TABLES;
+SET DEBUG_SYNC = 'now SIGNAL go';
 SELECT COUNT(*) AS routines FROM INFORMATION_SCHEMA.ROUTINES
-WHERE ROUTINE_SCHEMA = 'test' AND ROUTINE_NAME = 'f_arg';
+WHERE ROUTINE_SCHEMA = 'test' AND ROUTINE_NAME IN ('f_arg', 'f_ret', 'p_decl');
 routines
 0
 SELECT COUNT(*) AS installed FROM INFORMATION_SCHEMA.EXTENSIONS
 WHERE EXTENSION_NAME = 'vsql_complex';
 installed
-1
+0
 SET DEBUG_SYNC = 'RESET';
+INSTALL EXTENSION vsql_complex;
 #
-# UNINSTALL fails after its checks: the CREATE FUNCTION and the PREPARE
-# that waited for it succeed
+# UNINSTALL fails after its checks: the statements fail during it and
+# work after it
 #
 SET SESSION DEBUG = '+d,uninstall_fail_write';
 SET DEBUG_SYNC = 'uninstall_after_victionary_checks SIGNAL checked WAIT_FOR go';
 UNINSTALL EXTENSION vsql_complex;
 SET DEBUG_SYNC = 'now WAIT_FOR checked';
 CREATE FUNCTION f_arg(x COMPLEX) RETURNS INT DETERMINISTIC RETURN 1;
+ERROR 42000: Expected a type or a custom type instead of "COMPLEX" near 'COMPLEX) RETURNS INT DETERMINISTIC RETURN 1' at line 1
 PREPARE s FROM 'SELECT complex_abs(COMPLEX::from_string(''(3,4)'')) AS a';
+ERROR HY000: Type 'COMPLEX' method 'from_string' does not support '::' syntax (not registered with a '::' name)
 SET DEBUG_SYNC = 'now SIGNAL go';
 ERROR HY000: Failed to delete extension 'vsql_complex'
 SET SESSION DEBUG = '-d,uninstall_fail_write';
+CREATE FUNCTION f_arg(x COMPLEX) RETURNS INT DETERMINISTIC RETURN 1;
+PREPARE s FROM 'SELECT complex_abs(COMPLEX::from_string(''(3,4)'')) AS a';
 EXECUTE s;
 a
 5
