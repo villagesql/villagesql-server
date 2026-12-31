@@ -19,8 +19,27 @@ ERROR HY000: Cannot update extension 'update_protocol_test': type 'PTYPE' reject
 DROP PROCEDURE p;
 # Parameters within utf8mb3 do not block it
 CREATE TABLE t (id INT PRIMARY KEY, v PTYPE('len=8,label=漢字'));
-CREATE PROCEDURE p (IN v PTYPE('len=8,label=漢字')) SELECT 1;
+INSERT INTO t VALUES (1, 'hello');
+CREATE PROCEDURE p (IN v PTYPE('len=8,label=漢字')) SELECT v;
 ALTER EXTENSION update_protocol_test VERSION '1.1.0' AT RESTART;
+# restart
+# The column and the procedure load under 1.1.0
+SELECT extension_version, pending_version, pending_last_error
+FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name = 'update_protocol_test';
+EXTENSION_VERSION	PENDING_VERSION	PENDING_LAST_ERROR
+1.1.0	NULL	NULL
+SELECT NEGOTIATED_PROTOCOL FROM INFORMATION_SCHEMA.EXTENSION_REGISTRATION
+WHERE EXTENSION_NAME = 'update_protocol_test';
+NEGOTIATED_PROTOCOL
+6
+SET NAMES utf8mb4;
+SELECT id, v FROM t;
+id	v
+1	hello
+CALL p('world');
+v
+world
 DROP PROCEDURE p;
 DROP TABLE t;
 UNINSTALL EXTENSION update_protocol_test;
