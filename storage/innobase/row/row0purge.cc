@@ -291,8 +291,6 @@ bool row_purge_poss_sec(purge_node_t *node,    /*!< in/out: row purge node */
                         dict_index_t *index,   /*!< in: secondary index */
                         const dtuple_t *entry) /*!< in: secondary index entry */
 {
-  if (villagesql::innodb::Custom_index::purge_check(index, entry)) return true;
-
   bool can_delete;
   mtr_t mtr;
 
