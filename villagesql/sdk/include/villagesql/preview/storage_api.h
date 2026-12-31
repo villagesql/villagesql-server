@@ -177,8 +177,14 @@ class Segment {
   // Size in bytes of each segment header.
   static constexpr uint16_t HEADER_SIZE = VEF_STORAGE_SEGMENT_HEADER_SIZE;
 
+  // Size in bytes of the marker reserved on the root page after the segment
+  // headers. It is owned by the storage engine and must not be overwritten.
+  static constexpr uint16_t MARKER_SIZE = VEF_STORAGE_SEGMENT_MARKER_SIZE;
+
   // Create storage segments within the tablespace, returning the root page
   // reference. The root page contains the header for all segments created.
+  // The creation is DDL logged: segments are freed if the transaction rolls
+  // back or the server crashes before it commits.
   // @param space - Tablespace reference
   // @param num_segments - Number of segments to create
   // @param trx_ref - Transaction reference for DDL logging
@@ -192,7 +198,9 @@ class Segment {
   // exclusively — asserts in debug builds if not.
   static Ref get_header(Page &root_page, size_t seg_no);
 
-  // Drop the storage segments associated with the root page.
+  // Drop the storage segments associated with the root page. The drop is DDL
+  // logged and deferred: pages are freed after the transaction commits, and
+  // not freed if it rolls back.
   // @param space - Tablespace reference
   // @param trx_ref - Transaction reference for DDL logging
   // @param root_page_ref - Root page reference containing segment headers
@@ -251,9 +259,11 @@ class Page {
   // Root Page data format: [DATA] part from above page format (16338 bytes)
   // Extension authors could use multiple segments to store data tracked in the
   // root page. The Segment headers are always placed in the beginning of the
-  // root page and should not be overwritten.
-  // Name:        |N|-seg-1-|-seg-2-| . . . |-seg-N-|-------- DATA----------|
-  // Size(bytes): |1|--10---|--10---| . . . |--10---|--16338 - (1 + 10*N)---|
+  // root page and should not be overwritten. They are followed by an 8 byte
+  // marker reserved for the storage engine, which must not be overwritten
+  // either. Extension DATA starts after the marker.
+  // Name:        |N|-seg-1-| . . . |-seg-N-|marker|------- DATA------------|
+  // Size(bytes): |1|--10---| . . . |--10---|--8---|--16338 - (9 + 10*N)----|
 
   // InnoDB transaction IDs are stored in 6 bytes (48 bits).
   static constexpr size_t TRX_ID_SIZE = 6;

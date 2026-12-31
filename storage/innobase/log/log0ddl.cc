@@ -1,6 +1,7 @@
 /*****************************************************************************
 
 Copyright (c) 2017, 2026, Oracle and/or its affiliates.
+Copyright (c) 2026 VillageSQL Contributors
 
 Portions of this file contain modifications contributed and copyrighted by
 Google, Inc. Those modifications are gratefully acknowledged and are described
@@ -58,6 +59,7 @@ this program; if not, write to the Free Software Foundation, Inc.,
 #include "row0row.h"
 #include "row0sel.h"
 #include "trx0trx.h"
+#include "villagesql/log_ddl.h"
 
 /** Object to handle Log_DDL */
 Log_DDL *log_ddl = nullptr;
@@ -146,6 +148,7 @@ void ddl_log_crash_reset(THD *, SYS_VAR *, void *, const void *save) {
     crash_after_drop_log_counter = 1;
     crash_after_replay_counter = 1;
     crash_post_ddl_apply_step_counter = 1;
+    villagesql::innodb::free_segments_crash_reset();
   }
 }
 
@@ -208,8 +211,7 @@ void DDL_Record::set_new_file_path(const byte *data, ulint len) {
 }
 
 std::ostream &DDL_Record::print(std::ostream &out) const {
-  ut_ad(m_type >= Log_Type::SMALLEST_LOG);
-  ut_ad(m_type <= Log_Type::BIGGEST_LOG);
+  ut_ad(is_valid_type(m_type));
 
   bool printed = false;
 
@@ -239,6 +241,9 @@ std::ostream &DDL_Record::print(std::ostream &out) const {
       break;
     case Log_Type::ALTER_UNENCRYPT_TABLESPACE_LOG:
       out << "ALTER UNENCRYPT TABLESPACE";
+      break;
+    case Log_Type::FREE_SEGMENTS_LOG:
+      out << "FREE SEGMENTS";
       break;
     default:
       ut_d(ut_error);
@@ -388,8 +393,7 @@ void DDL_Log_Table::create_tuple(const DDL_Record &record) {
     dfield_set_data(dfield, buf, s_thread_id_col_len);
   }
 
-  ut_ad(record.get_type() >= Log_Type::SMALLEST_LOG);
-  ut_ad(record.get_type() <= Log_Type::BIGGEST_LOG);
+  ut_ad(is_valid_type(record.get_type()));
   buf = static_cast<byte *>(mem_heap_alloc(m_heap, s_type_col_len));
   mach_write_to_4(buf,
                   static_cast<typename std::underlying_type<Log_Type>::type>(
@@ -838,7 +842,7 @@ Log_DDL::Log_DDL() {
   ut_ad(dict_table_has_autoinc_col(dict_sys->ddl_log));
 }
 
-inline uint64_t Log_DDL::next_id() {
+uint64_t Log_DDL::next_id() {
   uint64_t autoinc;
 
   dict_table_autoinc_lock(dict_sys->ddl_log);
@@ -850,7 +854,7 @@ inline uint64_t Log_DDL::next_id() {
   return (autoinc);
 }
 
-inline bool Log_DDL::skip(const dict_table_t *table, THD *thd) {
+bool Log_DDL::skip(const dict_table_t *table, THD *thd) {
   return (recv_recovery_on || thread_local_ddl_log_replay ||
           (table != nullptr && table->is_temporary()) ||
           thd_is_bootstrap_thread(thd));
@@ -1649,6 +1653,11 @@ dberr_t Log_DDL::replay(DDL_Record &record) {
     case Log_Type::ALTER_ENCRYPT_TABLESPACE_LOG:
     case Log_Type::ALTER_UNENCRYPT_TABLESPACE_LOG:
       err = replay_alter_encrypt_space_log(record);
+      break;
+
+    case Log_Type::FREE_SEGMENTS_LOG:
+      replay_free_segments_log(record.get_space_id(), record.get_page_no(),
+                               record.get_index_id());
       break;
 
     default:
