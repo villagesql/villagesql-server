@@ -362,6 +362,8 @@ typedef uint16_t vef_storage_page_offset_t;
 
 // Layout of a segment root page
 typedef struct {
+  // Input: the interface version the caller was built with. It is not the
+  // version of the root page format.
   uint32_t version;
 
   // Size in bytes of the storage engine owned prefix at the start of the DATA
@@ -389,7 +391,8 @@ typedef struct {
 // @param num_segments - Number of segments to create (1-255)
 // @param trx_ref - Transaction ID for DDL logging
 // @param root_page_num_p - Output: root page number containing segment headers
-// @param info - In/out: layout of the root page. Caller sets the version.
+// @param info - In/out: layout of the root page. The caller sets
+//               info->version, and the other fields are output.
 // @param error_msg - Output: error description on failure
 // @param error_msg_len - length of error message buffer
 // @return VEF_STORAGE_SUCCESS on success, error code on failure
@@ -419,7 +422,8 @@ int vef_storage_segment_drop(vef_storage_space_ref_t space_ref,
 // Get the layout of an existing segment root page, primary or secondary.
 // @param block - Root page block loaded by vef_storage_page_load, latched
 //                shared, shared-exclusive or exclusive
-// @param info - In/out: layout of the root page. Caller sets the version.
+// @param info - In/out: layout of the root page. The caller sets
+//               info->version, and the other fields are output.
 // @param error_msg - Output: error description on failure
 // @param error_msg_len - length of error message buffer
 // @return VEF_STORAGE_SUCCESS on success, VEF_STORAGE_ERROR_INVALID_ARGUMENT if
@@ -437,7 +441,8 @@ int vef_storage_segment_root_info(vef_storage_block_ref_t block,
 // @param segment_header - Segment header on the primary root page, which must
 //                         stay latched during the call
 // @param mtr_ref - Mini-transaction the page was loaded with
-// @param info - In/out: layout of the root page. Caller sets the version.
+// @param info - In/out: layout of the root page. The caller sets
+//               info->version, and the other fields are output.
 // @param error_msg - Output: error description on failure
 // @param error_msg_len - length of error message buffer
 // @return VEF_STORAGE_SUCCESS on success, VEF_STORAGE_ERROR_INVALID_ARGUMENT if

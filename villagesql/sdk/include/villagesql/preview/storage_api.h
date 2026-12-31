@@ -181,7 +181,11 @@ class Segment {
   struct RootInfo {
     // Number of segments whose headers are on the root page.
     uint8_t num_segments = 0;
-    // Absolute page offset where extension data starts on the root page.
+    // Absolute page offset where extension data starts on the root page. It
+    // depends on num_segments, so a secondary root page can have a different
+    // offset from its primary root page. Use the value for the page being
+    // accessed: a smaller offset from another root page can overwrite segment
+    // headers.
     PageOffset data_offset = 0;
   };
 

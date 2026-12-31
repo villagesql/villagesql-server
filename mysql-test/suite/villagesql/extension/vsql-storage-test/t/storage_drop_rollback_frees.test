@@ -1,0 +1,72 @@
+# A DROP TABLE rolled back after the storage engine dropped the table, in a
+# general tablespace.
+#
+# rm_table_no_locks_abort_after_atomic_tables fails the statement after the
+# InnoDB drop, and the DROP is rolled back. The segments of the STORED_INT
+# column must not be freed by the rolled back DROP, and the next DROP must free
+# them once.
+#
+# With innodb_print_ddl_logs the server logs each time it has freed segments.
+#
+# Expected: no free after the rolled back DROP, the table is usable, and the
+# second DROP frees the 3 segments once.
+
+--source include/have_debug.inc
+
+# The error log is not reset between runs or tests sharing this mysqld, so
+# remember the frees already in it.
+--perl
+use strict;
+my $dir = $ENV{MYSQLTEST_VARDIR};
+my $n = 0;
+open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
+while (<$fh>) { $n++ if /InnoDB: Freed \d+ storage segments/; }
+close($fh);
+open(my $sf, ">", "$dir/tmp/segment_frees_seen.txt") or die $!;
+print $sf "$n\n";
+close($sf);
+EOF
+
+SET @old_print_ddl_logs = @@global.innodb_print_ddl_logs;
+SET GLOBAL innodb_print_ddl_logs = ON;
+
+INSTALL EXTENSION vsql_storage_test;
+CREATE TABLESPACE ts1 ADD DATAFILE 'ts1.ibd';
+
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+INSERT INTO t1 VALUES (1, '42'), (2, '-7');
+
+--echo # The DROP is rolled back after the InnoDB drop
+SET SESSION debug = '+d,rm_table_no_locks_abort_after_atomic_tables';
+--error ER_UNKNOWN_ERROR
+DROP TABLE t1;
+SET SESSION debug = '-d,rm_table_no_locks_abort_after_atomic_tables';
+--source include/villagesql/print_segment_frees.inc
+
+--echo # The table is usable
+INSERT INTO t1 VALUES (3, '5');
+UPDATE t1 SET n = '43' WHERE id = 1;
+SELECT id, n FROM t1 ORDER BY id;
+
+--echo # The second DROP frees the segments once
+DROP TABLE t1;
+--source include/villagesql/print_segment_frees.inc
+
+--echo # The same with two rolled back DROPs in a row
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+INSERT INTO t1 VALUES (1, '42');
+SET SESSION debug = '+d,rm_table_no_locks_abort_after_atomic_tables';
+--error ER_UNKNOWN_ERROR
+DROP TABLE t1;
+--error ER_UNKNOWN_ERROR
+DROP TABLE t1;
+SET SESSION debug = '-d,rm_table_no_locks_abort_after_atomic_tables';
+--source include/villagesql/print_segment_frees.inc
+SELECT id, n FROM t1 ORDER BY id;
+DROP TABLE t1;
+--source include/villagesql/print_segment_frees.inc
+
+--remove_file $MYSQLTEST_VARDIR/tmp/segment_frees_seen.txt
+DROP TABLESPACE ts1;
+UNINSTALL EXTENSION vsql_storage_test;
+SET GLOBAL innodb_print_ddl_logs = @old_print_ddl_logs;
