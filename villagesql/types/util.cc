@@ -509,24 +509,21 @@ bool acquire_or_create_type_context(VictionaryReadGuard &guard,
 bool ResolveTypeDescriptor(std::string_view extension_name,
                            std::string_view type_name, MEM_ROOT &mem_root,
                            const TypeDescriptor *&result) {
-  auto &vclient = VictionaryClient::instance();
-  auto guard = vclient.get_read_guard();
-  if (resolve_type_descriptor(guard, extension_name, type_name, result))
-    return true;
-  if (result == nullptr) return false;
-
   // The caller uses the descriptor after the guard ends, so take a
   // reference that UNINSTALL EXTENSION's in-use check sees.
-  const TypeDescriptor *found = result;
-  result = guard.type_descriptors().acquire(found->key(), mem_root);
-  if (result == nullptr) {
-    if (!current_thd->is_error()) {
-      villagesql_error("Failed to acquire type '%s'", MYF(0),
-                       found->qualified_base_name().c_str());
-    }
-    return true;
-  }
-  return false;
+  return Acquire(
+      [&](auto &guard, std::shared_ptr<const TypeDescriptor> &found) {
+        const TypeDescriptor *descriptor = nullptr;
+        if (resolve_type_descriptor(guard, extension_name, type_name,
+                                    descriptor))
+          return true;
+        if (descriptor != nullptr) {
+          found = guard.type_descriptors().acquire_client_managed(
+              descriptor->key());
+        }
+        return false;
+      },
+      mem_root, result);
 }
 
 bool AcquireOrCreateTypeContext(const TypeDescriptor *descriptor,

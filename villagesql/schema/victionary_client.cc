@@ -21,6 +21,8 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <string>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -33,6 +35,7 @@
 #include "sql/sql_class.h"
 #include "sql/thd_raii.h"
 #include "villagesql/include/error.h"
+#include "villagesql/schema/identifier_names.h"
 #include "villagesql/schema/schema_manager.h"
 
 namespace villagesql {
@@ -751,25 +754,6 @@ VictionaryClient::get_or_create_index_context(
                             descriptor);
 }
 
-// Ties a reference to context to cleanup_scope, as SystemTableMap::acquire()
-// does. Returns the context, or nullptr if it is null or on error.
-template <typename Context>
-static const Context *AcquireForScope(std::shared_ptr<const Context> context,
-                                      MEM_ROOT &cleanup_scope) {
-  if (!context) return nullptr;
-
-  // Debug flag to skip reference counting (for testing scenarios where
-  // we want to simulate missing refcount protection)
-  DBUG_EXECUTE_IF("skip_victionary_refcount", return context.get(););
-
-  // Register shared_ptr to release the ref when the MEM_ROOT clears
-  const Context *result = context.get();
-  if (cleanup_scope.register_cleanup(std::move(context))) {
-    return nullptr;
-  }
-  return result;
-}
-
 std::shared_ptr<const TypeContext>
 VictionaryReadGuard::get_or_create_type_context(
     const TypeContextKey &key, const TypeDescriptor *descriptor) {
@@ -798,6 +782,32 @@ const IndexContext *VictionaryReadGuard::acquire_or_create_index_context(
     context = m_client.get_or_create_index_context(key, descriptor);
   }
   return AcquireForScope(std::move(context), cleanup_scope);
+}
+
+namespace {
+
+// The canonical names of the extensions that an UNINSTALL EXTENSION has
+// marked closing.
+std::mutex g_closing_mutex;
+std::set<std::string> g_closing;
+
+}  // namespace
+
+ExtensionClosing::ExtensionClosing(const std::string &extension_name)
+    : m_canonical_name(canonical_extension_name(extension_name)) {
+  const std::lock_guard<std::mutex> lock(g_closing_mutex);
+  g_closing.insert(m_canonical_name);
+}
+
+ExtensionClosing::~ExtensionClosing() {
+  const std::lock_guard<std::mutex> lock(g_closing_mutex);
+  g_closing.erase(m_canonical_name);
+}
+
+bool IsExtensionClosing(const std::string &extension_name) {
+  const std::string canonical_name = canonical_extension_name(extension_name);
+  const std::lock_guard<std::mutex> lock(g_closing_mutex);
+  return g_closing.count(canonical_name) != 0;
 }
 
 }  // namespace villagesql

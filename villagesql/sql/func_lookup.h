@@ -41,7 +41,11 @@ class VictionaryReadView;
 // when cleanup_scope is cleared, ensuring the descriptor remains valid
 // even if the extension is uninstalled during statement execution.
 //
-// Returns: Pointer to FuncDescriptor, or nullptr if not found.
+// A function of an extension that is closing (see ExtensionClosing in
+// victionary_client.h) is not found.
+//
+// Returns: Pointer to FuncDescriptor, or nullptr if not found, or with an
+// error set if taking the reference failed.
 const FuncDescriptor *find_func(std::string_view ext_name,
                                 std::string_view func_name,
                                 MEM_ROOT &cleanup_scope);
@@ -66,6 +70,8 @@ bool func_exists(const VictionaryReadView &view, std::string_view ext_name,
 // Sets *ambiguous_extensions to the names of the providing extensions if
 // multiple found.
 // Returns nullptr if not found or ambiguous.
+// A function of an extension that is closing is not found, as in
+// find_func().
 const FuncDescriptor *find_func_unqualified(
     std::string_view func_name, MEM_ROOT &cleanup_scope,
     std::vector<std::string> *ambiguous_extensions);
