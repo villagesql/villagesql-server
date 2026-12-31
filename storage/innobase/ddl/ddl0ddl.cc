@@ -72,7 +72,8 @@ doc_id_t Fetch_sequence::fetch(const dtuple_t *dtuple) noexcept {
 void Dup::report(const mrec_t *mrec, const ulint *offsets) noexcept {
   ++m_n_dup;
 
-  if (m_n_dup == 1) {
+  // A mapping B-tree record holds column references, not MySQL column values.
+  if (m_n_dup == 1 && !m_index->has_mapping_btree()) {
     auto heap = mem_heap_create(1024, UT_LOCATION_HERE);
     auto dtuple = row_rec_to_index_entry_low(mrec, m_index, offsets, heap);
 
@@ -86,7 +87,8 @@ void Dup::report(const mrec_t *mrec, const ulint *offsets) noexcept {
 void Dup::report(const dfield_t *dfield) noexcept {
   ++m_n_dup;
 
-  if (m_n_dup == 1) {
+  // A mapping B-tree record holds column references, not MySQL column values.
+  if (m_n_dup == 1 && !m_index->has_mapping_btree()) {
     /* Report the first duplicate record, but count all duplicate records. */
     innobase_fields_to_mysql(m_table, m_index, dfield);
   }

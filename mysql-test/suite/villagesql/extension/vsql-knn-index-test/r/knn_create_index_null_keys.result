@@ -1,0 +1,47 @@
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR
+);
+INSERT INTO t VALUES
+(1, '[1,0,0,0]'),
+(2, NULL),
+(3, '[0,1,0,0]'),
+(4, NULL),
+(5, '[2,0,0,0]');
+SET @base = vsql_knn_index_test.kvec_entry_count();
+CREATE INDEX idx_v ON t (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+# Only the 3 non-NULL rows are in the extension.
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+entries
+3
+SELECT COUNT(*) FROM t;
+COUNT(*)
+5
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 10;
+id
+1
+5
+3
+# NULL rows inserted after the build are not indexed either.
+INSERT INTO t VALUES (6, NULL), (7, '[3,0,0,0]');
+SELECT vsql_knn_index_test.kvec_entry_count() - @base AS entries;
+entries
+4
+SELECT id FROM t
+ORDER BY vsql_knn_index_test.kvec_l2_distance(v, '[1,0,0,0]') LIMIT 10;
+id
+1
+5
+3
+7
+# A table of only NULL vectors builds an empty index.
+CREATE TABLE t_null (id INT PRIMARY KEY, v KVECTOR);
+INSERT INTO t_null VALUES (1, NULL), (2, NULL);
+CREATE INDEX idx_v ON t_null (v) USING EXTENDED(vsql_knn_index_test.kvec_l2);
+SELECT COUNT(*) FROM t_null;
+COUNT(*)
+2
+DROP TABLE t, t_null;
+UNINSTALL EXTENSION vsql_knn_index_test;
