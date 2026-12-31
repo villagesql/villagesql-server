@@ -63,7 +63,7 @@ SET DEBUG_SYNC = 'RESET';
 INSTALL EXTENSION vsql_complex;
 #
 # An INSTALL of the same version queued behind the UNINSTALL gets its X
-# lock before the waiting CREATE FUNCTION gets its S lock. The CREATE
+# lock before the waiting CREATE FUNCTION gets its IX lock. The CREATE
 # FUNCTION fails: its type is gone, though one with the same name is
 # installed again.
 #

@@ -12,13 +12,13 @@ SET DEBUG_SYNC='mdl_acquire_lock_wait SIGNAL uninstall_waiting';
 UNINSTALL EXTENSION vsql_complex;
 # Connection default: Wait for UNINSTALL to block on MDL
 SET DEBUG_SYNC='now WAIT_FOR uninstall_waiting';
-# Connection default: Check MDL locks - RENAME holds SHARED, UNINSTALL waits for EXCLUSIVE
+# Connection default: Check MDL locks - RENAME holds INTENTION_EXCLUSIVE, UNINSTALL waits for EXCLUSIVE
 SELECT OBJECT_TYPE, OBJECT_SCHEMA, OBJECT_NAME, LOCK_TYPE, LOCK_STATUS
 FROM performance_schema.metadata_locks
 WHERE OBJECT_TYPE = 'EXTENSION' AND OBJECT_NAME = 'vsql_complex'
 ORDER BY LOCK_STATUS;
 OBJECT_TYPE	OBJECT_SCHEMA	OBJECT_NAME	LOCK_TYPE	LOCK_STATUS
-EXTENSION	NULL	vsql_complex	SHARED	GRANTED
+EXTENSION	NULL	vsql_complex	INTENTION_EXCLUSIVE	GRANTED
 EXTENSION	NULL	vsql_complex	EXCLUSIVE	PENDING
 # Connection default: Signal ALTER TABLE to continue
 SET DEBUG_SYNC= 'now SIGNAL continue_alter';
@@ -55,13 +55,13 @@ SET DEBUG_SYNC='mdl_acquire_lock_wait SIGNAL uninstall_waiting';
 UNINSTALL EXTENSION vsql_complex;
 # Connection default: Wait for UNINSTALL to block on MDL
 SET DEBUG_SYNC='now WAIT_FOR uninstall_waiting';
-# Connection default: Check MDL locks - RENAME holds SHARED, UNINSTALL waits for EXCLUSIVE
+# Connection default: Check MDL locks - RENAME holds INTENTION_EXCLUSIVE, UNINSTALL waits for EXCLUSIVE
 SELECT OBJECT_TYPE, OBJECT_SCHEMA, OBJECT_NAME, LOCK_TYPE, LOCK_STATUS
 FROM performance_schema.metadata_locks
 WHERE OBJECT_TYPE = 'EXTENSION' AND OBJECT_NAME = 'vsql_complex'
 ORDER BY LOCK_STATUS;
 OBJECT_TYPE	OBJECT_SCHEMA	OBJECT_NAME	LOCK_TYPE	LOCK_STATUS
-EXTENSION	NULL	vsql_complex	SHARED	GRANTED
+EXTENSION	NULL	vsql_complex	INTENTION_EXCLUSIVE	GRANTED
 EXTENSION	NULL	vsql_complex	EXCLUSIVE	PENDING
 # Connection default: Signal ALTER TABLE to continue
 SET DEBUG_SYNC= 'now SIGNAL continue_alter';

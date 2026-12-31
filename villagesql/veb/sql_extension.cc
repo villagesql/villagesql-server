@@ -103,16 +103,15 @@ static bool check_extension_admin(THD *thd) {
 //   an extension. This is the lock taken in the install/uninstall path
 //   immediately after acquiring the global read lock and backup lock.
 // - To protect against concurrent uninstall, statements that use an
-//   extension's types or functions acquire an S (shared) MDL lock on the
+//   extension's types or functions acquire an IX MDL lock on the
 //   extension: DDL that adds or removes columns of its types, routine DDL
 //   with parameters of its types, and calls of its functions (see
 //   Metadata_modifier::lock_extensions_shared).
-// - DDL acquires the S lock on extensions after acquiring the table and
+// - DDL acquires the IX lock on extensions after acquiring the table and
 //   other required object locks. This ensures the table is not being altered
 //   while determining the set of extensions that must be locked.
 // - This locking order is deadlock-safe, provided the uninstall command does
 //   not itself execute any DDL on dependent objects.
-// TODO(villagesql-performance): use IX instead of S MDL locks
 bool Sql_cmd_install_extension::execute(THD *thd) {
   // INSTALL EXTENSION and ALTER EXTENSION ... UPDATE VERSION both route
   // through here; a single privilege gate covers both.

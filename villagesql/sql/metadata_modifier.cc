@@ -948,9 +948,11 @@ bool Metadata_modifier::remove_all_indexes(THD *thd [[maybe_unused]],
   return false;
 }
 
-// Adds an S request on the extension ext_name to mdl_requests, once per
+// Adds an IX request on the extension ext_name to mdl_requests, once per
 // extension. Statements that use an extension's types or functions take it,
 // so the X lock of INSTALL, UNINSTALL and ALTER EXTENSION waits for them.
+// IX conflicts with X as S does, but MDL grants it on its fast path; S on a
+// scoped lock always takes the slow path, which serializes the statements.
 static bool add_extension_lock_request(
     THD *thd, const std::string &ext_name,
     std::unordered_set<std::string> &seen_extensions,
@@ -970,7 +972,7 @@ static bool add_extension_lock_request(
   }
 
   MDL_REQUEST_INIT(new_request, MDL_key::EXTENSION, "", normalized_name.c_str(),
-                   MDL_SHARED, MDL_STATEMENT);
+                   MDL_INTENTION_EXCLUSIVE, MDL_STATEMENT);
   mdl_requests.push_front(new_request);
   seen_extensions.insert(canonical_extension_name(ext_name));
   return false;
@@ -1409,7 +1411,7 @@ bool Metadata_modifier::lock_and_apply(THD *thd) {
   // DEBUG_SYNC point for testing MDL synchronization with UNINSTALL EXTENSION
   DEBUG_SYNC_C("metadata_before_extension_lock");
 
-  // 1. Acquire MDL_SHARED locks on all referenced extensions.
+  // 1. Acquire IX locks on all referenced extensions.
   if (lock_extensions_shared(thd)) {
     return true;
   }

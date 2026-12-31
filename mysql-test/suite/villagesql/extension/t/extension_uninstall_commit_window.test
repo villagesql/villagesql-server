@@ -159,7 +159,7 @@ INSTALL EXTENSION vsql_complex;
 
 --echo #
 --echo # An INSTALL of the same version queued behind the UNINSTALL gets its X
---echo # lock before the waiting CREATE FUNCTION gets its S lock. The CREATE
+--echo # lock before the waiting CREATE FUNCTION gets its IX lock. The CREATE
 --echo # FUNCTION fails: its type is gone, though one with the same name is
 --echo # installed again.
 --echo #
