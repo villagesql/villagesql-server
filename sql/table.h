@@ -852,6 +852,10 @@ struct TABLE_SHARE {
   villagesql::CustomMetadataCheck vsql_custom_columns{};
   villagesql::CustomMetadataCheck vsql_custom_indexes{};
 
+  // VillageSQL: true when at least one column has a custom type. Set while the
+  // columns are filled, in MaybeInjectCustomType.
+  bool has_custom_columns{false};
+
   /**
     Only for internal temporary tables.
     Count of TABLEs (having this TABLE_SHARE) which have a "handler"

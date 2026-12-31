@@ -18,7 +18,12 @@
 
 #include <cstring>
 
+#include "sql/handler.h"
+#include "sql/sql_class.h"
+#include "sql/sql_lex.h"
+#include "sql/sql_parse.h"
 #include "sql/table.h"
+#include "villagesql/include/error.h"
 #include "villagesql/schema/schema_manager.h"
 
 namespace villagesql {
@@ -59,6 +64,29 @@ LEX_STRING make_type_method_lex_string(const LEX_STRING &type_name,
   memcpy(buf + type_name.length + 2, method_name.str, method_name.length);
   buf[total_len] = '\0';
   return {buf, total_len};
+}
+
+bool RequireRowBinlogForCustomColumns(THD *thd, Table_ref *tables,
+                                      ulonglong *flags_write_all_set) {
+  bool uses_custom_columns = false;
+  for (Table_ref *table = tables; table != nullptr && !uses_custom_columns;
+       table = table->next_global) {
+    if (table->is_placeholder()) continue;
+    uses_custom_columns = table->table->s->has_custom_columns;
+  }
+  if (!uses_custom_columns) return false;
+
+  if (thd->variables.binlog_format == BINLOG_FORMAT_STMT &&
+      sqlcom_can_generate_row_events(thd->lex->sql_command)) {
+    villagesql_error(
+        "Cannot execute statement: binlog_format = STATEMENT and the "
+        "statement uses a table with a custom type column. "
+        "Use binlog_format = ROW or MIXED.",
+        MYF(0));
+    return true;
+  }
+  *flags_write_all_set &= ~HA_BINLOG_STMT_CAPABLE;
+  return false;
 }
 
 }  // namespace villagesql
