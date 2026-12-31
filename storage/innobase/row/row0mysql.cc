@@ -4028,20 +4028,12 @@ dberr_t row_drop_table_for_mysql(const char *name, trx_t *trx, bool nonatomic,
   }
 
   using villagesql::innodb::Custom_index;
-  if (!table->is_temporary()) {
+  if (!table->is_temporary() && !file_per_table) {
     dict_sys_mutex_exit();
     for (dict_index_t *index = table->first_index();
          err == DB_SUCCESS && index != nullptr; index = index->next()) {
-      if (Custom_index::is_custom(index)) {
-        // For file-per-table tablespaces, B-tree segments need not be freed
-        // because the entire tablespace is being dropped. Custom indexes must
-        // still be dropped, as cleanup may depend on extension-specific logic.
-        err = Custom_index::drop(index, trx->id);
-        if (err != DB_SUCCESS || file_per_table ||
-            !index->has_mapping_btree()) {
-          continue;
-        }
-      } else if (file_per_table) {
+      // VillageSQL: A custom index may have no B-tree to free.
+      if (Custom_index::is_custom(index) && !index->has_mapping_btree()) {
         continue;
       }
       err = log_ddl->write_free_tree_log(trx, index, true);
@@ -4050,6 +4042,28 @@ dberr_t row_drop_table_for_mysql(const char *name, trx_t *trx, bool nonatomic,
     if (err != DB_SUCCESS) {
       goto funct_exit;
     }
+  }
+
+  err = DB_SUCCESS;
+
+  // VillageSQL: Release dictionary mutex for DDL logging.
+  if (!table->is_intrinsic()) {
+    dict_sys_mutex_exit();
+  }
+  for (dict_index_t *index = table->first_index();
+       err == DB_SUCCESS && index != nullptr; index = index->next()) {
+    if (Custom_index::is_custom(index)) {
+      err = Custom_index::drop(index, trx->id);
+    }
+  }
+  if (err == DB_SUCCESS) {
+    err = villagesql::innodb::Custom_column::drop(table, trx->id);
+  }
+  if (!table->is_intrinsic()) {
+    dict_sys_mutex_enter();
+  }
+  if (err != DB_SUCCESS) {
+    goto funct_exit;
   }
 
   /* Mark all indexes unavailable in the data dictionary cache
@@ -4065,24 +4079,9 @@ dberr_t row_drop_table_for_mysql(const char *name, trx_t *trx, bool nonatomic,
     rw_lock_x_unlock(dict_index_get_lock(index));
 
     if (table->is_temporary()) {
-      // TODO(villagesql-indexing): Handle index on temp table
-      ut_a(!Custom_index::is_custom(index));
       dict_drop_temporary_table_index(index, page);
     }
   }
-  // VillageSQL: Release dictionary mutex for DDL logging.
-  if (!table->is_temporary()) {
-    dict_sys_mutex_exit();
-  }
-  err = villagesql::innodb::Custom_column::drop(table, trx->id);
-  if (!table->is_temporary()) {
-    dict_sys_mutex_enter();
-  }
-
-  if (err != DB_SUCCESS) {
-    goto funct_exit;
-  }
-
   space_id_t space_id;
   bool is_temp;
   bool is_discarded;

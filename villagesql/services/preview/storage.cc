@@ -33,6 +33,8 @@ vef_preview_storage_t g_storage_vtable{
     vef_storage_page_get_size,
     vef_storage_page_write_integer,
     vef_storage_page_write_string,
+    vef_storage_segment_root_info,
+    vef_storage_segment_format_secondary_root,
 };
 
 }  // namespace

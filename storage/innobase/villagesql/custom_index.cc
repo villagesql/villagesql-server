@@ -954,6 +954,17 @@ dberr_t Custom_index::drop(dict_index_t *index, trx_id_t trx_id) {
   const auto &intf = custom_index->interface();
   char error_msg[ERROR_MSG_SIZE] = {};
 
+  // Errors are ignored here, so they must not be raised to the client.
+  Background_guard background;
+  // TODO(villagesql-indexing): Return errors once drop no longer releases the
+  // storage context.
+
+  // An earlier drop that was rolled back leaves the context empty.
+  if (!custom_index->storage_ctx()) {
+    Report_error() << "Drop: Uninitialized custom index storage";
+    return DB_SUCCESS;
+  }
+
   bool failed = intf.drop(
       custom_index->index_ctx(), custom_index->storage_ctx(),
       static_cast<vef_storage_trx_ref_t>(trx_id), error_msg, sizeof(error_msg));
@@ -962,7 +973,6 @@ dberr_t Custom_index::drop(dict_index_t *index, trx_id_t trx_id) {
   if (failed) {
     error_msg[sizeof(error_msg) - 1] = '\0';
     Report_error() << "Error dropping custom index storage: " << error_msg;
-    return DB_VILLAGESQL_ERROR;
   }
   return DB_SUCCESS;
 }
@@ -1701,6 +1711,12 @@ dberr_t Custom_index::open_cursor(row_prebuilt_t *prebuilt, mtr_t *mtr,
   if (n_fields > 0) {
     dberr_t err = fill_profile(prebuilt, &scan_desc, mode);
     if (err != DB_SUCCESS) return err;
+  }
+
+  if (!storage_ctx()) {
+    Report_error(Err_origin::DEFAULT, true)
+        << "Custom index storage context is not initialized.";
+    return DB_VILLAGESQL_ERROR;
   }
 
   CursorRef cursor = nullptr;

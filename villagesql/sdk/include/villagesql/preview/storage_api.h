@@ -80,8 +80,10 @@ inline std::string_view last_error() { return detail::tl_error_msg; }
 //
 //   Creating storage (DDL, called once per column):
 //     Segment::PageRef root_page_num;
-//     Segment::create(space, num_segments, trx, root_page_num);
-//     // Persist root_page_num in column metadata for later DML use.
+//     Segment::RootInfo info;
+//     Segment::create(space, num_segments, trx, root_page_num, info);
+//     // Persist root_page_num in column metadata for later DML use. Extension
+//     // data starts at info.data_offset on the root page.
 //
 //   Reading data (DML read path):
 //     MtrCtx mtr;
@@ -96,7 +98,8 @@ inline std::string_view last_error() { return detail::tl_error_msg; }
 //     MtrCtx::Ref mtr_ref = mtr.start();
 //     Page root;
 //     root.load(space, root_page_num, Page::Latch::EXCLUSIVE, mtr_ref);
-//     Segment::Ref seg = Segment::get_header(root, 0);
+//     Segment::Ref seg;
+//     Segment::get_header(root, 0, seg);
 //     Page data_page;
 //     data_page.load_new(seg, mtr_ref);  // allocates a fresh page
 //     data_page.write_integer_4(Page::HEADER_SIZE + data_offset, value,
@@ -154,9 +157,11 @@ class Page;
 // Storage allocation unit within a tablespace. A segment acquires individual
 // pages and groups of pages (extents) from the tablespace as it grows; these
 // are returned to the tablespace when the segment is dropped. Segments are
-// created once via ::create(), which returns a root page number that must be
-// persisted in column metadata. Segment headers live at the start of the root
-// page and are accessed via ::get_header() to allocate new pages.
+// created once via ::create(), which returns the primary root page number that
+// must be persisted in column metadata. Segment headers live at the start of
+// the primary root page and are accessed via ::get_header() to allocate new
+// pages. A secondary root page, formatted by ::format_secondary_root(), holds a
+// copy of one segment header of a primary root page but owns no segments.
 class Segment {
  public:
   // Opaque segment header reference. Obtained from ::get_header() and passed
@@ -169,46 +174,95 @@ class Segment {
   // Page number
   using PageRef = vef_storage_page_num_t;
 
-  // One byte for number of segments created in the root page. See the root
-  // page data format documented below in Page.
-  static constexpr uint16_t NUM_SEGMENTS_SIZE =
-      VEF_STORAGE_SEGMENT_NUM_SEGMENTS_SIZE;
+  // Offset within a page
+  using PageOffset = vef_storage_page_offset_t;
 
-  // Size in bytes of each segment header.
-  static constexpr uint16_t HEADER_SIZE = VEF_STORAGE_SEGMENT_HEADER_SIZE;
+  // Layout of a root page, primary or secondary.
+  struct RootInfo {
+    // Number of segments whose headers are on the root page.
+    uint8_t num_segments = 0;
+    // Absolute page offset where extension data starts on the root page. It
+    // depends on num_segments, so a secondary root page can have a different
+    // offset from its primary root page. Use the value for the page being
+    // accessed: a smaller offset from another root page can overwrite segment
+    // headers.
+    PageOffset data_offset = 0;
+  };
 
-  // Size in bytes of the marker reserved on the root page after the segment
-  // headers. It is owned by the storage engine and must not be overwritten.
-  static constexpr uint16_t MARKER_SIZE = VEF_STORAGE_SEGMENT_MARKER_SIZE;
-
-  // Create storage segments within the tablespace, returning the root page
-  // reference. The root page contains the header for all segments created.
+  // Create storage segments within the tablespace, returning the primary root
+  // page reference. The primary root page contains the header for all segments
+  // created, followed by bytes reserved for the storage engine. Extension data
+  // starts at info.data_offset on the root page and is guaranteed to be all
+  // zeros.
   // The creation is DDL logged: segments are freed if the transaction rolls
   // back or the server crashes before it commits.
   // @param space - Tablespace reference
   // @param num_segments - Number of segments to create
   // @param trx_ref - Transaction reference for DDL logging
-  // @param root_page_ref - Output parameter to receive the root page reference
+  // @param root_page_ref - Output parameter to receive the primary root page
+  //                        reference
+  // @param info - Output parameter to receive the root page layout
   // @return Error::SUCCESS on success, other Error code on failure
   [[nodiscard]] static Error create(Space::Ref space, uint8_t num_segments,
-                                    TrxRef trx_ref, PageRef &root_page_ref);
+                                    TrxRef trx_ref, PageRef &root_page_ref,
+                                    RootInfo &info);
 
-  // Get a segment reference from number (0 to N-1) where N is the number of
-  // segments created earlier by create. Requires the root page to be latched
-  // exclusively — asserts in debug builds if not.
-  static Ref get_header(Page &root_page, size_t seg_no);
+  // Get the layout of an existing root page, primary or secondary,
+  // loaded and latched shared, shared-exclusive or exclusive.
+  // @param root_page - Loaded root page
+  // @param info - Output parameter to receive the root page layout
+  // @return Error::SUCCESS on success, other Error code on failure
+  [[nodiscard]] static Error get_root_info(const Page &root_page,
+                                           RootInfo &info);
 
-  // Drop the storage segments associated with the root page. The drop is DDL
-  // logged and deferred: pages are freed after the transaction commits, and
-  // not freed if it rolls back.
+  // Get a segment header reference from number (0 to N-1) where N is the
+  // number of segments on the root page. Requires the root page to be latched
+  // shared-exclusive or exclusive.
+  // Works on both primary and secondary root pages. On a secondary root page,
+  // the returned header refers to the same segment as the primary root header
+  // it was copied from, and is valid for Page::load_new().
+  // @param root_page - Loaded root page
+  // @param seg_no - Segment number
+  // @param header - Output parameter to receive the segment header reference
+  // @return Error::SUCCESS on success, other Error code on failure
+  [[nodiscard]] static Error get_header(Page &root_page, size_t seg_no,
+                                        Ref &header);
+
+  // Drop the storage segments associated with the primary root page. The drop
+  // is DDL logged and deferred: pages are freed after the transaction commits,
+  // and not freed if it rolls back. Only the primary root page returned by
+  // ::create() needs to be dropped. Passing a secondary root page is a no-op.
   // @param space - Tablespace reference
   // @param trx_ref - Transaction reference for DDL logging
-  // @param root_page_ref - Root page reference containing segment headers
+  // @param root_page_ref - Primary root page reference containing segment
+  //                        headers
   // @return Error::SUCCESS on success, other Error code on failure
   [[nodiscard]] static Error drop(Space::Ref space, TrxRef trx_ref,
                                   PageRef root_page_ref);
 
+  // Format a page as a secondary root page holding a copy of one segment
+  // header. The page must have been allocated from seg_head by Page::load_new()
+  // in the same mini-transaction and must be latched exclusively. seg_head must
+  // come from ::get_header() on a primary root page that stays latched for the
+  // duration of the call.
+  // Exactly one header is copied: the secondary root has one segment
+  // afterwards. It owns no segments, so it need not be passed to ::drop(), and
+  // doing so is a no-op. Its pages are freed when the segment of seg_head is
+  // dropped through the primary root.
+  // @param page - Newly allocated page, latched exclusively
+  // @param seg_head - Segment header reference from the primary root page
+  // @param mtr - Mini-transaction the page was loaded with
+  // @param info - Output parameter to receive the root page layout.
+  // @return Error::SUCCESS on success, other Error code on failure
+  [[nodiscard]] static Error format_secondary_root(Page &page, Ref seg_head,
+                                                   MtrCtx::Ref mtr,
+                                                   RootInfo &info);
+
   Segment() = delete;
+
+ private:
+  static void get_info_from_abi(const vef_storage_root_info_t &abi,
+                                RootInfo &info);
 };
 
 // Smallest unit of storage within a tablespace, accessed as an in-memory
@@ -226,7 +280,7 @@ class Page {
   Page() = default;
 
   // Offset within a page.
-  using Offset = vef_storage_page_offset_t;
+  using Offset = Segment::PageOffset;
 
   // Page number within a tablespace.
   using Ref = Segment::PageRef;
@@ -258,12 +312,13 @@ class Page {
 
   // Root Page data format: [DATA] part from above page format (16338 bytes)
   // Extension authors could use multiple segments to store data tracked in the
-  // root page. The Segment headers are always placed in the beginning of the
-  // root page and should not be overwritten. They are followed by an 8 byte
-  // marker reserved for the storage engine, which must not be overwritten
-  // either. Extension DATA starts after the marker.
-  // Name:        |N|-seg-1-| . . . |-seg-N-|marker|------- DATA------------|
-  // Size(bytes): |1|--10---| . . . |--10---|--8---|--16338 - (9 + 10*N)----|
+  // root page. The beginning of the DATA part of a root page is reserved for
+  // the storage engine (segment headers and other bookkeeping) and must not be
+  // overwritten. Extension DATA starts at Segment::RootInfo::data_offset, which
+  // must be used instead of computing the offset. The reserved format is not
+  // part of the SDK contract. The format of an existing root page is not
+  // modified after it is created by Segment::create() or formatted by
+  // Segment::format_secondary_root().
 
   // InnoDB transaction IDs are stored in 6 bytes (48 bits).
   static constexpr size_t TRX_ID_SIZE = 6;
@@ -293,9 +348,6 @@ class Page {
   // Requires the page to be loaded — asserts and returns 0 if not.
   uint32_t data_size() const;
 
-  // Read number of segments from root page.
-  uint8_t read_num_segments() const;
-
   // Read previous page link.
   Ref read_prev_link() const;
 
@@ -318,7 +370,8 @@ class Page {
   [[nodiscard]] Error load(Space::Ref space, Ref page, Latch latch,
                            MtrCtx::Ref mtr);
 
-  // Allocate a new page from the segment and latch it before returning.
+  // Allocate a new page from the segment and latch it before returning. The
+  // DATA area of the new page is guaranteed to be all zeros.
   [[nodiscard]] Error load_new(Segment::Ref segment_header, MtrCtx::Ref mtr);
 
   // Upgrade a page to EXCLUSIVE or SHARED_EXCLUSIVE latch. Only valid when the
@@ -502,30 +555,100 @@ inline MtrCtx::~MtrCtx() {
 }
 
 // Segment inline implementations
-inline Error Segment::create(Space::Ref space, uint8_t num_segments,
-                             TrxRef trx_ref, PageRef &root_page_ref) {
-  return static_cast<Error>(detail::g_abi->segment_create(
-      space, num_segments, trx_ref, &root_page_ref, detail::tl_error_msg,
-      detail::ERROR_MSG_SIZE));
+
+// Maps the ABI root info to the API one. Offsets in the ABI struct are relative
+// to the start of the DATA area.
+inline void Segment::get_info_from_abi(const vef_storage_root_info_t &abi,
+                                       RootInfo &info) {
+  info.num_segments = abi.num_segments;
+  info.data_offset =
+      static_cast<PageOffset>(VEF_STORAGE_PAGE_HEADER_SIZE + abi.reserved_size);
 }
 
-inline Segment::Ref Segment::get_header(Page &root_page, size_t seg_no) {
-  assert(root_page.is_loaded(Page::Latch::EXCLUSIVE) ||
-         root_page.is_loaded(Page::Latch::SHARED_EXCLUSIVE));
-  if (!root_page.is_loaded()) return nullptr;
+inline Error Segment::create(Space::Ref space, uint8_t num_segments,
+                             TrxRef trx_ref, PageRef &root_page_ref,
+                             RootInfo &info) {
+  vef_storage_root_info_t abi{};
+  abi.version = VEF_STORAGE_SE_INTF_VERSION;
+  Error err = static_cast<Error>(detail::g_abi->segment_create(
+      space, num_segments, trx_ref, &root_page_ref, &abi, detail::tl_error_msg,
+      detail::ERROR_MSG_SIZE));
+  if (err == Error::SUCCESS) get_info_from_abi(abi, info);
+  return err;
+}
 
-  uint8_t num_segments = root_page.read_num_segments();
-  assert(seg_no < num_segments);
-  if (seg_no >= num_segments) return nullptr;
+inline Error Segment::format_secondary_root(Page &page, Ref seg_head,
+                                            MtrCtx::Ref mtr, RootInfo &info) {
+  assert(page.is_loaded(Page::Latch::EXCLUSIVE));
+  assert(seg_head != nullptr);
+  if (!page.is_loaded(Page::Latch::EXCLUSIVE) || seg_head == nullptr) {
+    snprintf(detail::tl_error_msg, detail::ERROR_MSG_SIZE,
+             "format_secondary_root: page is not latched exclusively or "
+             "seg_head is null");
+    return Error::INVALID_ARGUMENT;
+  }
+  vef_storage_root_info_t abi{};
+  abi.version = VEF_STORAGE_SE_INTF_VERSION;
+  Error err = static_cast<Error>(detail::g_abi->segment_format_secondary_root(
+      page.m_block, static_cast<const unsigned char *>(seg_head), mtr, &abi,
+      detail::tl_error_msg, detail::ERROR_MSG_SIZE));
+  if (err == Error::SUCCESS) get_info_from_abi(abi, info);
+  return err;
+}
 
-  Page::Offset seg_offset = static_cast<Page::Offset>(
-      Page::HEADER_SIZE + NUM_SEGMENTS_SIZE + seg_no * Segment::HEADER_SIZE);
-  assert(static_cast<uint64_t>(seg_offset - Page::HEADER_SIZE) + HEADER_SIZE <=
-         root_page.data_size());
-  if (static_cast<uint64_t>(seg_offset - Page::HEADER_SIZE) + HEADER_SIZE >
-      root_page.data_size())
-    return nullptr;
-  return static_cast<Ref>(root_page.get_mutable_data() + seg_offset);
+inline Error Segment::get_root_info(const Page &root_page, RootInfo &info) {
+  const bool latched = root_page.is_loaded(Page::Latch::SHARED) ||
+                       root_page.is_loaded(Page::Latch::SHARED_EXCLUSIVE) ||
+                       root_page.is_loaded(Page::Latch::EXCLUSIVE);
+  assert(latched);
+  if (!latched) {
+    snprintf(detail::tl_error_msg, detail::ERROR_MSG_SIZE,
+             "get_root_info: page is not latched");
+    return Error::INVALID_ARGUMENT;
+  }
+  vef_storage_root_info_t abi{};
+  abi.version = VEF_STORAGE_SE_INTF_VERSION;
+  Error err = static_cast<Error>(detail::g_abi->segment_root_info(
+      root_page.m_block, &abi, detail::tl_error_msg, detail::ERROR_MSG_SIZE));
+  if (err == Error::SUCCESS) get_info_from_abi(abi, info);
+  return err;
+}
+
+inline Error Segment::get_header(Page &root_page, size_t seg_no, Ref &header) {
+  constexpr uint16_t HEADER_SIZE = VEF_STORAGE_SEGMENT_HEADER_SIZE;
+
+  header = nullptr;
+  const bool latched = root_page.is_loaded(Page::Latch::EXCLUSIVE) ||
+                       root_page.is_loaded(Page::Latch::SHARED_EXCLUSIVE);
+  assert(latched);
+  if (!latched) {
+    snprintf(detail::tl_error_msg, detail::ERROR_MSG_SIZE,
+             "get_header: page is not latched SX or X");
+    return Error::INVALID_ARGUMENT;
+  }
+
+  vef_storage_root_info_t abi{};
+  abi.version = VEF_STORAGE_SE_INTF_VERSION;
+  Error err = static_cast<Error>(detail::g_abi->segment_root_info(
+      root_page.m_block, &abi, detail::tl_error_msg, detail::ERROR_MSG_SIZE));
+  if (err != Error::SUCCESS) return err;
+
+  if (seg_no >= abi.num_segments) {
+    snprintf(detail::tl_error_msg, detail::ERROR_MSG_SIZE,
+             "get_header: segment %zu out of range (%u segments)", seg_no,
+             static_cast<unsigned>(abi.num_segments));
+    return Error::INVALID_ARGUMENT;
+  }
+
+  size_t rel_offset = abi.headers_offset + seg_no * HEADER_SIZE;
+  if (rel_offset + HEADER_SIZE > root_page.data_size()) {
+    snprintf(detail::tl_error_msg, detail::ERROR_MSG_SIZE,
+             "get_header: segment %zu header is outside the page", seg_no);
+    return Error::INVALID_ARGUMENT;
+  }
+  header = static_cast<Ref>(root_page.get_mutable_data() + Page::HEADER_SIZE +
+                            rel_offset);
+  return Error::SUCCESS;
 }
 
 inline Error Segment::drop(Space::Ref space, TrxRef trx_ref,
@@ -557,10 +680,6 @@ inline uint32_t Page::data_size() const {
   assert(is_loaded());
   if (!is_loaded()) return 0;
   return m_data_size - HEADER_SIZE - TRAILER_SIZE;
-}
-
-inline uint8_t Page::read_num_segments() const {
-  return read_integer_1(Page::HEADER_SIZE);
 }
 
 inline Page::Ref Page::read_prev_link() const {

@@ -1,18 +1,12 @@
 # DDL logging of storage segments created and dropped by an extension.
 #
-# A STORED_INT column creates a segment through the storage API when its table
-# is created, and drops it when the table is dropped. The tables here live in
-# a general tablespace, as the segments of a file-per-table tablespace are not
-# freed on DROP TABLE.
+# A STORED_INT column creates a root page with 3 segments through the storage
+# API when its table is created, and drops them when the table is dropped. The
+# tables here live in a general tablespace unless noted, as the segments of a
+# file-per-table tablespace are not freed on DROP TABLE.
 #
-#   CREATE TABLE crash after the log was written -> rolled back, segments freed
-#   DROP TABLE crash before commit               -> rolled back, data intact
-#   DROP TABLE crash after commit, before post
-#   DDL                                          -> segments freed by replay
-#
-# innodb_print_ddl_logs makes the replay of a FREE SEGMENTS record visible in
-# the error log, where the test counts them. The count is cumulative over the
-# restarts of this test and relative to the log content at its start.
+# With innodb_print_ddl_logs the server logs each time it has freed segments.
+# The test prints those frees after each step.
 
 --source include/have_debug.inc
 --source include/not_valgrind.inc
@@ -23,17 +17,17 @@
 --source include/restart_mysqld.inc
 
 # The error log is not reset between runs or tests sharing this mysqld, so
-# the replays are counted relative to the number already in the log.
+# remember the frees already in it.
 --perl
 use strict;
 my $dir = $ENV{MYSQLTEST_VARDIR};
 my $n = 0;
 open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
-while (<$fh>) { $n++ if /DDL log replay : \[DDL record: FREE SEGMENTS/; }
+while (<$fh>) { $n++ if /InnoDB: Freed \d+ storage segments/; }
 close($fh);
-open(my $bf, ">", "$dir/tmp/free_segments_replay_base.txt") or die $!;
-print $bf "$n\n";
-close($bf);
+open(my $sf, ">", "$dir/tmp/segment_frees_seen.txt") or die $!;
+print $sf "$n\n";
+close($sf);
 EOF
 
 INSTALL EXTENSION vsql_storage_test;
@@ -76,19 +70,7 @@ SET SESSION debug = '+d,skip_dd_table_access_check';
 SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
 SET SESSION debug = '-d,skip_dd_table_access_check';
 
---perl
-use strict;
-my $dir = $ENV{MYSQLTEST_VARDIR};
-my $n = 0;
-open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
-while (<$fh>) { $n++ if /DDL log replay : \[DDL record: FREE SEGMENTS/; }
-close($fh);
-open(my $bf, "<", "$dir/tmp/free_segments_replay_base.txt") or die $!;
-my $base = <$bf>;
-close($bf);
-chomp($base);
-print "FREE SEGMENTS replays since start: ", $n - $base, "\n";
-EOF
+--source include/villagesql/print_segment_frees.inc
 
 --echo # The tablespace is usable and the table can be created again
 CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
@@ -115,19 +97,7 @@ SET SESSION debug = '+d,skip_dd_table_access_check';
 SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
 SET SESSION debug = '-d,skip_dd_table_access_check';
 
---perl
-use strict;
-my $dir = $ENV{MYSQLTEST_VARDIR};
-my $n = 0;
-open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
-while (<$fh>) { $n++ if /DDL log replay : \[DDL record: FREE SEGMENTS/; }
-close($fh);
-open(my $bf, "<", "$dir/tmp/free_segments_replay_base.txt") or die $!;
-my $base = <$bf>;
-close($bf);
-chomp($base);
-print "FREE SEGMENTS replays since start: ", $n - $base, "\n";
-EOF
+--source include/villagesql/print_segment_frees.inc
 
 --echo #
 --echo # Crash after DROP TABLE committed, before the post DDL step: the
@@ -146,19 +116,7 @@ SET SESSION debug = '+d,skip_dd_table_access_check';
 SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
 SET SESSION debug = '-d,skip_dd_table_access_check';
 
---perl
-use strict;
-my $dir = $ENV{MYSQLTEST_VARDIR};
-my $n = 0;
-open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
-while (<$fh>) { $n++ if /DDL log replay : \[DDL record: FREE SEGMENTS/; }
-close($fh);
-open(my $bf, "<", "$dir/tmp/free_segments_replay_base.txt") or die $!;
-my $base = <$bf>;
-close($bf);
-chomp($base);
-print "FREE SEGMENTS replays since start: ", $n - $base, "\n";
-EOF
+--source include/villagesql/print_segment_frees.inc
 
 --echo # The tablespace is usable after the replay
 CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
@@ -166,8 +124,104 @@ INSERT INTO t1 VALUES (3, '333');
 SELECT id, n FROM t1 ORDER BY id;
 CHECK TABLE t1;
 
+--echo #
+--echo # Crash during CREATE TABLE before the log is written. Only the first
+--echo # segment exists and nothing refers to it, so it stays allocated.
+--echo #
+--source include/expect_crash.inc
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_before_free_segments_log_1';
+--error CR_SERVER_LOST
+CREATE TABLE t2 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SHOW TABLES LIKE 't2';
+--source include/villagesql/print_segment_frees.inc
+
+--echo #
+--echo # Crash during CREATE TABLE after the log record was deleted by the
+--echo # uncommitted transaction: the delete is rolled back and the replay
+--echo # frees the segments.
+--echo #
+--source include/expect_crash.inc
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_after_free_segments_delete_1';
+--error CR_SERVER_LOST
+CREATE TABLE t2 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SHOW TABLES LIKE 't2';
+--source include/villagesql/print_segment_frees.inc
+
+--echo #
+--echo # Crash after the replay freed the segments, before the log record is
+--echo # deleted: the record is replayed again at startup.
+--echo #
+CREATE TABLE t2 (id INT PRIMARY KEY, n STORED_INT) TABLESPACE ts1;
+--source include/expect_crash.inc
+SET GLOBAL innodb_ddl_log_crash_reset_debug = 1;
+SET SESSION debug = '+d,ddl_log_crash_after_free_segments_replay_1';
+--error CR_SERVER_LOST
+DROP TABLE t2;
+
+--let $restart_parameters = restart: --innodb-print-ddl-logs=ON
+--source include/start_mysqld.inc
+
+SHOW TABLES LIKE 't2';
+SET SESSION debug = '+d,skip_dd_table_access_check';
+SELECT COUNT(*) AS ddl_log_rows FROM mysql.innodb_ddl_log;
+SET SESSION debug = '-d,skip_dd_table_access_check';
+
+# The free is not flushed before the crash, so the second replay may free the
+# segments again.
+--perl
+use strict;
+my $dir = $ENV{MYSQLTEST_VARDIR};
+my $n = 0;
+open(my $fh, "<", "$dir/log/mysqld.1.err") or die $!;
+while (<$fh>) { $n++ if /InnoDB: Freed \d+ storage segments/; }
+close($fh);
+open(my $sf, "<", "$dir/tmp/segment_frees_seen.txt") or die $!;
+my $seen = <$sf>;
+close($sf);
+chomp($seen);
+print "Segments freed: ", $n > $seen ? "yes" : "no", "\n";
+open($sf, ">", "$dir/tmp/segment_frees_seen.txt") or die $!;
+print $sf "$n\n";
+close($sf);
+EOF
+
+--echo #
+--echo # ADD and DROP INDEX leave the column store in place
+--echo #
+ALTER TABLE t1 ADD INDEX k (id);
+ALTER TABLE t1 DROP INDEX k;
+SELECT id, n FROM t1 ORDER BY id;
+--source include/villagesql/print_segment_frees.inc
+
+--echo #
+--echo # A COPY rebuild frees the segments of the old table
+--echo #
+ALTER TABLE t1 FORCE, ALGORITHM=COPY;
+SELECT id, n FROM t1 ORDER BY id;
+CHECK TABLE t1;
+--source include/villagesql/print_segment_frees.inc
+
+--echo #
+--echo # DROP TABLE in a file-per-table tablespace removes the tablespace, so
+--echo # the segments are not freed
+--echo #
+CREATE TABLE t2 (id INT PRIMARY KEY, n STORED_INT);
+INSERT INTO t2 VALUES (1, '111');
+DROP TABLE t2;
+--source include/villagesql/print_segment_frees.inc
+
 --echo # Cleanup
---remove_file $MYSQLTEST_VARDIR/tmp/free_segments_replay_base.txt
+--remove_file $MYSQLTEST_VARDIR/tmp/segment_frees_seen.txt
 DROP TABLE t1;
 DROP TABLESPACE ts1;
 UNINSTALL EXTENSION vsql_storage_test;

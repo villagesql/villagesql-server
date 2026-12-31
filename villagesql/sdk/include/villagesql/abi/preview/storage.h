@@ -305,11 +305,7 @@ typedef struct {
 
 // Constants defining the on-page storage format used by the storage engine.
 // These values are part of the persistent page layout.
-#define VEF_STORAGE_SEGMENT_NUM_SEGMENTS_SIZE 1
 #define VEF_STORAGE_SEGMENT_HEADER_SIZE 10
-// Size of the marker reserved on the root page right after the segment headers.
-// The storage engine uses it to identify the root page when replaying DDL logs.
-#define VEF_STORAGE_SEGMENT_MARKER_SIZE 8
 #define VEF_STORAGE_PAGE_HEADER_SIZE 38
 #define VEF_STORAGE_PAGE_TRAILER_SIZE 8
 // Page header offsets for linked list pointers
@@ -361,16 +357,42 @@ typedef uint32_t vef_storage_page_num_t;
 // the page is latched.
 typedef void *vef_storage_block_ref_t;
 
+// Offset within a page.
+typedef uint16_t vef_storage_page_offset_t;
+
+// Layout of a segment root page
+typedef struct {
+  // Input: the interface version the caller was built with. It is not the
+  // version of the root page format.
+  uint32_t version;
+
+  // Size in bytes of the storage engine owned prefix at the start of the DATA
+  // area. Extension data starts right after it.
+  vef_storage_page_offset_t reserved_size;
+
+  // Offset of the first segment header from the start of the DATA area. The
+  // segment headers are contiguous, each VEF_STORAGE_SEGMENT_HEADER_SIZE bytes.
+  vef_storage_page_offset_t headers_offset;
+
+  // Number of segment headers on the root page.
+  uint8_t num_segments;
+} vef_storage_root_info_t;
+
 // Create storage segments within a tablespace
-// Creates num_segments segments and returns the root page number.
-// The root page contains headers for all created segments, followed by
-// VEF_STORAGE_SEGMENT_MARKER_SIZE reserved bytes owned by the storage engine.
+// Creates num_segments segments and returns the primary root page number.
+// The root page contains headers for all created segments. It also holds bytes
+// owned by the storage engine, which must not be overwritten. Extension data
+// starts info->reserved_size bytes after the start of the DATA area and is
+// guaranteed to be all zeros. The previous and next page links of the root page
+// are also zero.
 // The creation is DDL logged: segments are freed if the transaction rolls back
 // or the server crashes before it commits.
 // @param space_ref - Tablespace identifier
 // @param num_segments - Number of segments to create (1-255)
 // @param trx_ref - Transaction ID for DDL logging
 // @param root_page_num_p - Output: root page number containing segment headers
+// @param info - In/out: layout of the root page. The caller sets
+//               info->version, and the other fields are output.
 // @param error_msg - Output: error description on failure
 // @param error_msg_len - length of error message buffer
 // @return VEF_STORAGE_SUCCESS on success, error code on failure
@@ -378,11 +400,14 @@ int vef_storage_segment_create(vef_storage_space_ref_t space_ref,
                                uint8_t num_segments,
                                vef_storage_trx_ref_t trx_ref,
                                vef_storage_page_num_t *root_page_num_p,
-                               char *error_msg, uint32_t error_msg_len);
+                               vef_storage_root_info_t *info, char *error_msg,
+                               uint32_t error_msg_len);
 
-// Drop storage segments associated with a root page
+// Drop storage segments associated with a primary root page
 // The drop is DDL logged and deferred: the pages are freed after the
-// transaction commits, and not freed if it rolls back.
+// transaction commits, and not freed if it rolls back. Passing a secondary root
+// page, see vef_storage_segment_format_secondary_root, or
+// VEF_STORAGE_PAGE_NUM_INVALID is a no-op.
 // @param space_ref - Tablespace identifier
 // @param trx_ref - Transaction ID for DDL logging
 // @param root_page_num - Root page number from vef_storage_segment_create
@@ -394,12 +419,43 @@ int vef_storage_segment_drop(vef_storage_space_ref_t space_ref,
                              vef_storage_page_num_t root_page_num,
                              char *error_msg, uint32_t error_msg_len);
 
+// Get the layout of an existing segment root page, primary or secondary.
+// @param block - Root page block loaded by vef_storage_page_load, latched
+//                shared, shared-exclusive or exclusive
+// @param info - In/out: layout of the root page. The caller sets
+//               info->version, and the other fields are output.
+// @param error_msg - Output: error description on failure
+// @param error_msg_len - length of error message buffer
+// @return VEF_STORAGE_SUCCESS on success, VEF_STORAGE_ERROR_INVALID_ARGUMENT if
+//         the page is not a segment root page, other error code on failure
+int vef_storage_segment_root_info(vef_storage_block_ref_t block,
+                                  vef_storage_root_info_t *info,
+                                  char *error_msg, uint32_t error_msg_len);
+
+// Format a newly allocated page as a secondary root page. The page holds a
+// copy of exactly one segment header, so it has one segment, and owns no
+// segments: its pages are freed when the segment of segment_header is dropped
+// through the primary root page.
+// @param block - Page returned by vef_storage_page_allocate_and_load for
+//                segment_header, latched exclusively
+// @param segment_header - Segment header on the primary root page, which must
+//                         stay latched during the call
+// @param mtr_ref - Mini-transaction the page was loaded with
+// @param info - In/out: layout of the root page. The caller sets
+//               info->version, and the other fields are output.
+// @param error_msg - Output: error description on failure
+// @param error_msg_len - length of error message buffer
+// @return VEF_STORAGE_SUCCESS on success, VEF_STORAGE_ERROR_INVALID_ARGUMENT if
+//         segment_header is not initialized, block is already a root or system
+//         page or is in another tablespace, other error code on failure
+int vef_storage_segment_format_secondary_root(
+    vef_storage_block_ref_t block, const unsigned char *segment_header,
+    vef_storage_mtr_ref_t mtr_ref, vef_storage_root_info_t *info,
+    char *error_msg, uint32_t error_msg_len);
+
 //===========================
 // VEF Storage Page Interface
 //===========================
-
-// Offset within a page.
-typedef uint16_t vef_storage_page_offset_t;
 
 // Page latch types.
 typedef int32_t vef_storage_latch_t;
@@ -439,7 +495,8 @@ int vef_storage_page_load(vef_storage_block_ref_t *block_p,
                           uint32_t error_msg_len);
 
 // Allocate a new page from a segment, load it into the buffer pool, and set
-// its page type
+// its page type. The DATA area and the previous and next page links of the new
+// page are guaranteed to be all zeros.
 // @param block_p - Output: opaque buffer pool block reference
 // @param page_num_p - Output: page number of the allocated page
 // @param data_p - Output: pointer to page data (valid while latched)
@@ -529,6 +586,14 @@ typedef void (*vef_storage_mtr_commit_fn)(vef_storage_mtr_ref_t ref);
 typedef int (*vef_storage_segment_create_fn)(
     vef_storage_space_ref_t space_ref, uint8_t num_segments,
     vef_storage_trx_ref_t trx_ref, vef_storage_page_num_t *root_page_num_p,
+    vef_storage_root_info_t *info, char *error_msg, uint32_t error_msg_len);
+typedef int (*vef_storage_segment_root_info_fn)(vef_storage_block_ref_t block,
+                                                vef_storage_root_info_t *info,
+                                                char *error_msg,
+                                                uint32_t error_msg_len);
+typedef int (*vef_storage_segment_format_secondary_root_fn)(
+    vef_storage_block_ref_t block, const unsigned char *segment_header,
+    vef_storage_mtr_ref_t mtr_ref, vef_storage_root_info_t *info,
     char *error_msg, uint32_t error_msg_len);
 typedef int (*vef_storage_segment_drop_fn)(vef_storage_space_ref_t space_ref,
                                            vef_storage_trx_ref_t trx_ref,
@@ -569,7 +634,6 @@ typedef struct {
   // Extensions must check this before accessing fields added in later versions.
   uint32_t version;
 
-  // version >= VEF_STORAGE_SE_INTF_VERSION_1
   vef_storage_mtr_start_fn mtr_start;
   vef_storage_mtr_commit_fn mtr_commit;
   vef_storage_segment_create_fn segment_create;
@@ -581,6 +645,8 @@ typedef struct {
   vef_storage_page_get_size_fn page_get_size;
   vef_storage_page_write_integer_fn page_write_integer;
   vef_storage_page_write_string_fn page_write_string;
+  vef_storage_segment_root_info_fn segment_root_info;
+  vef_storage_segment_format_secondary_root_fn segment_format_secondary_root;
 } vef_preview_storage_t;
 
 // Preview capability: "vsql::preview::column_store"
