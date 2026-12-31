@@ -1,0 +1,10 @@
+call mtr.add_suppression("request slot for 'session_var'");
+# Wrong tag
+INSTALL EXTENSION vsql_session_var_bad_tag_test;
+ERROR HY000: Failed to load VEF extension 'vsql_session_var_bad_tag_test': request slot for 'session_var' points to the wrong struct (tag 1, expected 3). The extension may have been built against a different dev layout
+SHOW VARIABLES LIKE 'vsql_session_var_bad_tag_test%';
+Variable_name	Value
+# The extension is not installed
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS
+WHERE extension_name = 'vsql_session_var_bad_tag_test';
+EXTENSION_NAME

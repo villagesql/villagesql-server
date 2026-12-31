@@ -1,0 +1,15 @@
+# Test that the server checks the tag of the session_var request slot before it
+# acts on the request. vsql_session_var_bad_tag_test declares one variable,
+# rejected_var, through a hand-rolled wrapper whose header carries another
+# struct's tag. The install must fail without registering the variable.
+
+call mtr.add_suppression("request slot for 'session_var'");
+
+--echo # Wrong tag
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION vsql_session_var_bad_tag_test;
+SHOW VARIABLES LIKE 'vsql_session_var_bad_tag_test%';
+
+--echo # The extension is not installed
+SELECT extension_name FROM INFORMATION_SCHEMA.EXTENSIONS
+  WHERE extension_name = 'vsql_session_var_bad_tag_test';

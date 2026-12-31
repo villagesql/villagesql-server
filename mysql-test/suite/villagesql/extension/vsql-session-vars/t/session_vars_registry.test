@@ -1,0 +1,30 @@
+# Session variables of an extension built against the v5 SDK snapshot, which
+# declares them through the preview capability registry. Dev SDK extensions use
+# the session_var slots instead, and the server keeps serving both.
+
+INSTALL EXTENSION vsql_session_var_v5_test;
+
+--echo # The variables exist with the declared defaults
+SELECT @@global.vsql_session_var_v5_test.session_int_var;
+SELECT @@session.vsql_session_var_v5_test.session_str_var;
+
+--echo # The VDFs read the caller's session value through the registry vtable
+SET SESSION vsql_session_var_v5_test.session_int_var = 100;
+SET SESSION vsql_session_var_v5_test.session_str_var = 'conn1';
+SELECT vsql_session_var_v5_test.read_session_int_var();
+SELECT vsql_session_var_v5_test.read_session_str_var();
+
+--echo # Uninstall unregisters them
+UNINSTALL EXTENSION vsql_session_var_v5_test;
+SELECT COUNT(*) FROM performance_schema.global_variables
+WHERE VARIABLE_NAME LIKE 'vsql_session_var_v5_test.%';
+
+--echo # Two registry capabilities: populating the second keeps the first's
+--echo # variables registered
+INSTALL EXTENSION vsql_session_var_v5_lists_test;
+SELECT VARIABLE_NAME FROM performance_schema.global_variables
+WHERE VARIABLE_NAME LIKE 'vsql_session_var_v5_lists_test.%'
+ORDER BY VARIABLE_NAME;
+SELECT vsql_session_var_v5_lists_test.read_first_int();
+SELECT vsql_session_var_v5_lists_test.read_second_int();
+UNINSTALL EXTENSION vsql_session_var_v5_lists_test;

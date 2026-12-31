@@ -19,6 +19,7 @@
 // Internal implementation shared by extension_builder.h and
 // vsql/extension_builder.h. Not part of the public API.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -268,22 +269,57 @@ void vef_publish_service_slots(const vef_register_arg_t *arg, const Ext &e,
   (vef_publish_one_service_slot<Is>(arg, e), ...);
 }
 
-// Puts this Capability's request in its registration field, if it has one.
+// One feature's request, shared by every wrapper of that feature in the
+// extension. There is one for each extension and request type, with room for
+// every capability the extension declares.
+template <typename Ext, typename RequestType, typename ItemType,
+          size_t MaxItems>
+struct vef_request_storage {
+  static inline RequestType request{};
+  static inline std::array<const ItemType *, MaxItems> items{};
+};
+
+// Empties this Capability's request slot, if it has one, so the fill below
+// starts its request again.
 template <size_t I, typename Ext>
+void vef_clear_one_request_slot(vef_registration_t &reg, const Ext &e) {
+  auto *cap_ptr = e.template required_capability_at<I>();
+  using Capability = std::remove_cv_t<std::remove_pointer_t<decltype(cap_ptr)>>;
+  using Traits = ::vsql::detail::CapabilityTraits<Capability>;
+
+  if constexpr (::vsql::detail::has_request_slot<Traits>::value) {
+    *Traits::request_slot(&reg) = nullptr;
+  }
+}
+
+// Adds this Capability's item to its feature's request, if it has one. The
+// first wrapper of a feature also puts the request in its registration field.
+template <size_t I, size_t MaxItems, typename Ext>
 void vef_fill_one_request_slot(vef_registration_t &reg, const Ext &e) {
   auto *cap_ptr = e.template required_capability_at<I>();
   using Capability = std::remove_cv_t<std::remove_pointer_t<decltype(cap_ptr)>>;
   using Traits = ::vsql::detail::CapabilityTraits<Capability>;
 
   if constexpr (::vsql::detail::has_request_slot<Traits>::value) {
-    *Traits::request_slot(&reg) = Traits::request(cap_ptr);
+    using Storage =
+        vef_request_storage<Ext, typename Traits::RequestType,
+                            typename Traits::RequestItemType, MaxItems>;
+    const typename Traits::RequestType **slot = Traits::request_slot(&reg);
+    if (*slot == nullptr) {
+      Storage::request.header.tag = Traits::kRequestTag;
+      Storage::request.count = 0;
+      Storage::request.items = Storage::items.data();
+      *slot = &Storage::request;
+    }
+    Storage::items[Storage::request.count++] = Traits::request_item(cap_ptr);
   }
 }
 
-template <typename Ext, size_t... Is>
+template <size_t MaxItems, typename Ext, size_t... Is>
 void vef_fill_request_slots(vef_registration_t &reg, const Ext &e,
                             std::index_sequence<Is...>) {
-  (vef_fill_one_request_slot<Is>(reg, e), ...);
+  (vef_clear_one_request_slot<Is>(reg, e), ...);
+  (vef_fill_one_request_slot<Is, MaxItems>(reg, e), ...);
 }
 
 // Walk the builder's RequiredCapabilityTuple and consume the matching
@@ -548,8 +584,8 @@ vef_registration_t *vef_register_impl(
   reg.required_capabilities =
       registry_capability_count > 0 ? required_capability_reqs : nullptr;
   if constexpr (RequiredCapabilityCount > 0) {
-    vef_fill_request_slots(reg, ext,
-                           std::make_index_sequence<RequiredCapabilityCount>{});
+    vef_fill_request_slots<RequiredCapabilityCount>(
+        reg, ext, std::make_index_sequence<RequiredCapabilityCount>{});
   }
 
   // Hand the extension-side init / deinit callbacks to the server rather than

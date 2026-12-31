@@ -1,0 +1,51 @@
+# Both lists are registered, and each capability reads its own variables
+INSTALL EXTENSION vsql_session_var_lists_test;
+SELECT VARIABLE_NAME, VARIABLE_VALUE FROM performance_schema.session_variables
+WHERE VARIABLE_NAME LIKE 'vsql_session_var_lists_test.%' ORDER BY VARIABLE_NAME;
+VARIABLE_NAME	VARIABLE_VALUE
+vsql_session_var_lists_test.first_int	1
+vsql_session_var_lists_test.second_int	2
+vsql_session_var_lists_test.second_str	second
+SELECT vsql_session_var_lists_test.read_first_int();
+vsql_session_var_lists_test.read_first_int()
+1
+SELECT vsql_session_var_lists_test.read_second_int();
+vsql_session_var_lists_test.read_second_int()
+2
+SELECT vsql_session_var_lists_test.read_second_str();
+vsql_session_var_lists_test.read_second_str()
+second
+SET SESSION vsql_session_var_lists_test.first_int = 10;
+SET SESSION vsql_session_var_lists_test.second_int = 20;
+SET SESSION vsql_session_var_lists_test.second_str = 'changed';
+SELECT vsql_session_var_lists_test.read_first_int();
+vsql_session_var_lists_test.read_first_int()
+10
+SELECT vsql_session_var_lists_test.read_second_int();
+vsql_session_var_lists_test.read_second_int()
+20
+SELECT vsql_session_var_lists_test.read_second_str();
+vsql_session_var_lists_test.read_second_str()
+changed
+# Uninstall unregisters the variables of both lists
+UNINSTALL EXTENSION vsql_session_var_lists_test;
+SELECT COUNT(*) FROM performance_schema.global_variables
+WHERE VARIABLE_NAME LIKE 'vsql_session_var_lists_test.%';
+COUNT(*)
+0
+# The second list repeats a name from the first, so INSTALL fails
+call mtr.add_suppression("Failed to register session variable 'dup_int' for extension 'vsql_session_var_dup_test'");
+call mtr.add_suppression("duplicate variable name 'vsql_session_var_dup_test.dup_int'");
+INSTALL EXTENSION vsql_session_var_dup_test;
+ERROR HY000: Failed to load VEF extension 'vsql_session_var_dup_test': Failed to register session variable 'dup_int' for extension 'vsql_session_var_dup_test'
+# The first list's variables are unregistered too
+SELECT COUNT(*) FROM performance_schema.global_variables
+WHERE VARIABLE_NAME LIKE 'vsql_session_var_dup_test.%';
+COUNT(*)
+0
+# The extension that declares both lists correctly installs again
+INSTALL EXTENSION vsql_session_var_lists_test;
+SELECT vsql_session_var_lists_test.read_second_int();
+vsql_session_var_lists_test.read_second_int()
+2
+UNINSTALL EXTENSION vsql_session_var_lists_test;

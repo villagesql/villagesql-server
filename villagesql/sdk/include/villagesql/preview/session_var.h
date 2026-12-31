@@ -107,9 +107,10 @@ struct SessionVarDescriptor {
   }
 };
 
-// SessionVarCapability<N> holds N descriptors and the pointer array the server
-// reads during on_populate. Use make_capability() to construct one without
-// specifying N explicitly.
+// SessionVarCapability<N> holds N descriptors and the descriptor list the
+// server reads at load. Use make_capability() to construct one without
+// specifying N explicitly. An extension may declare several, each passed to
+// .with().
 template <size_t N>
 class SessionVarCapability
     : public ::vsql::detail::CapabilityBase<SessionVarCapability<N>> {
@@ -180,7 +181,7 @@ class SessionVarCapability
   class IntHandle {
    public:
     IntHandle() = default;
-    IntHandle(const vef_preview_session_var_t *abi, vef_session_var_handle_t *h)
+    IntHandle(const vef_session_var_service_t *abi, vef_session_var_handle_t *h)
         : abi_(abi), h_(h) {}
     IntHandle(const IntHandle &) = delete;
     IntHandle &operator=(const IntHandle &) = delete;
@@ -217,7 +218,7 @@ class SessionVarCapability
       h_ = nullptr;
     }
 
-    const vef_preview_session_var_t *abi_ = nullptr;
+    const vef_session_var_service_t *abi_ = nullptr;
     vef_session_var_handle_t *h_ = nullptr;
   };
 
@@ -283,15 +284,17 @@ class SessionVarCapability
   // with no name at the read site.
   IntVar int_var(const char *var_name) const { return IntVar(*this, var_name); }
 
-  // Read by the server's on_populate callback. Public so CapabilityTraits can
-  // return its address as capability_config.
+  // The item this capability adds to the session_var request. The server
+  // registers its variables at load, and its address identifies this
+  // capability in each read.
   vef_session_var_descriptor_list_t descriptor_list{};
 
  private:
   template <typename Capability>
   friend struct ::vsql::detail::CapabilityTraits;
 
-  const vef_preview_session_var_t *abi_ = nullptr;
+  // The server's service, published at the end of a successful vef_register.
+  const vef_session_var_service_t *abi_ = nullptr;
 
   std::array<vef_session_var_desc_t, N> descs_;
   std::array<const vef_session_var_desc_t *, N> ptrs_;

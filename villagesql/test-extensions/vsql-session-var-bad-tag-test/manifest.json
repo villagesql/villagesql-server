@@ -1,0 +1,7 @@
+{
+  "name": "vsql_session_var_bad_tag_test",
+  "version": "0.0.1",
+  "description": "VillageSQL test extension: its session_var request slot carries the wrong tag, so the server rejects it.",
+  "author": "VillageSQL Community",
+  "license": "GPL-2.0"
+}
