@@ -44,6 +44,7 @@
 #include <villagesql/preview/storage_builder.h>
 #include <villagesql/vsql.h>
 
+#include <atomic>
 #include <cassert>
 #include <charconv>
 #include <cstddef>
@@ -57,6 +58,11 @@ namespace storage = vsql::preview_storage;
 using vsql::preview_storage_builder::ColumnStoreCapability;
 using vsql::preview_storage_builder::make_column_store;
 using vsql::preview_storage_builder::StorageCapability;
+
+// Values inserted into the column stores and not yet purged. A test sees a
+// leaked value as a count that is too high, and a double free as one that is
+// too low. It is not reduced when a column store is dropped.
+static std::atomic<long long> g_live_values{0};
 
 // Per-column user context. Populated during create/load and used by every
 // subsequent storage call for that column.
@@ -308,6 +314,7 @@ bool stored_int_insert(Ctx *ctx, storage::MtrCtx::Ref mctx,
   data_page.clear_trx_id(kDelTrxOff, mctx);
 
   *col_ref = static_cast<storage::Column::Ref>(data_page.get_ref());
+  ++g_live_values;
   return false;
 }
 
@@ -398,7 +405,12 @@ bool stored_int_purge(Ctx * /*ctx*/, storage::MtrCtx::Ref /*mctx*/,
   // TODO(villagesql-beta): Free the individual data page once a per-page
   // release API is available. Until then, pages are reclaimed only when the
   // segment is dropped (on column drop).
+  --g_live_values;
   return false;
+}
+
+void stored_int_live_values(vsql::IntResult out) {
+  out.set(g_live_values.load());
 }
 
 // ============================================================================
@@ -486,9 +498,14 @@ static auto COLUMN_STORE = ColumnStoreCapability()
 
 using namespace vsql;
 
-VEF_GENERATE_ENTRY_POINTS(make_extension()
-                              .with(STORAGE)
-                              .with(COLUMN_STORE)
-                              .type(STORED_INT)
-                              .type(STORED_INT_2)
-                              .type(STORED_INT_P))
+VEF_GENERATE_ENTRY_POINTS(
+    make_extension()
+        .with(STORAGE)
+        .with(COLUMN_STORE)
+        .type(STORED_INT)
+        .type(STORED_INT_2)
+        .type(STORED_INT_P)
+        .func(make_func<&stored_int_live_values>("stored_int_live_values")
+                  .returns(INT)
+                  .no_params()
+                  .build()))

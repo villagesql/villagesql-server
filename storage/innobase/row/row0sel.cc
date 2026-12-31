@@ -5688,6 +5688,9 @@ rec_loop:
         if (next_buf == buf) {
           ut_a(prebuilt->n_fetch_cached == 0);
           next_buf = nullptr;
+        } else if (record_buffer != nullptr) {
+          // VillageSQL: Release the slot added by row_sel_fetch_last_buf.
+          record_buffer->remove_last();
         }
 
         /* Only fresh inserts may contain incomplete

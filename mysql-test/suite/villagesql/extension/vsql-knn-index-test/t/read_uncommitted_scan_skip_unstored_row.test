@@ -1,0 +1,53 @@
+# A READ UNCOMMITTED table scan that fills the server's record buffer must
+# skip a row being inserted whose custom column value is not in the column
+# store yet.
+#
+# The clustered record is written before the column value, and until then it
+# holds the empty column reference. row_sel_store_mysql_rec returns false for
+# it, so the scan pretends that the row does not exist. When the row was to
+# go into the record buffer, its slot was already added
+# (row_sel_fetch_last_buf) and is not removed again, so the next row asserts
+# record_buffer->records() == prebuilt->n_fetch_cached (row0sel.cc).
+#
+# INSERT of row 6 parks at villagesql_ins_clust_before_column_insert, between
+# rows 1 to 5 and 7 to 10. Another connection scans the table at READ
+# UNCOMMITTED.
+#
+# Expected: the scan returns every row but 6.
+
+--source include/have_debug_sync.inc
+
+INSTALL EXTENSION vsql_knn_index_test;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v KVECTOR
+);
+INSERT INTO t (id, v) VALUES
+(1, '[1,0,0,0]'), (2, '[2,0,0,0]'), (3, '[3,0,0,0]'), (4, '[4,0,0,0]'),
+(5, '[5,0,0,0]'), (7, '[7,0,0,0]'), (8, '[8,0,0,0]'), (9, '[9,0,0,0]'),
+(10, '[10,0,0,0]');
+
+connect (con_insert,localhost,root,,test);
+--echo # con_insert: park the insert of row 6 before its column store write
+SET DEBUG_SYNC = 'villagesql_ins_clust_before_column_insert SIGNAL written WAIT_FOR go';
+--send INSERT INTO t (id, v) VALUES (6, '[6,0,0,0]')
+
+connection default;
+SET DEBUG_SYNC = 'now WAIT_FOR written';
+
+--echo # Scan the table at READ UNCOMMITTED
+SET SESSION TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+SELECT id, KVECTOR::to_string(v) FROM t;
+SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+
+SET DEBUG_SYNC = 'now SIGNAL go';
+connection con_insert;
+--reap
+disconnect con_insert;
+
+connection default;
+SET DEBUG_SYNC = 'RESET';
+SELECT id FROM t ORDER BY id;
+
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;

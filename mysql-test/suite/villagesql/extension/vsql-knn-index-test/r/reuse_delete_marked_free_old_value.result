@@ -1,0 +1,46 @@
+INSTALL EXTENSION vsql_knn_index_test;
+#
+# Delete and insert in one transaction: 0, in two transactions: 1. Now 0
+#
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+INSERT INTO t VALUES (1, '[1,0,0,0]');
+# Batch 1: 500 rounds of DELETE and INSERT of the same key, purge stopped
+SET GLOBAL innodb_purge_stop_now = ON;
+# Purge frees the old values
+SET GLOBAL innodb_purge_run_now = ON;
+# Batch 2: the same, which must reuse the freed pages
+SET GLOBAL innodb_purge_stop_now = ON;
+SET GLOBAL innodb_purge_run_now = ON;
+# no_growth is 1 if the tablespace did not grow in batch 2
+no_growth
+1
+SELECT COUNT(*) AS n FROM t;
+n
+1
+CHECK TABLE t;
+Table	Op	Msg_type	Msg_text
+test.t	check	status	OK
+DROP TABLE t;
+#
+# Delete and insert in one transaction: 0, in two transactions: 1. Now 1
+#
+CREATE TABLE t (id INT PRIMARY KEY, v KVECTOR);
+INSERT INTO t VALUES (1, '[1,0,0,0]');
+# Batch 1: 500 rounds of DELETE and INSERT of the same key, purge stopped
+SET GLOBAL innodb_purge_stop_now = ON;
+# Purge frees the old values
+SET GLOBAL innodb_purge_run_now = ON;
+# Batch 2: the same, which must reuse the freed pages
+SET GLOBAL innodb_purge_stop_now = ON;
+SET GLOBAL innodb_purge_run_now = ON;
+# no_growth is 1 if the tablespace did not grow in batch 2
+no_growth
+1
+SELECT COUNT(*) AS n FROM t;
+n
+1
+CHECK TABLE t;
+Table	Op	Msg_type	Msg_text
+test.t	check	status	OK
+DROP TABLE t;
+UNINSTALL EXTENSION vsql_knn_index_test;
