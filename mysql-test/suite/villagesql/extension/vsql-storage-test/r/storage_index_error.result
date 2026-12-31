@@ -1,0 +1,32 @@
+INSTALL EXTENSION vsql_storage_test;
+# CREATE TABLE with the index
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT, KEY idx (n));
+ERROR HY000: Custom index: Indexing for types with column store is supported only with custom index.
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT, UNIQUE KEY idx (n));
+ERROR HY000: Custom index: Indexing for types with column store is supported only with custom index.
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT, KEY idx (id, n));
+ERROR HY000: Custom index: Indexing for types with column store is supported only with custom index.
+# Adding the index to a populated table
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT);
+INSERT INTO t1 VALUES (1, '42');
+CREATE INDEX idx ON t1 (n);
+ERROR HY000: Custom index: Indexing for types with column store is supported only with custom index.
+ALTER TABLE t1 ADD INDEX idx (n), ALGORITHM=INPLACE;
+ERROR HY000: Custom index: Indexing for types with column store is supported only with custom index.
+ALTER TABLE t1 ADD INDEX idx (n), ALGORITHM=COPY;
+ERROR HY000: Custom index: Indexing for types with column store is supported only with custom index.
+ALTER TABLE t1 ADD COLUMN m STORED_INT, ADD INDEX idx (m);
+ERROR HY000: Custom index: Indexing for types with column store is supported only with custom index.
+# The table is unchanged
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id` int NOT NULL,
+  `n` vsql_storage_test.STORED_INT DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, n FROM t1;
+id	n
+1	42
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_storage_test;

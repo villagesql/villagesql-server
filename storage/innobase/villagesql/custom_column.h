@@ -111,13 +111,14 @@ class Custom_column {
   bool matches_mysql_type(const Field *field) const;
 
   // Returns true if ha_alter_info adds or drops a column with extended storage.
-  static bool alter_add_drop_with_extended_storage(
-      const Alter_inplace_info *ha_alter_info, const TABLE *table);
+  // If raise_error is set, also reports that ALGORITHM=INSTANT is not supported
+  // for it.
+  static bool check_add_drop(const Alter_inplace_info *ha_alter_info,
+                             const TABLE *table, bool raise_error);
 
-  // Reports an error and returns true if table has a column with extended
-  // storage. Called for a table with compressed pages, which extended storage
-  // does not support.
-  static bool check_compressed(const TABLE *table);
+  // Checks whether the table definition is supported by the custom column
+  // store. Reports an error and returns true if it is not supported.
+  static bool check_for_ddl(const TABLE *table, bool compressed);
 
   // Returns true if ha_alter_info moves an existing column to or from extended
   // storage, or changes the custom type of a column with extended storage.

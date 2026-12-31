@@ -31,6 +31,7 @@
 #include "custom_column.h"
 #include "sql/dd/types/index.h"
 #include "sql/dd/types/table.h"
+#include "sql/field.h"
 #include "sql/handler.h"
 #include "sql/table.h"
 #include "storage/innobase/handler/ha_innodb.h"
@@ -54,6 +55,7 @@
 #include "storage/innobase/include/row0row.h"
 #include "storage/innobase/include/row0sel.h"
 #include "storage/innobase/include/row0vers.h"
+#include "storage/innobase/include/srv0srv.h"
 #include "storage/innobase/include/sync0debug.h"
 #include "storage/innobase/include/trx0sys.h"
 #include "storage/innobase/include/univ.i"
@@ -61,6 +63,7 @@
 #include "villagesql/schema/descriptor/index_context.h"
 #include "villagesql/schema/descriptor/index_profile_descriptor.h"
 #include "villagesql/schema/descriptor/index_type_descriptor.h"
+#include "villagesql/schema/descriptor/type_context.h"
 #include "villagesql/types/util.h"
 #include "villagesql/veb/veb_file.h"
 
@@ -378,7 +381,11 @@ static bool vef_index_trx_is_visible_impl(vef_index_ref_t index_ref,
   }
 
   const ReadView *view = trx_get_read_view(reader);
-  // READ UNCOMMITTED reads the latest version of a record.
+  // READ UNCOMMITTED reads the latest version of a record. innodb_read_only
+  // mode creates no read views, and every change is visible. A consistent read
+  // has a view otherwise.
+  ut_ad(view != nullptr || srv_read_only_mode ||
+        reader->isolation_level == TRX_ISO_READ_UNCOMMITTED);
   if (reader->isolation_level == TRX_ISO_READ_UNCOMMITTED || view == nullptr) {
     return true;
   }
@@ -837,39 +844,68 @@ void Custom_index::load_all(dict_table_t *table, const dd::Table *dd_table,
   }
 }
 
-bool Custom_index::check_compressed(const TABLE *table) {
+bool Custom_index::check_for_ddl(const TABLE *table, bool compressed) {
+  // Checks whether the key part references a column stored in a column store.
+  auto has_extended = [table](const KEY_PART_INFO &key_part) {
+    const Field *field = table->field[key_part.field->field_index()];
+    const TypeContext *tc = field->get_type_context();
+    return !field->is_virtual_gcol() && tc != nullptr && tc->storage_intf();
+  };
+
   for (uint k = 0; k < table->s->keys; k++) {
     const KEY *key = &table->key_info[k];
-    if (key->custom_index_context == nullptr) continue;
-    villagesql_error(
-        "ROW_FORMAT=COMPRESSED is not supported for custom index '%s'.", MYF(0),
-        key->name);
-    return true;
+    const IndexContext *context = key->custom_index_context;
+    const KEY_PART_INFO *begin = key->key_part;
+    const KEY_PART_INFO *end = begin + key->user_defined_key_parts;
+
+    if (context == nullptr) {
+      // TODO(villagesql-indexing): Support other indexes on column storage.
+      if (std::any_of(begin, end, has_extended)) {
+        villagesql_error(
+            "Custom index: Indexing for types with column store is supported "
+            "only with custom index.",
+            MYF(0));
+        return true;
+      }
+      continue;
+    }
+    // TODO(villagesql-indexing): Support custom indexes on partitioned tables.
+    if (table->part_info != nullptr) {
+      villagesql_error("Custom index: Not supported on partitioned tables",
+                       MYF(0));
+      return true;
+    }
+    if (compressed) {
+      villagesql_error(
+          "Custom index: ROW_FORMAT=COMPRESSED is not supported for index "
+          "'%s'.",
+          MYF(0), key->name);
+      return true;
+    }
+    if ((context->descriptor()->intf().storage_props &
+         VEF_INDEX_STORAGE_HAS_COLUMN_REF) == 0) {
+      continue;
+    }
+    const KEY_PART_INFO *inline_part =
+        std::find_if_not(begin, end, has_extended);
+    if (inline_part != end) {
+      villagesql_error(
+          "Custom index: Index `%s` requires column store for key column "
+          "`%s`",
+          MYF(0), key->name,
+          table->field[inline_part->field->field_index()]->field_name);
+      return true;
+    }
   }
   return false;
 }
 
-bool Custom_index::has_column_ref(const dict_index_t *index) {
-  return (index->custom_index->interface().storage_props &
-          VEF_INDEX_STORAGE_HAS_COLUMN_REF) != 0;
-}
+// Rows inserted by index builds with custom_index_build_insert_fail set.
+IF_DEBUG(static std::atomic<int> n_build_rows{0};)
 
 dberr_t Custom_index::create(dict_index_t *index, trx_id_t trx_id) {
   ut_a(is_custom(index));
-
-  // The index keys on column references, which only column storage provides.
-  if (has_column_ref(index)) {
-    for (uint32_t i = 0; i < index->n_user_defined_cols; i++) {
-      const dict_col_t *col = index->get_field(i)->col;
-      if (!col->stored_by_extn()) {
-        Report_error() << "Custom index " << index->name << " of table "
-                       << index->table->name
-                       << " requires column storage for key column `"
-                       << index->table->get_col_name(col->ind) << "`";
-        return DB_VILLAGESQL_ERROR;
-      }
-    }
-  }
+  IF_DEBUG(n_build_rows = 0;)
 
   index->page = FIL_NULL;
   index->trx_id = trx_id;
@@ -1137,9 +1173,8 @@ dberr_t Custom_index::insert_for_build(dict_index_t *index, trx_id_t trx_id,
 
   // Fail the third row inserted while the debug point is set.
   IF_ENABLED(
-      "custom_index_build_insert_fail", static std::atomic<int> n_rows{0};
-      if (err == DB_SUCCESS && ++n_rows == 3) {
-        n_rows = 0;
+      "custom_index_build_insert_fail",
+      if (err == DB_SUCCESS && ++n_build_rows == 3) {
         err = DB_VILLAGESQL_ERROR;
       });
 

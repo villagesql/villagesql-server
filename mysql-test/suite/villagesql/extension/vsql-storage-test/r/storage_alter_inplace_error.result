@@ -69,7 +69,84 @@ id	n	i	c
 1	42	10	NULL
 2	-7	20	NULL
 3	NULL	30	NULL
+#
+# Plain column to extended storage
+#
+CREATE TABLE t3 (id INT PRIMARY KEY, v VARCHAR(20));
+INSERT INTO t3 VALUES (1, '5'), (2, '6');
+ALTER TABLE t3 MODIFY v STORED_INT, ALGORITHM=INPLACE;
+ERROR HY000: Cannot convert column 'v' to custom type 'STORED_INT'
+ALTER TABLE t3 MODIFY v STORED_INT, ALGORITHM=COPY;
+ERROR HY000: Cannot convert column 'v' to custom type 'STORED_INT'
+SHOW CREATE TABLE t3;
+Table	Create Table
+t3	CREATE TABLE `t3` (
+  `id` int NOT NULL,
+  `v` varchar(20) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, v FROM t3 ORDER BY id;
+id	v
+1	5
+2	6
+#
+# One extended storage type to another
+#
+ALTER TABLE t2 MODIFY a STORED_INT_2, ALGORITHM=INPLACE;
+ERROR HY000: Cannot convert between incompatible custom types 'vsql_storage_test.STORED_INT' and 'vsql_storage_test.STORED_INT_2'
+ALTER TABLE t2 MODIFY a STORED_INT_2, ALGORITHM=COPY;
+ERROR HY000: Cannot convert between incompatible custom types 'vsql_storage_test.STORED_INT' and 'vsql_storage_test.STORED_INT_2'
+SHOW CREATE TABLE t2;
+Table	Create Table
+t2	CREATE TABLE `t2` (
+  `id` int NOT NULL,
+  `a` vsql_storage_test.STORED_INT DEFAULT NULL,
+  `b` vsql_storage_test.STORED_INT_2 DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, a, b FROM t2 ORDER BY id;
+id	a	b
+1	1	2
+2	3	4
+#
+# Change of type parameters
+#
+CREATE TABLE t4 (id INT PRIMARY KEY, p STORED_INT_P(1));
+INSERT INTO t4 VALUES (1, '7'), (2, '8');
+ALTER TABLE t4 MODIFY p STORED_INT_P(2), ALGORITHM=INPLACE;
+ERROR HY000: Cannot convert between incompatible custom types 'vsql_storage_test.STORED_INT_P(1)' and 'vsql_storage_test.STORED_INT_P(2)'
+ALTER TABLE t4 MODIFY p STORED_INT_P(2), ALGORITHM=COPY;
+ERROR HY000: Cannot convert between incompatible custom types 'vsql_storage_test.STORED_INT_P(1)' and 'vsql_storage_test.STORED_INT_P(2)'
+SHOW CREATE TABLE t4;
+Table	Create Table
+t4	CREATE TABLE `t4` (
+  `id` int NOT NULL,
+  `p` vsql_storage_test.STORED_INT_P(1) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, p FROM t4 ORDER BY id;
+id	p
+1	7
+2	8
+#
+# ALGORITHM=DEFAULT falls back to COPY
+#
+ALTER TABLE t1 MODIFY n VARBINARY(100), ALGORITHM=DEFAULT;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id` int NOT NULL,
+  `n` varbinary(100) DEFAULT NULL,
+  `i` int NOT NULL,
+  `c` int DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, n, i, c FROM t1 ORDER BY id;
+id	n	i	c
+1	42	10	NULL
+2	-7	20	NULL
+3	NULL	30	NULL
 # Cleanup
-DROP TABLE t1, t2;
+DROP TABLE t1, t2, t3, t4;
 # Uninstall extension
 UNINSTALL EXTENSION vsql_storage_test;

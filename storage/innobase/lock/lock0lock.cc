@@ -1,6 +1,7 @@
 /*****************************************************************************
 
 Copyright (c) 1996, 2026, Oracle and/or its affiliates.
+Copyright (c) 2026 VillageSQL Contributors
 
 This program is free software; you can redistribute it and/or modify it under
 the terms of the GNU General Public License, version 2.0, as published by the
@@ -1469,6 +1470,14 @@ dberr_t RecLock::add_to_waitq(const lock_t *wait_for, const lock_prdt_t *prdt) {
 
   if (m_trx->in_innodb & TRX_FORCE_ROLLBACK) {
     return (DB_DEADLOCK);
+  }
+
+  // VillageSQL: A mapping B-tree operation must not wait, as a retry would
+  // apply the custom index change twice. No path is expected to get here. Fail
+  // before a lock is queued.
+  if (m_index->has_mapping_btree()) {
+    ut_d(ut_error);
+    ut_o(return (DB_DEADLOCK));
   }
 
   m_mode |= LOCK_WAIT;
@@ -5177,7 +5186,10 @@ dberr_t lock_rec_insert_check_and_lock(
     "predicate lock" to protect the "range" */
     ut_ad(!dict_index_is_spatial(index));
 
-    if (!lock_rec_has_any(lock_sys->rec_hash, block->get_page_id(), heap_no)) {
+    // VillageSQL: No read locks records in a mapping B-tree, so a gap lock
+    // there protects nothing.
+    if (index->has_mapping_btree() ||
+        !lock_rec_has_any(lock_sys->rec_hash, block->get_page_id(), heap_no)) {
       *inherit = false;
     } else {
       *inherit = true;

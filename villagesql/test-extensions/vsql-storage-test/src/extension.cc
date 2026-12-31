@@ -30,6 +30,10 @@
 //                 String representation is the decimal integer, e.g. '42',
 //                 '-7', '0'.
 //
+//   STORED_INT_P(N) - STORED_INT with a type parameter. N has no effect on the
+//                 value or its storage; it only lets a test change the type
+//                 parameters of a column with extended storage.
+//
 // Page data layout (absolute page offsets, within the DATA area):
 //   HEADER_SIZE + 0  [8 bytes] — encoded integer value (as written by
 //                                 from_string)
@@ -45,6 +49,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <map>
+#include <string>
 #include <string_view>
 
 namespace storage = vsql::preview_storage;
@@ -144,6 +150,76 @@ void stored_int_to_string(vsql::CustomArg in, vsql::StringResult out) {
 int stored_int_compare(vsql::CustomArg a, vsql::CustomArg b) {
   // Receives the full persisted field (16 bytes: ref + value). The value is
   // in the last 8 bytes regardless of whether the ref has been written yet.
+  auto va = a.value();
+  auto vb = b.value();
+  if (va.size() < kFieldSize || vb.size() < kFieldSize) return 0;
+  int64_t v_a = read_be64(va.data() + kRefSize);
+  int64_t v_b = read_be64(vb.data() + kRefSize);
+  if (v_a < v_b) return -1;
+  if (v_a > v_b) return 1;
+  return 0;
+}
+
+// ============================================================================
+// Parameterized codec for STORED_INT_P
+// ============================================================================
+
+struct StoredIntParams {
+  int64_t width = 0;
+
+  static StoredIntParams parse(
+      const std::map<std::string, std::string> &params) {
+    StoredIntParams p;
+    auto it = params.find("width");
+    if (it != params.end()) {
+      p.width = strtoll(it->second.c_str(), nullptr, 10);
+    }
+    return p;
+  }
+
+  static void to_strings(const StoredIntParams &p,
+                         std::map<std::string, std::string> &out) {
+    out["width"] = std::to_string(p.width);
+  }
+};
+
+bool stored_int_p_int_to_params(int64_t value,
+                                std::map<std::string, std::string> &params,
+                                char * /*error_msg*/) {
+  params["width"] = std::to_string(value);
+  return false;
+}
+
+bool stored_int_p_resolve_params(
+    const std::map<std::string, std::string> &params,
+    vsql::ResolvedTypeParams *result, char *error_msg) {
+  if (params.find("width") == params.end()) {
+    snprintf(error_msg, VEF_MAX_ERROR_LEN, "STORED_INT_P requires a width");
+    return true;
+  }
+  result->persisted_length = kFieldSize;
+  result->max_decode_buffer_length = 22;
+  return false;
+}
+
+void stored_int_p_from_string(vsql::MaybeParams<StoredIntParams> &,
+                              std::string_view s, vsql::CustomResult out) {
+  stored_int_from_string(s, out);
+}
+
+void stored_int_p_to_string(vsql::CustomArgWith<StoredIntParams> in,
+                            vsql::StringResult out) {
+  auto data = in.value();
+  if (data.size() < kFieldSize) return;  // wrapper default ERROR
+  int64_t val = read_be64(data.data() + kRefSize);
+  auto buf = out.buffer();
+  auto [ptr, ec] = std::to_chars(buf.data(), buf.data() + buf.size(), val);
+  if (ec != std::errc{}) return;
+  out.set_length(static_cast<size_t>(ptr - buf.data()));
+}
+
+int stored_int_p_compare(vsql::CustomArgWith<StoredIntParams> a,
+                         vsql::CustomArgWith<StoredIntParams> b) {
   auto va = a.value();
   auto vb = b.value();
   if (va.size() < kFieldSize || vb.size() < kFieldSize) return 0;
@@ -331,6 +407,7 @@ bool stored_int_purge(Ctx * /*ctx*/, storage::MtrCtx::Ref /*mctx*/,
 
 static constexpr const char kStoredIntTypeName[] = "STORED_INT";
 static constexpr const char kStoredInt2TypeName[] = "STORED_INT_2";
+static constexpr const char kStoredIntPTypeName[] = "STORED_INT_P";
 
 constexpr auto STORED_INT =
     vsql::make_type<kStoredIntTypeName>()
@@ -354,6 +431,20 @@ constexpr auto STORED_INT_2 = vsql::make_type<kStoredInt2TypeName>()
                                   .intrinsic_default_str("0")
                                   .build();
 
+constexpr auto STORED_INT_P =
+    vsql::make_type<kStoredIntPTypeName>()
+        .persisted_length(-1)
+        .max_decode_buffer_length(22)
+        .max_persisted_length(kFieldSize)
+        .params<StoredIntParams>()
+        .int_to_params<&stored_int_p_int_to_params>()
+        .resolve_params<&stored_int_p_resolve_params>()
+        .from_string<&stored_int_p_from_string>()
+        .to_string<&stored_int_p_to_string>()
+        .compare<&stored_int_p_compare>()
+        .intrinsic_default_str("0")
+        .build();
+
 static constexpr auto kStoredIntStorage =
     make_column_store<StoredIntCtx>(STORED_INT)
         .create<&stored_int_create>()
@@ -376,10 +467,22 @@ static constexpr auto kStoredInt2Storage =
         .purge<&stored_int_purge>()
         .build();
 
+static constexpr auto kStoredIntPStorage =
+    make_column_store<StoredIntCtx>(STORED_INT_P)
+        .create<&stored_int_create>()
+        .drop<&stored_int_drop>()
+        .load<&stored_int_load>()
+        .insert<&stored_int_insert>()
+        .select<&stored_int_select>()
+        .mark_delete<&stored_int_mark_delete>()
+        .purge<&stored_int_purge>()
+        .build();
+
 static auto STORAGE = StorageCapability{};
 static auto COLUMN_STORE = ColumnStoreCapability()
                                .column_store(kStoredIntStorage)
-                               .column_store(kStoredInt2Storage);
+                               .column_store(kStoredInt2Storage)
+                               .column_store(kStoredIntPStorage);
 
 using namespace vsql;
 
@@ -387,4 +490,5 @@ VEF_GENERATE_ENTRY_POINTS(make_extension()
                               .with(STORAGE)
                               .with(COLUMN_STORE)
                               .type(STORED_INT)
-                              .type(STORED_INT_2))
+                              .type(STORED_INT_2)
+                              .type(STORED_INT_P))

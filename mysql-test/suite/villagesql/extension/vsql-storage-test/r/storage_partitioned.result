@@ -1,0 +1,37 @@
+INSTALL EXTENSION vsql_storage_test;
+# CREATE TABLE of a partitioned table
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT)
+PARTITION BY HASH (id) PARTITIONS 2;
+ERROR HY000: Custom column: Column store is not supported on partitioned tables, as used by column 'n'.
+# Partitioning a table that has the column
+CREATE TABLE t1 (id INT PRIMARY KEY, n STORED_INT);
+INSERT INTO t1 VALUES (1, '42');
+ALTER TABLE t1 PARTITION BY HASH (id) PARTITIONS 2;
+ERROR HY000: Custom column: Column store is not supported on partitioned tables, as used by column 'n'.
+SELECT id, n FROM t1;
+id	n
+1	42
+DROP TABLE t1;
+# Adding the column to a partitioned table
+CREATE TABLE t1 (id INT PRIMARY KEY, k INT)
+PARTITION BY HASH (id) PARTITIONS 2;
+INSERT INTO t1 VALUES (1, 10), (2, 20);
+ALTER TABLE t1 ADD COLUMN n STORED_INT;
+ERROR HY000: Custom column: Column store is not supported on partitioned tables, as used by column 'n'.
+ALTER TABLE t1 ADD COLUMN n STORED_INT, ALGORITHM=INSTANT;
+ERROR HY000: Custom column: Column store is not supported for ALGORITHM=INSTANT, as used by column 'n'.
+ALTER TABLE t1 ADD COLUMN n STORED_INT, ALGORITHM=INPLACE;
+ERROR HY000: Custom column: Column store is not supported on partitioned tables, as used by column 'n'.
+ALTER TABLE t1 ADD COLUMN n STORED_INT, ALGORITHM=COPY;
+ERROR HY000: Custom column: Column store is not supported on partitioned tables, as used by column 'n'.
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id` int NOT NULL,
+  `k` int DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+/*!50100 PARTITION BY HASH (`id`)
+PARTITIONS 2 */
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_storage_test;
