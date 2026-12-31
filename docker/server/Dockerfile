@@ -39,6 +39,11 @@ COPY . /source
 # Build and install
 # VSQL_PRE_RELEASE_VERSION defaults to "dev"; set to "" for release builds
 ARG VSQL_PRE_RELEASE_VERSION=dev
+# The VEF build ID and its commit. The build context has no .git, so compute
+# them on the checkout first, e.g. with publish_image.sh, or with
+#   cmake -DSRC_DIR=. -P villagesql/cmake/vef_build_id.cmake
+ARG VEF_BUILD_ID
+ARG VEF_BUILD_COMMIT
 RUN mkdir /build && cd /build && \
     cmake /source \
         -DCMAKE_INSTALL_PREFIX=/usr \
@@ -51,6 +56,8 @@ RUN mkdir /build && cd /build && \
         -DMYSQL_UNIX_ADDR=/var/run/mysqld/mysqld.sock \
         -DMYSQLX_UNIX_ADDR=/var/run/mysqld/mysqlx.sock \
         -DVSQL_PRE_RELEASE_VERSION="$VSQL_PRE_RELEASE_VERSION" \
+        -DVEF_BUILD_ID="$VEF_BUILD_ID" \
+        -DVEF_BUILD_COMMIT="$VEF_BUILD_COMMIT" \
     && make -j"$(nproc)" \
     && make install DESTDIR=/install
 

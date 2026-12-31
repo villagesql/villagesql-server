@@ -216,11 +216,21 @@ fields only, because a slot adds a pointer hop per call.
 ### Dev extensions are coupled to their server build
 
 The dev ABI changes between builds while its protocol number stays the same, and
-the server's load check compares only that number. An extension built against
-the dev SDK must therefore be built with the SDK from the same server build.
-Running it on another build may load and then misbehave.
-TODO(villagesql-beta): Decide how to enforce this coupling, for example by
-having the load check compare a build ID or commit hash.
+what the server does with a dev entry can change with no header change at all.
+So an extension built against the dev SDK must be built with the SDK from the
+same server build.
+
+The server enforces this with a build ID, a hash of the server source, minus
+tooling, tests and extensions (see `villagesql/cmake/vef_build_id.cmake`). The
+dev SDK holds it in `villagesql/build_id.h` and `villagesql/abi.json`, and every
+extension it builds exports it as `VEF_BUILD_ID_SYMBOL`. When `vef_register`
+returns the dev protocol, the server checks the ID before it reads anything past
+the stable prefix of the registration. It refuses an extension whose ID differs
+from its own, and one without an ID. Stable extensions are not checked.
+
+An installed dev extension that no longer matches aborts startup, so upgrading a
+server that has one takes manual steps. Clone refuses a donor whose dev
+extensions were built for another server build.
 
 The server loads dev extensions only with `vsql_allow_preview_extensions` ON.
 See [the preview README](include/villagesql/preview/README.md).

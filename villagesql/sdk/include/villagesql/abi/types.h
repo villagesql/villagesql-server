@@ -1346,4 +1346,12 @@ typedef void (*vef_unregister_func_t)(vef_unregister_arg_t *const arg,
 #define VEF_REGISTER_FUNC_NAME "vef_register"
 #define VEF_UNREGISTER_FUNC_NAME "vef_unregister"
 
+// A dev extension also exports two NUL-terminated char arrays. The first holds
+// the build ID of the server whose SDK built it. When vef_register returns a
+// dev protocol, the server loads the extension only if the ID matches its own.
+// The second holds the commit the ID came from, only for error messages. A
+// stable extension need not export either, and the server ignores them.
+#define VEF_BUILD_ID_SYMBOL "vef_build_id"
+#define VEF_BUILD_COMMIT_SYMBOL "vef_build_commit"
+
 #endif  // VILLAGESQL_ABI_TYPES_H_

@@ -1,0 +1,74 @@
+# Clone refuses a donor whose dev extensions were built for another server
+# build.
+#
+# A dev extension loads only on the server build whose SDK built it. The
+# recipient has the same .veb file as the donor, so after the clone it would
+# fail to start whenever the two builds differ. The donor sends its build ID and
+# which extensions are dev, and the recipient refuses the clone up front. Stable
+# extensions are not checked.
+#
+# Donor     = default instance (mysqld.1), made to report another build ID.
+# Recipient = instance 2 (mysqld.2): runs CLONE against the donor.
+
+--source include/have_debug.inc
+--source include/have_clone_plugin.inc
+--source include/have_log_bin.inc
+
+--disable_query_log
+call mtr.add_suppression("\\[Warning\\] .*MY-\\d+.* Non innodb table: .* is not cloned and is empty.");
+--enable_query_log
+
+--replace_result $CLONE_PLUGIN CLONE_PLUGIN
+--eval INSTALL PLUGIN clone SONAME '$CLONE_PLUGIN'
+
+# vsql_noop_test is built with the dev SDK, vsql_complex with the stable SDK.
+INSTALL EXTENSION vsql_noop_test;
+INSTALL EXTENSION vsql_complex;
+SET GLOBAL debug = '+d,villagesql_clone_donor_other_build';
+
+--let $DONOR_PORT = `SELECT @@port`
+
+--connect (recipient, 127.0.0.1, root,, test, $SERVER_PORT_2)
+--replace_result $CLONE_PLUGIN CLONE_PLUGIN
+--eval INSTALL PLUGIN clone SONAME '$CLONE_PLUGIN'
+
+--disable_query_log
+call mtr.add_suppression("\\[Clone\\] Plugin Clone reported: 'Client: .*xtension .*");
+--enable_query_log
+
+--let $CLONE_DATADIR = $MYSQL_TMP_DIR/clone_build_id_data
+
+--echo #
+--echo # Case 1: the donor has a dev extension and another build ID -> clone
+--echo #         fails before any data transfer.
+--echo #
+--replace_result $DONOR_PORT DONOR_PORT
+--eval SET GLOBAL clone_valid_donor_list = '127.0.0.1:$DONOR_PORT'
+--replace_result $CLONE_DATADIR CLONE_DATADIR $DONOR_PORT DONOR_PORT
+--replace_regex /this server build [0-9a-f]+ \(commit [0-9a-f]+\)/this server build BUILD_ID (commit COMMIT)/
+--error ER_VILLAGESQL_GENERIC_ERROR
+--eval CLONE INSTANCE FROM root@127.0.0.1:$DONOR_PORT IDENTIFIED BY '' DATA DIRECTORY = '$CLONE_DATADIR'
+
+--echo #
+--echo # Case 2: only the stable extension is left -> the build IDs still
+--echo #         differ, and the clone completes.
+--echo #
+--connection default
+UNINSTALL EXTENSION vsql_noop_test;
+
+--connection recipient
+--let $HOST = 127.0.0.1
+--let $PORT = $DONOR_PORT
+--let $USER = root
+--let remote_clone = 1
+--source ../../../clone/include/clone_command.inc
+--echo # Clone succeeded.
+
+UNINSTALL PLUGIN clone;
+--disconnect recipient
+--force-rmdir $CLONE_DATADIR
+
+--connection default
+SET GLOBAL debug = '-d,villagesql_clone_donor_other_build';
+UNINSTALL EXTENSION vsql_complex;
+UNINSTALL PLUGIN clone;

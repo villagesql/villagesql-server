@@ -177,6 +177,7 @@ constexpr auto make_extension() {
 // VEF_GENERATE_ENTRY_POINTS which generates the full extern "C" entry points.
 
 #define VEF_GENERATE_REGISTRATION(ext)                                   \
+  VEF_GENERATE_BUILD_ID_SYMBOLS()                                        \
   namespace {                                                            \
   vef_registration_t _vef_reg;                                           \
   bool _vef_reg_initialized = false;                                     \
@@ -207,6 +208,7 @@ constexpr auto make_extension() {
 // Must be called in a .cc file, not a header (defines functions/variables).
 
 #define VEF_GENERATE_ENTRY_POINTS(ext)                                   \
+  VEF_GENERATE_BUILD_ID_SYMBOLS()                                        \
   namespace {                                                            \
   vef_registration_t vef_reg_;                                           \
   bool vef_reg_initialized_ = false;                                     \

@@ -1,0 +1,16 @@
+# An extension from another build may fail its own checks of the dev structs in
+# vef_register. The server reports the build mismatch, not that failure. A debug
+# hook hands vsql_build_id_mismatch_test a ping slot with the wrong tag, so the
+# SDK's tag check fails inside vef_register.
+
+--source include/have_debug.inc
+
+call mtr.add_suppression("extension and server come from different builds");
+
+SET GLOBAL debug = '+d,villagesql_slot_ping_bad_tag';
+--replace_regex /server build [0-9a-f]+ \(commit [0-9a-f]+\)/server build BUILD_ID (commit COMMIT)/ /extension build 0000000000000000 \(commit [0-9a-f]+\)/extension build 0000000000000000 (commit COMMIT)/
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION vsql_build_id_mismatch_test;
+SET GLOBAL debug = '-d,villagesql_slot_ping_bad_tag';
+
+SELECT * FROM INFORMATION_SCHEMA.EXTENSIONS;

@@ -169,6 +169,15 @@ else
         -cf - . | tar -C "$STAGING/$VSQL_SRC_DIR" -xf -
 fi
 
+# The staged copy has no .git, so compute the VEF build ID here and leave it
+# where configure looks for it. It covers HEAD, even with --worktree. The
+# safe.directory setting matches $GIT above.
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$SOURCE_DIR" \
+    cmake -DSRC_DIR="$SOURCE_DIR" \
+    -P "$SOURCE_DIR/villagesql/cmake/vef_build_id.cmake" \
+    > "$STAGING/$VSQL_SRC_DIR/VEF_BUILD_ID" || die "Cannot compute the VEF build ID"
+log_info "$(head -1 "$STAGING/$VSQL_SRC_DIR/VEF_BUILD_ID")"
+
 # Fail fast on a tarball that is missing build inputs. Without this, an
 # over-broad exclude surfaces as an unrelated-looking cmake error several
 # minutes into %build.

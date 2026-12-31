@@ -1,0 +1,4 @@
+{
+  "build_id": "@VEF_BUILD_ID@",
+  "commit": "@VEF_BUILD_COMMIT@"
+}

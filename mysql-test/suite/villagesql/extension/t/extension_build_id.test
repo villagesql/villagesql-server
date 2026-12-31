@@ -1,0 +1,24 @@
+# A dev extension loads only on the server build whose SDK built it. It exports
+# that build's ID, and the server checks it once vef_register returns the dev
+# protocol.
+
+call mtr.add_suppression("extension and server come from different builds");
+call mtr.add_suppression("exports no build ID");
+
+--echo # Built with this server's SDK: loads.
+INSTALL EXTENSION vsql_noop_test;
+SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS;
+UNINSTALL EXTENSION vsql_noop_test;
+
+--echo # Exports another build's ID: refused.
+--replace_regex /server build [0-9a-f]+ \(commit [0-9a-f]+\)/server build BUILD_ID (commit COMMIT)/ /extension build 0000000000000000 \(commit [0-9a-f]+\)/extension build 0000000000000000 (commit COMMIT)/
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION vsql_build_id_mismatch_test;
+
+--echo # Registers at the dev protocol without a build ID: refused.
+--replace_regex /protocol version [0-9]+/protocol version CURRENT_PROTOCOL/ /server build \(build [0-9a-f]+, commit [0-9a-f]+\)/server build (build BUILD_ID, commit COMMIT)/
+--error ER_VILLAGESQL_GENERIC_ERROR
+INSTALL EXTENSION vsql_build_id_missing_test;
+
+--echo # Neither was installed.
+SELECT * FROM INFORMATION_SCHEMA.EXTENSIONS;

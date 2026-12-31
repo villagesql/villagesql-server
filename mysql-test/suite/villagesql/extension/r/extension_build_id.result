@@ -1,0 +1,17 @@
+call mtr.add_suppression("extension and server come from different builds");
+call mtr.add_suppression("exports no build ID");
+# Built with this server's SDK: loads.
+INSTALL EXTENSION vsql_noop_test;
+SELECT extension_name, extension_version FROM INFORMATION_SCHEMA.EXTENSIONS;
+EXTENSION_NAME	EXTENSION_VERSION
+vsql_noop_test	0.0.1
+UNINSTALL EXTENSION vsql_noop_test;
+# Exports another build's ID: refused.
+INSTALL EXTENSION vsql_build_id_mismatch_test;
+ERROR HY000: Failed to load VEF extension 'vsql_build_id_mismatch_test': extension and server come from different builds: extension build 0000000000000000 (commit COMMIT), server build BUILD_ID (commit COMMIT). An extension at the unstable protocol loads only on the server build whose SDK built it
+# Registers at the dev protocol without a build ID: refused.
+INSTALL EXTENSION vsql_build_id_missing_test;
+ERROR HY000: Failed to load VEF extension 'vsql_build_id_missing_test': extension uses unstable protocol version CURRENT_PROTOCOL but exports no build ID, so it cannot be matched to this server build (build BUILD_ID, commit COMMIT)
+# Neither was installed.
+SELECT * FROM INFORMATION_SCHEMA.EXTENSIONS;
+EXTENSION_NAME	EXTENSION_VERSION	PENDING_VERSION	PENDING_REQUESTED_AT	PENDING_LAST_ERROR	PENDING_LAST_ERROR_AT

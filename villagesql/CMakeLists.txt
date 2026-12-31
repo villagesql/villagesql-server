@@ -48,6 +48,40 @@ configure_file(
   @ONLY
 )
 
+# The build ID a dev extension must match to load (see
+# cmake/vef_build_id.cmake). It comes from, in order: -DVEF_BUILD_ID and
+# -DVEF_BUILD_COMMIT (the Docker image), a VEF_BUILD_ID file at the top of the
+# source (the source packages write one into their staged copy), or git.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/vef_build_id.cmake)
+if(NOT VEF_BUILD_ID AND EXISTS "${CMAKE_SOURCE_DIR}/VEF_BUILD_ID")
+  file(STRINGS "${CMAKE_SOURCE_DIR}/VEF_BUILD_ID" _vef_build_lines)
+  foreach(_line IN LISTS _vef_build_lines)
+    if(_line MATCHES "^(VEF_BUILD_ID|VEF_BUILD_COMMIT)=(.*)$")
+      set(${CMAKE_MATCH_1} "${CMAKE_MATCH_2}")
+    endif()
+  endforeach()
+endif()
+if(VEF_BUILD_ID)
+  if(NOT VEF_BUILD_ID MATCHES "^[0-9a-f]+$" OR NOT VEF_BUILD_COMMIT)
+    message(FATAL_ERROR
+      "A passed-in VEF build ID needs a commit too, both as printed by "
+      "villagesql/cmake/vef_build_id.cmake")
+  endif()
+else()
+  vsql_vef_build_id("${CMAKE_SOURCE_DIR}" VEF_BUILD_ID VEF_BUILD_COMMIT)
+endif()
+message(STATUS "VEF build ID ${VEF_BUILD_ID} (commit ${VEF_BUILD_COMMIT})")
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/sdk/include/villagesql/build_id.h.in"
+  "${CMAKE_BINARY_DIR}/sdk/include/villagesql/build_id.h"
+  @ONLY
+)
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/sdk/include/villagesql/abi.json.in"
+  "${CMAKE_BINARY_DIR}/sdk/include/villagesql/abi.json"
+  @ONLY
+)
+
 # Generate test environment file for ABI compatibility tests.
 # Sourced by mysql-tests to locate SDK paths.
 file(WRITE "${CMAKE_BINARY_DIR}/villagesql_test_env.sh"
@@ -79,6 +113,8 @@ add_custom_command(
     ${SDK_DEV_HEADERS}
     ${SDK_TEMPLATE_FILES}
     "${CMAKE_BINARY_DIR}/sdk/include/villagesql/sdk_version.h"
+    "${CMAKE_BINARY_DIR}/sdk/include/villagesql/build_id.h"
+    "${CMAKE_BINARY_DIR}/sdk/include/villagesql/abi.json"
     "${CMAKE_BINARY_DIR}/sdk/villagesql_config"
     "${CMAKE_SOURCE_DIR}/cmake/VillageSQLExtensionFrameworkConfig.cmake"
     "${CMAKE_SOURCE_DIR}/cmake/FindVillageSQL.cmake"
@@ -124,6 +160,8 @@ add_custom_command(
     "${SDK_STAGING_DIR}/include-dev/villagesql"
   COMMAND ${CMAKE_COMMAND} -E copy
     "${CMAKE_BINARY_DIR}/sdk/include/villagesql/sdk_version.h"
+    "${CMAKE_BINARY_DIR}/sdk/include/villagesql/build_id.h"
+    "${CMAKE_BINARY_DIR}/sdk/include/villagesql/abi.json"
     "${SDK_STAGING_DIR}/include-dev/villagesql/"
 
   # Copy template project
