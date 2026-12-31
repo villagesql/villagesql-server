@@ -2344,6 +2344,13 @@ sub command_line_setup {
     # Turn off check testcases to save time
     mtr_report("Turning off --check-testcases to save time when valgrinding");
     $opt_check_testcases = 0;
+
+    # VillageSQL: valgrind 3.22 warns on every io_pgetevents call from native
+    # AIO, and the warnings can split error log lines that tests grep.
+    if ($opt_valgrind_mysqld) {
+      mtr_report("Turning off InnoDB native AIO when valgrinding");
+      unshift(@opt_extra_mysqld_opt, "--loose-innodb-use-native-aio=0");
+    }
   }
 
   if (defined $mysql_version_extra &&
