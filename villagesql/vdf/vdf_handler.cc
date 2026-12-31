@@ -238,8 +238,8 @@ bool vdf_handler::fix_fields(THD *thd, Item_result_field *func, uint arg_count,
   if (signature != nullptr &&
       villagesql::ValidateAndConvertVDFArguments(
           thd, m_udf->name.str, to_string_view(m_udf->extension_name),
-          arg_count, m_args, signature, &return_params, bind_and_check,
-          m_context, &postponed)) {
+          m_udf->vdf_protocol, arg_count, m_args, signature, &return_params,
+          bind_and_check, m_context, &postponed)) {
     return true;
   }
 
@@ -304,7 +304,8 @@ bool vdf_handler::fix_fields(THD *thd, Item_result_field *func, uint arg_count,
         // encode function.
         std::string encoded_bytes;
         if (!villagesql::InferFromConstant(
-                thd, snap.max_persisted_length, m_udf->vdf_func_desc, param_id,
+                thd, snap.max_persisted_length, m_udf->vdf_func_desc,
+                m_udf->vdf_protocol, param_id,
                 std::string_view(val->ptr(), val->length()), &inferred,
                 &encoded_bytes)) {
           return_params = std::move(inferred);

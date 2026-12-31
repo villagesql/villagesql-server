@@ -232,6 +232,8 @@ typedef enum : unsigned int {
                    // + token on vef_type_params_t: a number that identifies
                    //   the parameter values, so an extension can find what it
                    //   parsed from them without reading the strings again.
+                   // + Type parameter names and values must be utf8mb3;
+                   //   earlier protocols accept any UTF-8.
 } vef_protocol_t;
 
 // This is the protocol version of these headers: the version the server

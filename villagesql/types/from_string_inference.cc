@@ -55,7 +55,8 @@ bool LookupTypeForInference(std::string_view extension_name,
 }
 
 bool InferFromConstant(THD * /*thd*/, int64_t max_persisted_length,
-                       const vef_func_desc_t *encode_vdf, vef_type_id arg_type,
+                       const vef_func_desc_t *encode_vdf,
+                       vef_protocol_t protocol, vef_type_id arg_type,
                        std::string_view constant, TypeParameters *out_inferred,
                        std::string *out_encoded_bytes) {
   // Pre-conditions: the caller should have already verified that the type is
@@ -171,7 +172,8 @@ bool InferFromConstant(THD * /*thd*/, int64_t max_persisted_length,
   }
 
   *out_inferred = TypeParameters::from_raw(
-      std::string_view(inferred_workspace.buf, inferred_workspace.actual_len));
+      std::string_view(inferred_workspace.buf, inferred_workspace.actual_len),
+      protocol);
 
   const std::string validation_error = out_inferred->validation_error();
   if (!validation_error.empty()) {

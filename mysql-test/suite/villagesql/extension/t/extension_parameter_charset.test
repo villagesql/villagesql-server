@@ -6,9 +6,17 @@ SET character_set_connection = latin1;
 CREATE TABLE t_latin (v LENIENT_PARAM_TYPE('length=3,label=CAFÉ'));
 SET NAMES utf8mb4;
 CREATE TABLE t_utf8 (v LENIENT_PARAM_TYPE('length=3,label=CAFÉ'));
+# Send actual latin1 bytes, independently of the test file's encoding.
+--perl
+open my $f, '>:raw', "$ENV{MYSQLTEST_VARDIR}/tmp/parameter_latin1.sql" or die $!;
+print $f "CREATE TABLE t_client_latin (v LENIENT_PARAM_TYPE('length=3,label=CAF\xE9'));\n";
+close $f;
+EOF
+--exec $MYSQL --default-character-set=latin1 --database=test < $MYSQLTEST_VARDIR/tmp/parameter_latin1.sql
+--remove_file $MYSQLTEST_VARDIR/tmp/parameter_latin1.sql
 SET SESSION debug='+d,skip_dd_table_access_check';
 SELECT table_name, type_parameters FROM villagesql.custom_columns
-  WHERE db_name = DATABASE() AND table_name IN ('t_latin', 't_utf8')
+  WHERE db_name = DATABASE() AND table_name IN ('t_latin', 't_utf8', 't_client_latin')
   ORDER BY table_name;
 FLUSH TABLES;
 SELECT COUNT(*) FROM t_latin;
@@ -28,21 +36,51 @@ SELECT type_parameters,
   FROM villagesql.custom_columns
   WHERE db_name = DATABASE() AND table_name = 't_latin';
 
-# Check that the emoji is stored and the table can reopen.
-# SHOW CREATE uses utf8mb3, so it replaces the emoji with '?'.
---echo # Emoji is stored, but SHOW CREATE replaces it with '?'
+--echo # Supplementary characters are rejected in names and values.
+--error ER_PARSE_ERROR
 CREATE TABLE t_unicode (v LENIENT_PARAM_TYPE('length=3,label=É😀'));
-SELECT type_parameters FROM villagesql.custom_columns
-  WHERE db_name = DATABASE() AND table_name = 't_unicode';
+--error ER_PARSE_ERROR
+CREATE TABLE t_unicode (v LENIENT_PARAM_TYPE('length=3,😀=x'));
+--error ER_PARSE_ERROR
+CREATE TABLE t_unicode (v LENIENT_PARAM_TYPE('length=3,label=𠮷'));
+--error ER_PARSE_ERROR
+ALTER TABLE t_utf8 MODIFY v LENIENT_PARAM_TYPE('length=3,label=😀');
+
+# No lossy conversion through character_set_connection before validation.
+SET character_set_connection = latin1;
+--error ER_PARSE_ERROR
+CREATE TABLE t_unicode (v LENIENT_PARAM_TYPE('length=3,label=😀'));
+SET NAMES utf8mb4;
+
+--echo # The SDK rejects supplementary parameters from integer conversion and rewriting.
+--error ER_PARSE_ERROR
+CREATE TABLE t_generated (v LENIENT_PARAM_TYPE(65536));
+--error ER_PARSE_ERROR
+CREATE TABLE t_generated (v ADD_PARAM_TYPE('length=4,mode=supplementary_params'));
+
+--echo # The server also rejects raw parameters from inference and binding hooks.
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT LENIENT_PARAM_TYPE::from_string('supplementary_params');
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT vsql_test_only.bad_bind_return_utf8mb3(1);
+--error ER_VILLAGESQL_GENERIC_ERROR
+SELECT vsql_test_only.bad_bind_arg_utf8mb3(1);
+
+--echo # BMP characters survive SHOW CREATE and reopening under utf8mb3.
+SET NAMES utf8mb3;
+CREATE TABLE t_bmp (v LENIENT_PARAM_TYPE('length=3,label=漢字,é=日本語'));
+--let $parameter_ddl = query_get_value(SHOW CREATE TABLE t_bmp, Create Table, 1)
+DROP TABLE t_bmp;
+--eval $parameter_ddl
 FLUSH TABLES;
-SELECT COUNT(*) FROM t_unicode;
-# TODO(villagesql-rebase): When MySQL supports utf8mb4 in type descriptions,
-# check that recreating the table from SHOW CREATE preserves the emoji.
-SHOW CREATE TABLE t_unicode;
+SELECT COUNT(*) FROM t_bmp;
+SHOW CREATE TABLE t_bmp;
+SET NAMES utf8mb4;
+
 --error ER_PARSE_ERROR
 CREATE TABLE t_duplicate (v LENIENT_PARAM_TYPE('length=3,resume=a,résumé=b'));
 --error ER_PARSE_ERROR
 CREATE TABLE t_nul (v LENIENT_PARAM_TYPE('length=3,label=x\0y'));
-DROP TABLE t_latin, t_utf8, t_unicode;
+DROP TABLE t_latin, t_utf8, t_bmp, t_client_latin;
 SET SESSION debug='-d,skip_dd_table_access_check';
 UNINSTALL EXTENSION vsql_test_only;

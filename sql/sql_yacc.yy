@@ -7143,12 +7143,12 @@ type:
             // Qualified custom type with an integer length: extension_name.type_name(N)
             $$= villagesql::PT_custom_type::create_with_length(YYMEM_ROOT, @$, Lex->thd, $1, $3, $4);
           }
-        | IDENT_sys '(' TEXT_STRING_literal ')'
+        | IDENT_sys '(' TEXT_STRING ')'
           {
             // Custom type with string parameters: TYPE('key=value,...')
             $$= villagesql::PT_custom_type::create_with_params(YYMEM_ROOT, @$, Lex->thd, {}, $1, $3.str, $3.length);
           }
-        | IDENT_sys '.' IDENT_sys '(' TEXT_STRING_literal ')'
+        | IDENT_sys '.' IDENT_sys '(' TEXT_STRING ')'
           {
             // Qualified custom type with string parameters
             $$= villagesql::PT_custom_type::create_with_params(YYMEM_ROOT, @$, Lex->thd, $1, $3, $5.str, $5.length);
@@ -7913,12 +7913,18 @@ index_with_option:
             $$->value.str= to_lex_cstring($3);
             $$->is_string= true;
           }
-        | ident EQ TEXT_STRING_sys
+        | ident EQ TEXT_STRING
           {
             $$= NEW_PTN IndexWithParam();
             if (!$$) MYSQL_YYABORT;
             $$->key= to_lex_cstring($1);
-            $$->value.str= to_lex_cstring($3);
+            // Convert to UTF-8 without loss; add_indexes() rejects text
+            // outside utf8mb3.
+            LEX_STRING converted;
+            if (YYTHD->convert_string(&converted, &my_charset_utf8mb4_bin,
+                                      $3.str, $3.length, YYTHD->charset(), true))
+              MYSQL_YYABORT;
+            $$->value.str= to_lex_cstring(converted);
             $$->is_string= true;
           }
         | ident EQ ident
