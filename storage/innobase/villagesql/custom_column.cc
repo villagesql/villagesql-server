@@ -644,9 +644,12 @@ static dberr_t insert_impl(const dict_index_t *index, uint32_t index_field_num,
   ut_a(pcur->m_rel_pos == BTR_PCUR_ON);
   rec_t *rec = pcur->get_rec();
 
-  // Reset debug entries in offset in case record position has changed.
-  rec_offs_make_valid(rec, index, offsets);
-  ut_ad(rec_offs_validate(rec, index, offsets));
+  // Compute the offsets again: the record may have moved, and after an update
+  // in place the caller's offsets describe the record before it. In
+  // ROW_FORMAT=REDUNDANT a NULL fixed-length field keeps its space, so an
+  // update from NULL to a value is done in place.
+  offsets = rec_get_offsets(rec, index, offsets, ULINT_UNDEFINED,
+                            UT_LOCATION_HERE, heap);
 
   dict_field_t *ind_field = index->get_field(index_field_num);
   dict_col_t *col = ind_field->col;
