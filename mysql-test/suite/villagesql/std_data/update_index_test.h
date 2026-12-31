@@ -188,7 +188,7 @@ static constexpr auto UPD_INDEX =
 
         .global()
             .capabilities(Index::Support::KNN)
-            .storage_props(Index::Storage::HAS_COLUMN_REF | Index::Storage::REF_LOOKUP)
+            .storage_props(Index::Storage::HAS_ROW_REF | Index::Storage::REF_LOOKUP)
 
         .build();
 // clang-format on
