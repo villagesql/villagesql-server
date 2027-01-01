@@ -129,10 +129,13 @@ static void fill_custom_invalue(const vef_storage_col_data_t &col_data,
 static bool call_vdf(const vef_index_profile_fn_binding_t &binding,
                      const TypeContext *tc, const void *const *args,
                      uint32_t nargs, vef_vdf_result_t *vdf_result) {
-  std::array<vef_invalue_t, MAX_PROFILE_FN_ARGS> invalues{};
-  std::array<vef_invalue_t *, MAX_PROFILE_FN_ARGS> invalue_ptrs{};
+  // Only the first nargs entries are set and read. This runs once per
+  // distance the index computes, so the unused entries are not cleared.
+  std::array<vef_invalue_t, MAX_PROFILE_FN_ARGS> invalues;
+  std::array<vef_invalue_t *, MAX_PROFILE_FN_ARGS> invalue_ptrs;
   for (uint32_t i = 0; i < nargs; i++) {
     const auto *col_data = static_cast<const vef_storage_col_data_t *>(args[i]);
+    invalues[i] = vef_invalue_t{};
     fill_custom_invalue(*col_data, tc, invalues[i]);
     invalue_ptrs[i] = &invalues[i];
   }
@@ -165,7 +168,10 @@ static void call_profile_binding(const dict_index_t *index, uint32_t key_pos,
 
   const TypeContext *tc = col->custom_column->type_context();
 
-  char error_msg[Custom_index::ERROR_MSG_SIZE] = {};
+  // The function writes a message only on failure, so only the first byte
+  // is cleared.
+  char error_msg[Custom_index::ERROR_MSG_SIZE];
+  error_msg[0] = '\0';
   vef_vdf_result_t vdf_result{};
   vdf_result.error_msg = error_msg;
 

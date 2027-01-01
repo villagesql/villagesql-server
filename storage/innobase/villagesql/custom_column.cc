@@ -241,7 +241,10 @@ void Custom_column::load(dict_table_t *table, dict_col_t *col,
     return mem_heap_zalloc(reinterpret_cast<mem_heap_t *>(ctx), sz);
   };
   const auto &intf = col->custom_column->storage_interface();
-  char error_msg[Custom_column::ERROR_MSG_SIZE] = {};
+  // The store writes a message only on failure, so only the first byte is
+  // cleared.
+  char error_msg[Custom_column::ERROR_MSG_SIZE];
+  error_msg[0] = '\0';
 
   ut_ad(intf);
   bool err = !intf || intf->load(storage_ref,
@@ -266,7 +269,10 @@ void Custom_column::free_all(dict_table_t *table) {
       Custom_column *custom_column = col->custom_column;
       if (custom_column->storage_ctx()) {
         const auto &intf = custom_column->storage_interface();
-        char error_msg[ERROR_MSG_SIZE] = {};
+        // The store writes a message only on failure, so only the first
+        // byte is cleared.
+        char error_msg[ERROR_MSG_SIZE];
+        error_msg[0] = '\0';
         if (intf && intf->unload(custom_column->storage_ctx(), error_msg,
                                  sizeof(error_msg))) {
           error_msg[sizeof(error_msg) - 1] = '\0';
@@ -510,7 +516,10 @@ static dberr_t create_column_storage(const dict_col_t *col, mem_heap_t *heap,
   const auto &intf = custom_column->storage_interface();
 
   Custom_column::StorageCtx *ctx = nullptr;
-  char error_msg[Custom_column::ERROR_MSG_SIZE] = {};
+  // The store writes a message only on failure, so only the first byte is
+  // cleared.
+  char error_msg[Custom_column::ERROR_MSG_SIZE];
+  error_msg[0] = '\0';
 
   ut_ad(intf);
   bool failed =
@@ -555,7 +564,10 @@ static dberr_t drop_column_storage(const dict_col_t *col, trx_id_t trx_id) {
     return DB_VILLAGESQL_ERROR;
   }
   const auto &intf = custom_column->storage_interface();
-  char error_msg[Custom_column::ERROR_MSG_SIZE] = {};
+  // The store writes a message only on failure, so only the first byte is
+  // cleared.
+  char error_msg[Custom_column::ERROR_MSG_SIZE];
+  error_msg[0] = '\0';
 
   ut_ad(intf);
   bool failed = !intf || intf->drop(custom_column->storage_ctx(), trx_id,
@@ -612,7 +624,10 @@ static dberr_t insert_in_column_store(const dict_col_t *col, mtr_t *mtr,
   }
 
   const auto &intf = custom_column->storage_interface();
-  char error_msg[Custom_column::ERROR_MSG_SIZE] = {};
+  // The store writes a message only on failure, so only the first byte is
+  // cleared.
+  char error_msg[Custom_column::ERROR_MSG_SIZE];
+  error_msg[0] = '\0';
 
   ut_ad(intf);
   bool failed =
@@ -820,7 +835,10 @@ static dberr_t mark_in_column_store(dict_col_t *col, mtr_t *mtr,
     return DB_VILLAGESQL_ERROR;
   }
   const auto &intf = custom_column->storage_interface();
-  char error_msg[Custom_column::ERROR_MSG_SIZE] = {};
+  // The store writes a message only on failure, so only the first byte is
+  // cleared.
+  char error_msg[Custom_column::ERROR_MSG_SIZE];
+  error_msg[0] = '\0';
 
   ut_ad(intf);
   bool failed =
@@ -979,7 +997,10 @@ static dberr_t purge_in_column_store(const dict_col_t *col, mtr_t *mtr,
     return DB_VILLAGESQL_ERROR;
   }
   const auto &intf = custom_column->storage_interface();
-  char error_msg[Custom_column::ERROR_MSG_SIZE] = {};
+  // The store writes a message only on failure, so only the first byte is
+  // cleared.
+  char error_msg[Custom_column::ERROR_MSG_SIZE];
+  error_msg[0] = '\0';
 
   ut_ad(intf);
   bool failed = !intf || intf->purge(custom_column->storage_ctx(), mtr, trx_id,
@@ -1418,7 +1439,10 @@ dberr_t Custom_column::fetch(const dict_table_t *table, const dict_col_t *col,
   mtr_t mtr;
   mtr_start(&mtr);
 
-  char error_msg[Custom_column::ERROR_MSG_SIZE] = {};
+  // The store writes a message only on failure, so only the first byte is
+  // cleared.
+  char error_msg[Custom_column::ERROR_MSG_SIZE];
+  error_msg[0] = '\0';
   bool failed =
       !intf ||
       intf->select(custom_column->storage_ctx_, &mtr, ref_val, &col_data,
