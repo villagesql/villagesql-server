@@ -20,6 +20,7 @@
 #   6. UPDATE overwriting a DECODE_THROW row with a good value: row becomes readable.
 #   7. Test GROUP BY before and after adding HASH_THROW row
 #   8. Test ORDER BY before and after adding COMPARE_THROW row
+#      CREATE INDEX with a COMPARE_THROW row fails and keeps no index.
 #   9. UPDATE overwriting a good row with DECODE_FAIL: value is stored, SELECT returns error.
 #  10. "ENCODE_FAIL": INSERT is rejected with an error.
 #  11. "ENCODE_THROW": INSERT is rejected with an error.
@@ -114,10 +115,36 @@ SELECT id, val FROM t1 ORDER BY id;
 --echo # Verify the failure was logged
 --source include/villagesql/decode_failure_log_print.inc
 
---echo # CREATE INDEX sorts with the throwing compare
-# TODO(villagesql-production): This should fail with ER_VILLAGESQL_GENERIC_ERROR,
-# but the compare error is downgraded to a warning and the index is built.
+--echo # CREATE INDEX sorts with the throwing compare: the build fails and the
+--echo # index is not kept
+--error ER_VILLAGESQL_GENERIC_ERROR
 CREATE INDEX idx_compare_throw ON t1 (val, id);
+SELECT DISTINCT index_name FROM information_schema.statistics
+  WHERE table_schema = 'test' AND table_name = 't1' ORDER BY index_name;
+
+--echo # A UNIQUE index fails with the compare error, not a duplicate key error.
+--echo # A failed compare returns 0, which looks like two equal keys.
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE UNIQUE INDEX idx_compare_throw ON t1 (val);
+
+--echo # ALTER TABLE ADD INDEX uses the same index build
+--error ER_VILLAGESQL_GENERIC_ERROR
+ALTER TABLE t1 ADD INDEX idx_compare_throw (val), ALGORITHM=INPLACE;
+
+--echo # The build also fails with a single DDL thread
+SET SESSION innodb_ddl_threads = 1;
+--error ER_VILLAGESQL_GENERIC_ERROR
+CREATE INDEX idx_compare_throw ON t1 (val, id);
+SET SESSION innodb_ddl_threads = DEFAULT;
+
+SELECT DISTINCT index_name FROM information_schema.statistics
+  WHERE table_schema = 'test' AND table_name = 't1' ORDER BY index_name;
+
+--echo # Without the COMPARE_THROW row the index builds
+DELETE FROM t1 WHERE id = 7;
+CREATE INDEX idx_compare_throw ON t1 (val, id);
+SELECT DISTINCT index_name FROM information_schema.statistics
+  WHERE table_schema = 'test' AND table_name = 't1' ORDER BY index_name;
 
 --echo # Clean up
 DROP TABLE t1;

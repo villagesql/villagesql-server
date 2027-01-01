@@ -41,14 +41,19 @@ Error_log_throttle hash_error_throttle(
     ER_VILLAGESQL_GENERIC_MESSAGE, "villagesql",
     "VillageSQL: %lu hash VDF error(s) suppressed");
 
+// Count of failed compare VDF calls on this thread.
+thread_local uint64_t custom_type_compare_failures = 0;
+
 // Reports a compare or hash VDF failure. A statement gets the error once, and
 // its later failures are skipped since the statement already failed. With no
-// client (no THD, or a background THD whose diagnostics area nobody reads or
-// clears), it goes to the error log, throttled.
+// client (no THD, a background THD whose diagnostics area nobody reads or
+// clears, or a THD owned by another thread), it goes to the error log,
+// throttled.
 void report_vdf_error(Error_log_throttle &throttle, const char *op,
                       const char *name, const char *msg) {
   THD *thd = current_thd;
-  if (thd != nullptr && thd->system_thread != SYSTEM_THREAD_BACKGROUND) {
+  if (thd != nullptr && thd->system_thread != SYSTEM_THREAD_BACKGROUND &&
+      my_thread_equal(thd->real_id, my_thread_self())) {
     if (!thd->is_error()) {
       villagesql_error("%s VDF '%s' returned error: %s", MYF(0), op, name, msg);
     }
@@ -83,11 +88,16 @@ int CompareOp::invoke(const unsigned char *data1, size_t len1,
   call.init(NoInitData{}, tp, tp);
   auto result = call.invoke(BinarySlice{data1, len1}, BinarySlice{data2, len2});
   if (!result) {
+    ++custom_type_compare_failures;
     report_vdf_error(compare_error_throttle, "compare", call.name(),
                      call.error_msg());
     return 0;
   }
   return static_cast<int>(*result);
+}
+
+uint64_t custom_type_compare_failures_on_thread() {
+  return custom_type_compare_failures;
 }
 
 HashOp::HashOp(const HashFunction &func, const TypeParameters &params)

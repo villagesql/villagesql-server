@@ -1202,11 +1202,18 @@ void Builder::batch_insert_deep_copy_tuples(size_t thread_id) noexcept {
 dberr_t Builder::key_buffer_sort(size_t thread_id) noexcept {
   auto key_buffer = m_thread_ctxs[thread_id]->m_key_buffer;
 
+  const villagesql::innodb::Custom_type_compare_failure_check compare_check;
+
   if (key_buffer->is_unique()) {
     auto index = key_buffer->m_index;
     Dup dup = {index, m_ctx.m_table, m_ctx.m_col_map, 0};
 
     key_buffer->sort(&dup);
+
+    if (compare_check.failed()) {
+      set_error(DB_VILLAGESQL_ERROR);
+      return get_error();
+    }
 
     if (dup.m_n_dup > 0) {
       set_error(DB_DUPLICATE_KEY);
@@ -1214,6 +1221,11 @@ dberr_t Builder::key_buffer_sort(size_t thread_id) noexcept {
     }
   } else {
     key_buffer->sort(nullptr);
+
+    if (compare_check.failed()) {
+      set_error(DB_VILLAGESQL_ERROR);
+      return get_error();
+    }
   }
 
   return DB_SUCCESS;
@@ -1435,10 +1447,20 @@ dberr_t Builder::add_to_key_buffer(Copy_ctx &ctx,
     The current record will be used to report duplicates. m_prev_fields cannot
     be used for it, because contrary to current record it contains only unique
     fields. Which is fine for key comparison, but not enough for reporting. */
-    if (m_prev_fields != nullptr &&
-        Key_sort_buffer::compare(fields, m_prev_fields, &m_clust_dup) == 0) {
-      set_error(DB_DUPLICATE_KEY);
-      return get_error();
+    if (m_prev_fields != nullptr) {
+      const villagesql::innodb::Custom_type_compare_failure_check compare_check;
+      const auto cmp =
+          Key_sort_buffer::compare(fields, m_prev_fields, &m_clust_dup);
+
+      if (compare_check.failed()) {
+        set_error(DB_VILLAGESQL_ERROR);
+        return get_error();
+      }
+
+      if (cmp == 0) {
+        set_error(DB_DUPLICATE_KEY);
+        return get_error();
+      }
     }
 
     m_prev_fields = fields;
@@ -1833,6 +1855,8 @@ dberr_t Builder::btree_build() noexcept {
 
   dberr_t cursor_err{DB_SUCCESS};
 
+  const villagesql::innodb::Custom_type_compare_failure_check compare_check;
+
   if (total_rows > 0) {
     err = cursor.open();
 
@@ -1849,6 +1873,11 @@ dberr_t Builder::btree_build() noexcept {
     }
 
     ut_a(err != DB_SUCCESS || total_rows == cursor.get_n_rows());
+  }
+
+  if (compare_check.failed() &&
+      (err == DB_SUCCESS || err == DB_DUPLICATE_KEY)) {
+    err = DB_VILLAGESQL_ERROR;
   }
 
   /* First we check if the Btree loader returned an internal error.
@@ -1917,7 +1946,12 @@ dberr_t Builder::create_merge_sort_tasks() noexcept {
            (n_single == 0 && n_multiple + n_empty == dupcheck.size()));
     }
 #endif /* UNIV_DEBUG */
+    const villagesql::innodb::Custom_type_compare_failure_check compare_check;
     auto err = check_duplicates(dupcheck, &dup);
+
+    if (compare_check.failed()) {
+      err = DB_VILLAGESQL_ERROR;
+    }
 
     if (err != DB_SUCCESS) {
       return err;
@@ -2046,10 +2080,17 @@ dberr_t Builder::merge_sort(size_t thread_id) noexcept {
 
     Merge_file_sort merge_file_sort{&merge_ctx};
 
+    const villagesql::innodb::Custom_type_compare_failure_check compare_check;
+
     err = merge_file_sort.sort(this, thread_ctx->m_offsets);
 
     ut_a(err != DB_SUCCESS ||
          merge_file_sort.get_n_rows() == thread_ctx->m_n_recs);
+
+    if (compare_check.failed() &&
+        (err == DB_SUCCESS || err == DB_DUPLICATE_KEY)) {
+      err = DB_VILLAGESQL_ERROR;
+    }
   }
 
   const auto n = m_n_sort_tasks.fetch_sub(1, std::memory_order_seq_cst);

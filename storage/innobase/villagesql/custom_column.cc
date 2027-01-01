@@ -56,6 +56,7 @@
 #include "villagesql/include/error.h"
 #include "villagesql/schema/descriptor/type_context.h"
 #include "villagesql/schema/victionary_client.h"
+#include "villagesql/types/type_op.h"
 #include "villagesql/types/util.h"
 
 namespace villagesql {
@@ -184,6 +185,13 @@ Custom_column::Info Custom_column::get_from_position(const dict_index_t *index,
     return {nullptr, true};
   }
   return get_from_field(index->get_field(position), index);
+}
+
+Custom_type_compare_failure_check::Custom_type_compare_failure_check()
+    : start_(villagesql::custom_type_compare_failures_on_thread()) {}
+
+bool Custom_type_compare_failure_check::failed() const {
+  return villagesql::custom_type_compare_failures_on_thread() != start_;
 }
 
 int Custom_column::compare(const unsigned char *data1, size_t len1,
