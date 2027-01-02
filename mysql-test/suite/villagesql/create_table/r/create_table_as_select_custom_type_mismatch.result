@@ -1,0 +1,46 @@
+INSTALL EXTENSION vsql_simple;
+CREATE TABLE t1 (id INT PRIMARY KEY, v3 TVECTOR(3), v4 TVECTOR(4),
+s VARCHAR(40), b vsql_simple.bytearray);
+INSERT INTO t1 VALUES (1, '[1,2,3]', '[1,2,3,4]', '[5,6,7]', 'abc');
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3)) SELECT id, v4 AS v FROM t1;
+ERROR HY000: Cannot implicitly cast from vsql_tvector.TVECTOR(4) to vsql_tvector.TVECTOR(3) for column 'v' at row 1
+SELECT * FROM t2;
+ERROR 42S02: Table 'test.t2' doesn't exist
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(4)) SELECT id, v3 AS v FROM t1;
+ERROR HY000: Cannot implicitly cast from vsql_tvector.TVECTOR(3) to vsql_tvector.TVECTOR(4) for column 'v' at row 1
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3)) SELECT id, b AS v FROM t1;
+ERROR HY000: Cannot implicitly cast from vsql_simple.bytearray to vsql_tvector.TVECTOR(3) for column 'v' at row 1
+CREATE TABLE t2 (id INT PRIMARY KEY, v vsql_simple.bytearray)
+SELECT id, v3 AS v FROM t1;
+ERROR HY000: Cannot implicitly cast from vsql_tvector.TVECTOR(3) to vsql_simple.bytearray for column 'v' at row 1
+CREATE TEMPORARY TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3))
+SELECT id, v4 AS v FROM t1;
+ERROR HY000: Cannot implicitly cast from vsql_tvector.TVECTOR(4) to vsql_tvector.TVECTOR(3) for column 'v' at row 1
+SELECT * FROM t2;
+ERROR 42S02: Table 'test.t2' doesn't exist
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3)) SELECT id, v3 AS v FROM t1;
+SHOW CREATE TABLE t2;
+Table	Create Table
+t2	CREATE TABLE `t2` (
+  `id` int NOT NULL,
+  `v` vsql_tvector.TVECTOR(3) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, v FROM t2;
+id	v
+1	[1,2,3]
+DROP TABLE t2;
+CREATE TABLE t2 (id INT PRIMARY KEY, v TVECTOR(3)) SELECT id, s AS v FROM t1;
+SHOW CREATE TABLE t2;
+Table	Create Table
+t2	CREATE TABLE `t2` (
+  `id` int NOT NULL,
+  `v` vsql_tvector.TVECTOR(3) DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT id, v FROM t2;
+id	v
+1	[5,6,7]
+DROP TABLE t2;
+DROP TABLE t1;
+UNINSTALL EXTENSION vsql_simple;

@@ -4845,6 +4845,8 @@ bool prepare_create_field(THD *thd, const char *error_schema_name,
         sql_field->m_default_val_expr = dup_field->m_default_val_expr;
         sql_field->stored_in_db = dup_field->stored_in_db;
         sql_field->hidden = dup_field->hidden;
+        // VillageSQL: The column also takes the declared custom type.
+        sql_field->custom_type_context = dup_field->custom_type_context;
         it.remove();  // Remove first (create) definition
         (*select_field_pos)--;
         break;
